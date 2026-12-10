@@ -1,0 +1,243 @@
+"""Main-thread SQLite repository, additive schema and group-scoped operations."""
+import hashlib
+import json
+import time
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+
+DEFAULTS = {
+    "enabled": False, "observe_only": True, "local_enabled": True,
+    "semantic_enabled": True, "images_enabled": False, "profile": "default",
+    "daily_tokens": 20000, "threshold": 0.95,
+    "mute_minutes": [1440, 10080, 0], "retention_days": 7,
+    "content_chars": 800, "local_patterns": [],
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS ai_settings(chat_id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, config TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ai_lists(chat_id INTEGER NOT NULL,kind TEXT NOT NULL,value TEXT NOT NULL,
+ actor INTEGER NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(chat_id,kind,value));
+CREATE TABLE IF NOT EXISTS ai_seen(chat_id INTEGER NOT NULL,message_id INTEGER NOT NULL,version TEXT NOT NULL,
+ user_id INTEGER NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(chat_id,message_id));
+CREATE TABLE IF NOT EXISTS ai_cases(id INTEGER PRIMARY KEY,chat_id INTEGER NOT NULL,message_id INTEGER NOT NULL,
+ user_id INTEGER NOT NULL,version TEXT NOT NULL,fingerprint TEXT NOT NULL,text TEXT NOT NULL DEFAULT '',
+ domains TEXT NOT NULL DEFAULT '[]',image_hash TEXT NOT NULL DEFAULT '',perceptual TEXT NOT NULL DEFAULT '',
+ label TEXT NOT NULL,confidence REAL NOT NULL,category TEXT NOT NULL,reason TEXT NOT NULL,
+ source TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'observed',strike INTEGER NOT NULL DEFAULT 0,
+ stage TEXT NOT NULL DEFAULT 'none',until_at INTEGER NOT NULL DEFAULT 0,previous TEXT NOT NULL DEFAULT '{}',
+ attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,
+ UNIQUE(chat_id,message_id));
+CREATE INDEX IF NOT EXISTS ai_cases_group ON ai_cases(chat_id,id);
+CREATE INDEX IF NOT EXISTS ai_cases_due ON ai_cases(stage,next_at);
+CREATE TABLE IF NOT EXISTS ai_memory(id INTEGER PRIMARY KEY,chat_id INTEGER NOT NULL,case_id INTEGER NOT NULL,
+ fingerprint TEXT NOT NULL,text TEXT NOT NULL,domains TEXT NOT NULL,image_hash TEXT NOT NULL,perceptual TEXT NOT NULL,
+ active INTEGER NOT NULL DEFAULT 1,actor INTEGER NOT NULL,created_at INTEGER NOT NULL,UNIQUE(chat_id,fingerprint));
+CREATE TABLE IF NOT EXISTS ai_feedback(id INTEGER PRIMARY KEY,chat_id INTEGER NOT NULL,case_id INTEGER NOT NULL,
+ actor INTEGER NOT NULL,label TEXT NOT NULL,created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ai_cache(chat_id INTEGER NOT NULL,cache_key TEXT NOT NULL,verdict TEXT NOT NULL,
+ expires_at INTEGER NOT NULL,PRIMARY KEY(chat_id,cache_key));
+CREATE TABLE IF NOT EXISTS ai_requests(id TEXT PRIMARY KEY,chat_id INTEGER NOT NULL,profile TEXT NOT NULL,
+ day TEXT NOT NULL,reserved INTEGER NOT NULL,charged INTEGER NOT NULL,input_tokens INTEGER NOT NULL DEFAULT 0,
+ output_tokens INTEGER NOT NULL DEFAULT 0,estimated INTEGER NOT NULL DEFAULT 1,status TEXT NOT NULL,
+ created_at INTEGER NOT NULL,finished_at INTEGER);
+CREATE INDEX IF NOT EXISTS ai_budget ON ai_requests(day,profile,chat_id);
+CREATE TABLE IF NOT EXISTS ai_operations(id TEXT PRIMARY KEY,chat_id INTEGER NOT NULL,actor INTEGER NOT NULL,
+ operation TEXT NOT NULL,result TEXT NOT NULL,created_at INTEGER NOT NULL);
+"""
+
+
+class Repository:
+    def __init__(self, store):
+        self.store, self.db = store, store.db
+        self.db.executescript(SCHEMA)
+        for table in ('ai_cases','ai_memory'):
+            existing={row[1] for row in self.db.execute('PRAGMA table_info('+table+')')}
+            for column,definition in (('urls',"TEXT NOT NULL DEFAULT '[]'"),('image_id_hash',"TEXT NOT NULL DEFAULT ''")):
+                if column not in existing:
+                    self.db.execute('ALTER TABLE '+table+' ADD COLUMN '+column+' '+definition)
+        if 'memory_id' not in {row[1] for row in self.db.execute('PRAGMA table_info(ai_cases)')}:
+            self.db.execute('ALTER TABLE ai_cases ADD COLUMN memory_id INTEGER NOT NULL DEFAULT 0')
+        # Restarting must never replay an uncertain external operation silently.
+        self.db.execute("UPDATE ai_cases SET status='needs_review',stage='none' WHERE stage IN ('deleting','muting','unmuting')")
+        self.db.execute("UPDATE ai_requests SET status='interrupted' WHERE status='pending'")
+
+    @contextmanager
+    def transaction(self):
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+        else:
+            self.db.execute("COMMIT")
+
+    def config(self, cid):
+        row = self.db.execute("SELECT * FROM ai_settings WHERE chat_id=?", (cid,)).fetchone()
+        return {**DEFAULTS, **(json.loads(row['config']) if row else {}), "revision": row['revision'] if row else 0}
+
+    def configure(self, cid, changes, expected=None):
+        if not self.store.chat(cid) or not isinstance(changes, dict) or set(changes)-set(DEFAULTS):
+            raise ValueError("invalid_settings")
+        config = self.config(cid)
+        if expected is not None and config['revision'] != expected:
+            raise ValueError("stale_settings")
+        for key, value in changes.items():
+            if isinstance(DEFAULTS[key], bool) and type(value) is not bool:
+                raise ValueError("invalid_boolean")
+        config.update(changes)
+        if (type(config['daily_tokens']) is not int or not 0 <= config['daily_tokens'] <= 10000000
+                or type(config['threshold']) not in (int, float) or not 0.8 <= config['threshold'] <= 1
+                or type(config['retention_days']) is not int or not 1 <= config['retention_days'] <= 30
+                or type(config['content_chars']) is not int or not 100 <= config['content_chars'] <= 1600
+                or not isinstance(config['profile'], str) or not 1 <= len(config['profile']) <= 40
+                or not isinstance(config['mute_minutes'], list) or not 1 <= len(config['mute_minutes']) <= 10
+                or any(type(v) is not int or not 0 <= v <= 525600 for v in config['mute_minutes'])):
+            raise ValueError("invalid_policy")
+        from .rules import compile_patterns
+        compile_patterns(config['local_patterns'])
+        version = config.pop('revision')+1
+        self.db.execute("INSERT INTO ai_settings VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET revision=excluded.revision,config=excluded.config",
+                        (cid, version, json.dumps(config, ensure_ascii=False)))
+        self.db.execute("DELETE FROM ai_cache WHERE chat_id=?", (cid,))
+        return self.config(cid)
+
+    def listed(self, cid, kind):
+        return [r[0] for r in self.db.execute("SELECT value FROM ai_lists WHERE chat_id=? AND kind=? ORDER BY value LIMIT 1000", (cid,kind))]
+
+    def has(self,cid,kind,value):
+        return self.db.execute("SELECT 1 FROM ai_lists WHERE chat_id=? AND kind=? AND value=?",(cid,kind,str(value))).fetchone() is not None
+
+    def list_change(self, cid, kind, value, actor, remove=False):
+        from ..moderation import normalize_domain
+        if kind not in ('user_white','domain_white','domain_black'):
+            raise ValueError("invalid_list")
+        if kind == 'user_white':
+            if not str(value).isdigit() or not 0 < int(value) < 2**63:
+                raise ValueError("invalid_user")
+            value = str(int(value))
+        else:
+            value = normalize_domain(value)
+            if not value:
+                raise ValueError("invalid_domain")
+        if remove:
+            self.db.execute("DELETE FROM ai_lists WHERE chat_id=? AND kind=? AND value=?", (cid,kind,value))
+        else:
+            if len(self.listed(cid,kind)) >= 1000:
+                raise ValueError("list_full")
+            self.db.execute("INSERT OR IGNORE INTO ai_lists VALUES(?,?,?,?,?)", (cid,kind,value,actor,int(time.time())))
+        self.db.execute("DELETE FROM ai_cache WHERE chat_id=?", (cid,))
+        return value
+
+    def seen(self, cid, mid, uid, version):
+        self.db.execute("INSERT INTO ai_seen VALUES(?,?,?,?,?) ON CONFLICT(chat_id,message_id) DO UPDATE SET version=excluded.version,user_id=excluded.user_id,updated_at=excluded.updated_at",
+                        (cid,mid,version,uid,int(time.time())))
+
+    def current(self, cid, mid, version):
+        row = self.db.execute("SELECT version FROM ai_seen WHERE chat_id=? AND message_id=?", (cid,mid)).fetchone()
+        return row is not None and row[0] == version
+
+    def cache(self, cid, key):
+        row=self.db.execute("SELECT verdict FROM ai_cache WHERE chat_id=? AND cache_key=? AND expires_at>?", (cid,key,int(time.time()))).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def cache_put(self, cid, key, verdict, ttl=3600):
+        self.db.execute("INSERT INTO ai_cache VALUES(?,?,?,?) ON CONFLICT(chat_id,cache_key) DO UPDATE SET verdict=excluded.verdict,expires_at=excluded.expires_at",
+                        (cid,key,json.dumps(verdict,ensure_ascii=False),int(time.time())+ttl))
+
+    def reserve(self, request_id, cid, profile, amount, group_cap, now=None):
+        now=int(time.time()) if now is None else int(now)
+        day=datetime.fromtimestamp(now,self.store.tz).date().isoformat()
+        with self.transaction():
+            if self.db.execute("SELECT 1 FROM ai_requests WHERE id=?", (request_id,)).fetchone():
+                return False
+            group_used=self.db.execute("SELECT COALESCE(SUM(charged),0) FROM ai_requests WHERE chat_id=? AND day=?", (cid,day)).fetchone()[0]
+            global_used=self.db.execute("SELECT COALESCE(SUM(charged),0) FROM ai_requests WHERE profile=? AND day=?", (profile.name,day)).fetchone()[0]
+            if group_used+amount>group_cap or global_used+amount>profile.daily_tokens:
+                return False
+            self.db.execute("INSERT INTO ai_requests(id,chat_id,profile,day,reserved,charged,status,created_at) VALUES(?,?,?,?,?,?,'pending',?)",
+                            (request_id,cid,profile.name,day,amount,amount,now))
+        return True
+
+    def settle(self, request_id, usage=None, error=False, cancelled=False):
+        usage=usage or {}
+        actual=usage.get('total')
+        valid=type(actual) is int and 0<=actual<=10000000
+        self.db.execute("UPDATE ai_requests SET charged=CASE WHEN ? THEN ? ELSE reserved END,input_tokens=?,output_tokens=?,estimated=?,status=?,finished_at=? WHERE id=? AND status='pending'",
+                        (valid,actual or 0,usage.get('input',0),usage.get('output',0),not valid,'cancelled' if cancelled else 'failed' if error else 'done',int(time.time()),request_id))
+
+    def usage(self, cid, day=None):
+        day=day or datetime.now(self.store.tz).date().isoformat()
+        row=self.db.execute("SELECT COUNT(CASE WHEN status<>'cancelled' THEN 1 END) requests,COALESCE(SUM(charged),0) tokens,COALESCE(SUM(input_tokens),0) input_tokens,COALESCE(SUM(output_tokens),0) output_tokens,COALESCE(SUM(estimated),0) estimated_requests,COALESCE(SUM(status='failed'),0) failures FROM ai_requests WHERE chat_id=? AND day=?", (cid,day)).fetchone()
+        result=dict(row); result['day']=day
+        start=datetime.fromisoformat(day).replace(tzinfo=self.store.tz)
+        result['ads']=self.db.execute("SELECT COUNT(*) FROM ai_cases WHERE chat_id=? AND label='ad' AND created_at>=? AND created_at<?", (cid,int(start.timestamp()),int((start+timedelta(days=1)).timestamp()))).fetchone()[0]
+        for key,name in (('deleted','ai_ads'),('mutes','ai_mutes')):
+            row=self.db.execute('SELECT count FROM stats WHERE chat_id=? AND day=? AND name=?',(cid,day,name)).fetchone()
+            result[key]=row[0] if row else 0
+        return result
+
+    def case(self, cid, case_id):
+        row=self.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND id=?",(cid,case_id)).fetchone()
+        return dict(row) if row else None
+
+    def cases(self, cid, limit=20):
+        return [dict(r) for r in self.db.execute("SELECT * FROM ai_cases WHERE chat_id=? ORDER BY id DESC LIMIT ?",(cid,min(100,max(1,int(limit)))))]
+
+    def record(self, item, verdict, source, status='observed'):
+        now=int(time.time())
+        # An existing action/feedback owns this logical message, even after edits.
+        previous=self.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND message_id=?",(item['cid'],item['mid'])).fetchone()
+        if previous and (previous['strike'] or previous['status'] in ('corrected','confirmed')):
+            return dict(previous)
+        self.db.execute("""INSERT INTO ai_cases(chat_id,message_id,user_id,version,fingerprint,text,domains,image_hash,perceptual,label,confidence,category,reason,source,status,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,message_id) DO UPDATE SET version=excluded.version,
+          fingerprint=excluded.fingerprint,text=excluded.text,domains=excluded.domains,image_hash=excluded.image_hash,perceptual=excluded.perceptual,label=excluded.label,
+          confidence=excluded.confidence,category=excluded.category,reason=excluded.reason,source=excluded.source,status=excluded.status,updated_at=excluded.updated_at""",
+          (item['cid'],item['mid'],item['uid'],item['version'],item['fingerprint'],item['text'],json.dumps(item['targets']),item.get('image_hash',''),item.get('perceptual',''),
+           verdict['label'],verdict['confidence'],verdict['category'],verdict['reason'][:160],source,status,now,now))
+        self.db.execute('UPDATE ai_cases SET urls=?,image_id_hash=?,memory_id=? WHERE chat_id=? AND message_id=?',
+                        (json.dumps(item.get('urls',[])),item.get('image_id_hash',''),item.get('memory_id',0),item['cid'],item['mid']))
+        return dict(self.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND message_id=?",(item['cid'],item['mid'])).fetchone())
+
+    def update_case(self, case_id, **changes):
+        allowed={'status','stage','strike','until_at','previous','attempts','next_at'}
+        if not changes or set(changes)-allowed:
+            raise ValueError("invalid_case_update")
+        changes['updated_at']=int(time.time())
+        self.db.execute('UPDATE ai_cases SET '+','.join(k+'=?' for k in changes)+' WHERE id=?', (*changes.values(),case_id))
+
+    def memory(self, cid):
+        return [dict(r) for r in self.db.execute("SELECT * FROM ai_memory WHERE chat_id=? AND active=1 ORDER BY id DESC LIMIT 1000",(cid,))]
+
+    def feedback(self, cid, case_id, actor, label):
+        case=self.case(cid,case_id)
+        if not case or label not in ('ad','normal'):
+            raise ValueError("invalid_feedback")
+        with self.transaction():
+            self.db.execute("INSERT INTO ai_feedback(chat_id,case_id,actor,label,created_at) VALUES(?,?,?,?,?)",(cid,case_id,actor,label,int(time.time())))
+            if label=='ad':
+                self.db.execute("INSERT INTO ai_memory(chat_id,case_id,fingerprint,text,domains,image_hash,perceptual,actor,created_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,fingerprint) DO UPDATE SET active=1,actor=excluded.actor",
+                    (cid,case_id,case['fingerprint'],case['text'],case['domains'],case['image_hash'],case['perceptual'],actor,int(time.time())))
+                self.db.execute('UPDATE ai_memory SET urls=?,image_id_hash=? WHERE chat_id=? AND fingerprint=?',
+                                (case['urls'],case['image_id_hash'],cid,case['fingerprint']))
+                self.update_case(case_id,status='confirmed')
+            else:
+                self.db.execute("UPDATE ai_memory SET active=0 WHERE chat_id=? AND (fingerprint=? OR case_id=?)",(cid,case['fingerprint'],case_id))
+                if case['memory_id']:
+                    self.db.execute('UPDATE ai_memory SET active=0 WHERE chat_id=? AND id=?',(cid,case['memory_id']))
+                self.db.execute("INSERT OR REPLACE INTO ai_lists VALUES(?,?,?,?,?)",(cid,'normal_fingerprint',case['fingerprint'],actor,int(time.time())))
+                self.update_case(case_id,status='corrected')
+            self.db.execute("DELETE FROM ai_cache WHERE chat_id=?",(cid,))
+        return self.case(cid,case_id)
+
+    def prune(self):
+        now=int(time.time())
+        self.db.execute("DELETE FROM ai_cache WHERE expires_at<?",(now,))
+        self.db.execute("DELETE FROM ai_seen WHERE updated_at<?",(now-2*86400,))
+        for row in self.db.execute('SELECT chat_id FROM chats').fetchall():
+            cid=row['chat_id']; cutoff=now-self.config(cid)['retention_days']*86400
+            self.db.execute("UPDATE ai_cases SET text='' WHERE chat_id=? AND created_at<? AND text<>''",(cid,cutoff))
+            self.db.execute("UPDATE ai_cases SET urls='[]' WHERE chat_id=? AND created_at<? AND urls<>'[]'",(cid,cutoff))
+        self.db.execute("DELETE FROM ai_requests WHERE created_at<? AND status<>'pending'",(now-90*86400,))
+        self.db.execute("DELETE FROM ai_operations WHERE created_at<?",(now-7*86400,))

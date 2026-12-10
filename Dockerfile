@@ -4,9 +4,16 @@ WORKDIR /app
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 ARG WITH_OCR=0
-RUN if [ "$WITH_OCR" = "1" ]; then \
+ARG WITH_AI_IMAGES=0
+COPY requirements-ai-images.txt /app/requirements-ai-images.txt
+RUN if [ "$WITH_OCR" = "1" ] || [ "$WITH_AI_IMAGES" = "1" ]; then \
       apt-get update && apt-get install -y --no-install-recommends \
       tesseract-ocr tesseract-ocr-chi-sim \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
+RUN if [ "$WITH_AI_IMAGES" = "1" ]; then \
+      pip install --no-cache-dir -r /app/requirements-ai-images.txt \
+      && apt-get update && apt-get install -y --no-install-recommends zbar-tools \
       && rm -rf /var/lib/apt/lists/*; \
     fi
 RUN useradd --system --uid 10001 --home /app botuser \

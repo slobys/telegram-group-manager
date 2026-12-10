@@ -47,6 +47,7 @@ export default defineConfig({
         { text: '两字词、同音与拼音变体', link: '/moderation/variants' },
         { text: '导入、导出与精确例外', link: '/moderation/import-export' },
         { text: '智能反垃圾与链接', link: '/moderation/anti-spam' },
+        { text: 'AI 智能群管与 OpenClaw', link: '/moderation/ai-guard' },
         { text: '个人防刷屏与图片', link: '/moderation/anti-flood' },
         { text: '跨账号重复消息', link: '/cross-account-flood' },
         { text: '警告、禁言与封禁', link: '/moderation/penalties' },

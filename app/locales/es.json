@@ -1121,5 +1121,10 @@
   "博彩包赢招揽": "Promoción de apuestas con ganancias garantizadas",
   "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Combina señales de anuncios de alquiler de energía y apuestas con ganancias garantizadas; una moneda, un deporte o una sola @cuenta no bastan.",
   "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Requiere el antispam inteligente. Desactivado por defecto; observa primero. No lee nombres, historial ni texto dentro de imágenes.",
-  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "La observación global tiene prioridad. Los borrados automáticos pueden contar para el silencio acumulativo; las demás reglas son independientes."
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "La observación global tiene prioridad. Los borrados automáticos pueden contar para el silencio acumulativo; las demás reglas son independientes.",
+  "🧠 AI 智能群管": "🧠 Moderación del grupo con IA",
+  "仅疑似广告调用AI；默认仅检测。需要删除消息和限制成员权限，管理员豁免。": "Solo los anuncios sospechosos llegan a la IA; por defecto solo detecta. Requiere permisos para borrar y restringir; los administradores están exentos.",
+  "模型密钥通过服务器环境变量配置。低置信度、请求失败或额度耗尽均不处罚。": "Las claves se configuran mediante variables del servidor. La baja confianza, los errores o las cuotas agotadas nunca generan sanciones.",
+  "禁言阶梯默认24小时、7天、永久；误判可复核并撤销本模块禁言。": "Escala predeterminada: 24 horas, 7 días y permanente. Los falsos positivos pueden revisarse y las restricciones de este módulo revocarse.",
+  "AI 广告识别": "Detección de anuncios con IA"
 }

@@ -12,7 +12,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ("admin_ui", "commands", "economy_commands", "flood_ui", "member_ui", "points", "promotion", "service",
          "word_ui", "economy", "store", "raffle", "scheduler", "reply_rules", "variants", "word_library",
-         "flood_penalty", "moderation", "language_ui", "command_menu", "cross_flood", "feature_help", "ocr")
+         "flood_penalty", "moderation", "language_ui", "command_menu", "cross_flood", "feature_help", "ocr", "ai_guard/engine")
 
 
 def chinese(value):
@@ -79,7 +79,7 @@ def mark_source(path):
     for start, end, value in sorted(replacements, reverse=True):
         raw = raw[:start]+value.encode("utf-8")+raw[end:]
     source = raw.decode("utf-8")
-    if "from .i18n import" not in source:
+    if "from .i18n import" not in source and "from ..i18n import" not in source:
         pos = source.find("\n", source.find('"""', 3)+3)+1 if source.startswith('"""') else 0
         source = source[:pos]+"from .i18n import msg as _ui, join_text\n"+source[pos:]
     ast.parse(source)

@@ -1121,5 +1121,10 @@
   "博彩包赢招揽": "Gokpromotie met winstgarantie",
   "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Combineert signalen van energiehuur en gokken met winstgarantie; alleen een valuta, sport of één @account is onvoldoende.",
   "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Vereist slimme antispam. Standaard uit; observeer eerst. Leest geen namen, berichtgeschiedenis of tekst in afbeeldingen.",
-  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Globale observatie heeft voorrang. Automatische verwijderingen kunnen meetellen voor cumulatief dempen; andere regels blijven onafhankelijk."
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Globale observatie heeft voorrang. Automatische verwijderingen kunnen meetellen voor cumulatief dempen; andere regels blijven onafhankelijk.",
+  "🧠 AI 智能群管": "🧠 AI-groepsmoderatie",
+  "仅疑似广告调用AI；默认仅检测。需要删除消息和限制成员权限，管理员豁免。": "Alleen verdachte advertenties gaan naar AI; standaard alleen detectie. Verwijder- en beperkingsrechten vereist; beheerders zijn vrijgesteld.",
+  "模型密钥通过服务器环境变量配置。低置信度、请求失败或额度耗尽均不处罚。": "Modelsleutels worden in de serveromgeving ingesteld. Lage zekerheid, fouten of uitgeputte quota leiden nooit tot straf.",
+  "禁言阶梯默认24小时、7天、永久；误判可复核并撤销本模块禁言。": "Standaardstappen: 24 uur, 7 dagen, permanent. Foutmeldingen kunnen worden beoordeeld en beperkingen van deze module teruggedraaid.",
+  "AI 广告识别": "AI-advertentiedetectie"
 }

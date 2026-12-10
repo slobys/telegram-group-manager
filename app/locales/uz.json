@@ -1121,5 +1121,10 @@
   "博彩包赢招揽": "Yutuq kafolatlangan qimor reklamasi",
   "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Energiya ijarasi va yutuq kafolatlangan qimor belgilarini birga tekshiradi; valyuta, sport yoki bitta @hisobning o‘zi yetarli emas.",
   "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Aqlli spam himoyasi yoqilishi kerak. Dastlab o‘chiq; avval kuzating. Ismlar, xabarlar tarixi yoki rasmlardagi matnni o‘qimaydi.",
-  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Umumiy kuzatuv ustuvor. Avtomatik o‘chirishlar jamlangan yozish chekloviga hisoblanishi mumkin; boshqa qoidalar mustaqil."
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Umumiy kuzatuv ustuvor. Avtomatik o‘chirishlar jamlangan yozish chekloviga hisoblanishi mumkin; boshqa qoidalar mustaqil.",
+  "🧠 AI 智能群管": "🧠 AI guruh boshqaruvi",
+  "仅疑似广告调用AI；默认仅检测。需要删除消息和限制成员权限，管理员豁免。": "Faqat shubhali reklama AI’ga yuboriladi; dastlab faqat aniqlash. O‘chirish va cheklash huquqlari kerak; administratorlar mustasno.",
+  "模型密钥通过服务器环境变量配置。低置信度、请求失败或额度耗尽均不处罚。": "Model kalitlari server muhitida sozlanadi. Past ishonch, xato yoki tugagan kvota jazo keltirib chiqarmaydi.",
+  "禁言阶梯默认24小时、7天、永久；误判可复核并撤销本模块禁言。": "Standart bosqichlar: 24 soat, 7 kun, doimiy. Xatolar tekshiriladi va ushbu modul cheklovlari bekor qilinadi.",
+  "AI 广告识别": "AI reklama aniqlash"
 }

@@ -1121,5 +1121,10 @@
   "博彩包赢招揽": "Garantili kazanç vaat eden kumar reklamı",
   "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Enerji kiralama ve garantili kazanç vaat eden kumar belirtilerini birlikte inceler; tek başına para birimi, spor veya bir @hesap yeterli değildir.",
   "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Akıllı spam koruması gerekir. Varsayılan olarak kapalıdır; önce gözlemleyin. Adları, mesaj geçmişini veya görsel içindeki yazıları okumaz.",
-  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Genel gözlem önceliklidir. Otomatik silmeler birikimli susturmaya sayılabilir; diğer kurallar bağımsızdır."
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Genel gözlem önceliklidir. Otomatik silmeler birikimli susturmaya sayılabilir; diğer kurallar bağımsızdır.",
+  "🧠 AI 智能群管": "🧠 AI grup yönetimi",
+  "仅疑似广告调用AI；默认仅检测。需要删除消息和限制成员权限，管理员豁免。": "Yalnızca şüpheli reklamlar AI’ya gönderilir; varsayılan yalnızca tespittir. Silme ve kısıtlama izinleri gerekir; yöneticiler muaftır.",
+  "模型密钥通过服务器环境变量配置。低置信度、请求失败或额度耗尽均不处罚。": "Model anahtarları sunucu ortamında ayarlanır. Düşük güven, hata veya dolan kota ceza doğurmaz.",
+  "禁言阶梯默认24小时、7天、永久；误判可复核并撤销本模块禁言。": "Varsayılan aşamalar: 24 saat, 7 gün, kalıcı. Hatalar incelenebilir ve bu modülün kısıtlamaları geri alınabilir.",
+  "AI 广告识别": "AI reklam tespiti"
 }

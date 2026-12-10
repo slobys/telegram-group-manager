@@ -443,11 +443,15 @@ GUIDES["promotion"] = (_ui('📖 功能说明') + "\n" + promotion.TITLE + "\n\n
                        + "\n\n" + promotion.HINT + "\n\n" + promotion.EFFECT, "moderation/anti-spam.html#广告组合识别")
 GUIDES["spam"] = (GUIDES["spam"][0] + "\n\n" + promotion.TITLE + ": " + promotion.DESCRIPTION
                   + "\n" + promotion.HINT, GUIDES["spam"][1])
+GUIDES["aiguard"] = (_ui('📖 功能说明') + "\n" + _ui('🧠 AI 智能群管') + "\n\n"
+                    + _ui('仅疑似广告调用AI；默认仅检测。需要删除消息和限制成员权限，管理员豁免。') + "\n\n"
+                    + _ui('模型密钥通过服务器环境变量配置。低置信度、请求失败或额度耗尽均不处罚。') + "\n\n"
+                    + _ui('禁言阶梯默认24小时、7天、永久；误判可复核并撤销本模块禁言。'), "moderation/ai-guard.html")
 
 # Route names are allowlisted independently of content keys. Help cannot jump
 # to arbitrary callbacks, or turn a member's back button into a write action.
 ADMIN_PAGES = {key: key for key in (
-    "spam", "promotion", "links", "forward", "flood", "floodrepeat", "floodmedia", "crossflood",
+    "spam", "promotion", "aiguard", "links", "forward", "flood", "floodrepeat", "floodmedia", "crossflood",
     "words", "wordpacks", "wordpenalty", "verify", "raid", "members", "bots", "photo", "ocr", "domains",
     "manage", "welcome", "replies", "schedules", "stats", "activity", "overview",
     "audit", "logs", "permissions", "points", "shop", "orders", "raffle", "language", "help",

@@ -847,7 +847,7 @@ class Store:
 
     def audit(self, chat_id, message_id, target_id, reason, outcome, source="text", now=None, *, rule_key="", pack_id="", match_kind=""):
         """Bounded metadata only. Observation never enters punitive strike history."""
-        if outcome not in ("observed", "deleted", "cleared", "failed") or source not in ("text", "ocr", "channel"):
+        if outcome not in ("observed", "deleted", "cleared", "failed") or source not in ("text", "ocr", "channel", "ai"):
             raise ValueError(_ui('未知审核状态'))
         when = int(time.time() if now is None else now)
         # A confirmed single deletion may upgrade a bulk submission, while

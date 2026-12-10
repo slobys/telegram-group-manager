@@ -1121,5 +1121,10 @@
   "博彩包赢招揽": "Promosi judi dengan jaminan menang",
   "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Menggabungkan ciri iklan sewa energi dan judi dengan jaminan menang; mata uang, olahraga, atau satu @akun saja tidak cukup.",
   "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Memerlukan antispam cerdas. Nonaktif secara bawaan; amati dahulu. Tidak membaca nama, riwayat pesan, atau teks dalam gambar.",
-  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Mode pengamatan global diutamakan. Penghapusan otomatis dapat dihitung untuk pembisuan kumulatif; aturan lain tetap independen."
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Mode pengamatan global diutamakan. Penghapusan otomatis dapat dihitung untuk pembisuan kumulatif; aturan lain tetap independen.",
+  "🧠 AI 智能群管": "🧠 Moderasi grup AI",
+  "仅疑似广告调用AI；默认仅检测。需要删除消息和限制成员权限，管理员豁免。": "Hanya iklan mencurigakan dikirim ke AI; bawaan hanya deteksi. Perlu izin menghapus dan membatasi; admin dikecualikan.",
+  "模型密钥通过服务器环境变量配置。低置信度、请求失败或额度耗尽均不处罚。": "Kunci model diatur melalui variabel lingkungan server. Keyakinan rendah, kegagalan, atau kuota habis tidak pernah memicu hukuman.",
+  "禁言阶梯默认24小时、7天、永久；误判可复核并撤销本模块禁言。": "Tahapan bawaan: 24 jam, 7 hari, permanen. Salah deteksi dapat ditinjau dan pembatasan milik modul ini dibatalkan.",
+  "AI 广告识别": "Deteksi iklan AI"
 }

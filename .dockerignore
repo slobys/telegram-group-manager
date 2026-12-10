@@ -1,6 +1,9 @@
 .git
 .env
 .env.*
+ai-config.json
+compose.override.yaml
+integrations/openclaw/groupguard-manager/config.json
 data
 tests
 __pycache__

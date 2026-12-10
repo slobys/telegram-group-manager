@@ -1,0 +1,6 @@
+# Copy to compose.override.yaml only when enabling authenticated management.
+# Docker binds the host port to loopback; use an SSH tunnel to reach it.
+services:
+  groupbot:
+    ports:
+      - "127.0.0.1:8766:8766"

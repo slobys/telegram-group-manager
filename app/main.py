@@ -24,6 +24,17 @@ def run(api, store, config):
     global _running
     identity = api.call("getMe")
     bot = GroupBot(api, store, identity["id"], identity["username"], config.owner_ids)
+    try:
+        return _run_bot(api, store, config, bot)
+    finally:
+        bot.ai.shutdown()
+        bot.ocr.shutdown()
+
+
+def _run_bot(api, store, config, bot):
+    global _running
+    from .ai_guard.management import start as start_ai_management
+    bot.ai.server = start_ai_management(bot.ai)
     # A new dedicated token can safely switch from webhook to polling.
     # No pending updates are deliberately discarded.
     api.call("deleteWebhook", drop_pending_updates=False)
@@ -38,6 +49,10 @@ def run(api, store, config):
     trace_latency = os.getenv("LATENCY_DEBUG", "0").lower() in (
         "1", "true", "yes", "on")
     while _running:
+        try:
+            bot.ai.tick()
+        except Exception:
+            LOG.warning("AI群管后台处理异常，原有防护继续运行")
         try:
             bot.drain_ocr()
         except Exception:
@@ -69,7 +84,7 @@ def run(api, store, config):
             # configured 10-second expiration is not delayed by a 25s poll.
             effective_timeout = (
                 min(config.poll_timeout, 3)
-                if store.has_pending_notice_deletions() else config.poll_timeout)
+                if store.has_pending_notice_deletions() or bot.ai.active or bot.ai.server else config.poll_timeout)
             updates = api.call(
                 "getUpdates", offset=store.offset() + 1,
                 timeout=effective_timeout, limit=50,
@@ -105,7 +120,6 @@ def run(api, store, config):
                     break
                 time.sleep(1)
             backoff = min(backoff * 2, 30)
-    bot.ocr.shutdown()
 
 
 def main():

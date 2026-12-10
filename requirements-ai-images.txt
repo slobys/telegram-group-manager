@@ -1,0 +1,2 @@
+# Optional image sanitation/perceptual fingerprints. No change to the base bot.
+Pillow==13.0.0

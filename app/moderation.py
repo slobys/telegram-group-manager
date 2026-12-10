@@ -17,7 +17,7 @@ _LINK = re.compile(
     r"(?::\d{1,5})?(?:/[^\s<>]*)?",
     flags=re.IGNORECASE)
 _ZERO_WIDTH = {"\u200b", "\u200c", "\u200d", "\ufeff", "\u2060", "\u034f"}
-_MENTION = re.compile(r"(?<![\w@])@[a-zA-Z][a-zA-Z0-9_]{4,31}\b")
+_MENTION = re.compile(r"(?<![a-zA-Z0-9_@])@[a-zA-Z][a-zA-Z0-9_]{4,31}(?![a-zA-Z0-9_])")
 _OBFUSCATED_DOT = re.compile(
     r"\s*(?:\[\s*(?:\.|dot)\s*\]|\(\s*(?:\.|dot)\s*\))\s*"
     r"|(?<=\w)\s+\.\s*|\.\s+(?=\w)", re.IGNORECASE)

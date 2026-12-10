@@ -1121,5 +1121,10 @@
   "博彩包赢招揽": "Spelreklam med vinstgaranti",
   "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Kombinerar tecken på energihyra och spel med vinstgaranti; en valuta, sport eller ett enda @konto räcker inte.",
   "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Kräver smart skräppostskydd. Av som standard; observera först. Läser inte namn, meddelandehistorik eller text i bilder.",
-  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Global observation har företräde. Automatiska raderingar kan räknas mot samlad avstängning av skrivåtkomst; andra regler är oberoende."
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Global observation har företräde. Automatiska raderingar kan räknas mot samlad avstängning av skrivåtkomst; andra regler är oberoende.",
+  "🧠 AI 智能群管": "🧠 AI-gruppmoderering",
+  "仅疑似广告调用AI；默认仅检测。需要删除消息和限制成员权限，管理员豁免。": "Bara misstänkta annonser skickas till AI; standard är enbart identifiering. Kräver raderings- och begränsningsrättigheter; administratörer undantas.",
+  "模型密钥通过服务器环境变量配置。低置信度、请求失败或额度耗尽均不处罚。": "Modellnycklar ställs in i servermiljön. Låg säkerhet, fel eller slut på kvoten leder aldrig till straff.",
+  "禁言阶梯默认24小时、7天、永久；误判可复核并撤销本模块禁言。": "Standardsteg: 24 timmar, 7 dagar, permanent. Fel kan granskas och begränsningar från denna modul återkallas.",
+  "AI 广告识别": "AI-annonsidentifiering"
 }

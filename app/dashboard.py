@@ -139,6 +139,7 @@ def render_group(db, chat_id, tz):
     stats_week = _stats(db, chat_id, week_start, today)
     config = json.loads(chat["settings"] or "{}")
     body = ('<p><a href="/">← 返回群组列表</a></p>'
+            f'<p><a href="/ai?id={int(chat_id)}">🧠 AI 智能群管 · 用量与处理记录</a></p>'
             f'<h2>{esc(chat["title"])}</h2>'
             f'<p class="tiny">群组 ID：{int(chat_id)} · {esc(tz.key)}</p>'
             '<h2>今日概览</h2><div class="grid">'
@@ -320,13 +321,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
             with closing(dashboard_db(self.server.db_path)) as db:
                 if path.path == "/":
                     return self._send(HTTPStatus.OK, render_overview(db, self.server.tz))
-                if path.path == "/group":
+                if path.path in ("/group", "/ai"):
                     params = parse_qs(path.query)
                     raw = params.get("id", [""])[0]
                     if not re.fullmatch(r"-?\d{1,20}", raw):
                         return self._send(HTTPStatus.BAD_REQUEST, page(
                             "错误", "<p>无效群组 ID。</p>"))
-                    group = render_group(db, int(raw), self.server.tz)
+                    if path.path == "/ai":
+                        from .ai_guard.dashboard import render as render_ai
+                        body=render_ai(db,int(raw),self.server.tz)
+                        group=page('AI 智能群管',body) if body is not None else None
+                    else:
+                        group = render_group(db, int(raw), self.server.tz)
                     if group is not None:
                         return self._send(HTTPStatus.OK, group)
         except (sqlite3.Error, OSError, ValueError) as exc:

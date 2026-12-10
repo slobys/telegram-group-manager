@@ -1130,5 +1130,10 @@
   "博彩包赢招揽": "Guaranteed-win gambling promotion",
   "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Combines signals for energy rental ads and guaranteed-win gambling pitches; a currency, sport or single @account alone never triggers it.",
   "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Requires Smart anti-spam. Off by default; observe first. Does not read names, message history or text inside images.",
-  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Global observe takes priority. Automatic deletion may count toward cumulative muting; other rules remain independent."
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Global observe takes priority. Automatic deletion may count toward cumulative muting; other rules remain independent.",
+  "🧠 AI 智能群管": "🧠 AI group moderation",
+  "仅疑似广告调用AI；默认仅检测。需要删除消息和限制成员权限，管理员豁免。": "Only suspected ads reach AI; detection-only by default. Delete and restrict permissions are required; administrators are exempt.",
+  "模型密钥通过服务器环境变量配置。低置信度、请求失败或额度耗尽均不处罚。": "Model keys are configured in server environment variables. Low confidence, failed calls or exhausted quotas never trigger punishment.",
+  "禁言阶梯默认24小时、7天、永久；误判可复核并撤销本模块禁言。": "Default mute ladder: 24 hours, 7 days, permanent. False positives can be reviewed and restrictions owned by this module reversed.",
+  "AI 广告识别": "AI ad detection"
 }

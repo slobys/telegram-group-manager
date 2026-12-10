@@ -1121,5 +1121,10 @@
   "博彩包赢招揽": "Promovare de pariuri cu câștig garantat",
   "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Combină indicii de închiriere a energiei și pariuri cu câștig garantat; doar o monedă, un sport sau un singur @cont nu este suficient.",
   "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Necesită antispam inteligent. Dezactivat implicit; observați mai întâi. Nu citește nume, istoricul mesajelor sau textul din imagini.",
-  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Observarea globală are prioritate. Ștergerile automate pot conta pentru restricționarea cumulativă; celelalte reguli rămân independente."
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Observarea globală are prioritate. Ștergerile automate pot conta pentru restricționarea cumulativă; celelalte reguli rămân independente.",
+  "🧠 AI 智能群管": "🧠 Moderare AI a grupului",
+  "仅疑似广告调用AI；默认仅检测。需要删除消息和限制成员权限，管理员豁免。": "Doar reclamele suspecte ajung la AI; implicit doar detectare. Necesită drepturi de ștergere și restricționare; administratorii sunt exceptați.",
+  "模型密钥通过服务器环境变量配置。低置信度、请求失败或额度耗尽均不处罚。": "Cheile modelului se configurează în mediul serverului. Încrederea redusă, erorile sau cotele epuizate nu duc la sancțiuni.",
+  "禁言阶梯默认24小时、7天、永久；误判可复核并撤销本模块禁言。": "Trepte implicite: 24 de ore, 7 zile, permanent. Erorile pot fi revizuite, iar restricțiile acestui modul anulate.",
+  "AI 广告识别": "Detectarea reclamelor prin AI"
 }

@@ -15,3 +15,11 @@ OCR_ENABLED=0
 # 可选排查按钮卡顿：设为 1 时记录每次非轮询 API 请求及按钮处理耗时。
 # 故障排查结束后恢复 0，避免在活跃群产生大量 INFO 日志。
 LATENCY_DEBUG=0
+# Optional AI moderation: model/management profiles in the persistent data volume.
+# Leave empty to keep third-party AI and management HTTP disabled.
+GROUPGUARD_AI_CONFIG=
+GROUPGUARD_AI_KEY=
+GROUPGUARD_AI_GEMINI_KEY=
+GROUPGUARD_AI_DEEPSEEK_KEY=
+GROUPGUARD_AI_MANAGEMENT_TOKEN=
+WITH_AI_IMAGES=0

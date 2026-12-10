@@ -25,7 +25,7 @@ def configuration(bot_id):
 def prepare(base, suffix, bot_id=None):
     project = base/f"ggmig-{suffix}-{secrets.token_hex(5)}"
     project.mkdir()
-    for name in ("Dockerfile", "requirements.txt", "config.sample"):
+    for name in ("Dockerfile", "requirements.txt", "requirements-ai-images.txt", "config.sample"):
         shutil.copy2(PROJECT/name, project/name)
     shutil.copytree(PROJECT/"app", project/"app", ignore=shutil.ignore_patterns("__pycache__"))
     compose = (PROJECT/"compose.yaml").read_text(encoding="utf-8")

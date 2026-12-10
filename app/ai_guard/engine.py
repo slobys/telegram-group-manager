@@ -1,0 +1,439 @@
+"""Bounded workers classify; only the existing polling thread can moderate."""
+import hashlib
+import json
+import logging
+import time
+import uuid
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor, Future
+from queue import Queue, Empty, Full
+
+from ..api import TelegramAPIError
+from ..i18n import msg as _ui
+from .config import AIConfig
+from .store import Repository
+from . import rules, providers, images
+
+LOG=logging.getLogger('groupguard.ai')
+REASON=_ui('AI 广告识别')
+RESTRICTED={key:False for key in ('can_send_messages','can_send_audios','can_send_documents','can_send_photos',
+    'can_send_videos','can_send_video_notes','can_send_voice_notes','can_send_polls','can_send_other_messages','can_add_web_page_previews')}
+
+
+def uncertain(reason):
+    return {'label':'uncertain','confidence':0.,'category':'other','intent':'none','reason':reason}
+
+
+class Controller:
+    def __init__(self,bot,config=None,classifier=None,image_reader=None):
+        self.bot=bot; self.repo=Repository(bot.store)
+        self.config=config if config is not None else AIConfig.load()
+        self.classifier=classifier or providers.classify
+        self.image_reader=image_reader or images.inspect
+        self.executor=None; self.image_executor=None; self.flights={}; self.waiting=[]
+        self.verdicts=deque()
+        self.controls=Queue(maxsize=64); self.closed=False; self.cooldown={}
+        self.last_prune=0; self.server=None
+
+    def _pool(self):
+        if self.executor is None:
+            workers=max([p.concurrency for p in self.config.profiles.values()]+[1])
+            self.executor=ThreadPoolExecutor(max_workers=min(workers,8),thread_name_prefix='groupguard-ai')
+        return self.executor
+
+    def _image_pool(self):
+        if self.image_executor is None:
+            self.image_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='groupguard-ai-image')
+        return self.image_executor
+
+    @property
+    def active(self):
+        return bool(self.flights or self.waiting or self.verdicts or not self.controls.empty()
+                    or self.repo.db.execute("SELECT 1 FROM ai_cases WHERE stage IN ('delete_wait','mute_wait') LIMIT 1").fetchone())
+
+    def _member(self,cid,uid):
+        person=self.bot.api.call('getChatMember',chat_id=cid,user_id=uid)
+        return person if isinstance(person,dict) and person.get('status') in ('member','restricted') else None
+
+    def ingest(self,message,eligible=True):
+        if self.closed or message.get('sender_chat') or (message.get('from') or {}).get('is_bot'):
+            return
+        cid=message['chat']['id']; uid=(message.get('from') or {}).get('id')
+        if not uid or uid==self.bot.bot_id or not message.get('message_id'):
+            return
+        config=self.repo.config(cid)
+        if not config['enabled']:
+            return
+        item=rules.prepare(message,config['content_chars'])
+        self.repo.seen(cid,item['mid'],uid,item['version'])
+        if not eligible or str(uid) in self.repo.listed(cid,'user_white'):
+            return
+        previous=self.repo.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND message_id=?",(cid,item['mid'])).fetchone()
+        if previous and (previous['version']==item['version'] or previous['strike']):
+            return
+        item['revision']=config['revision']; item['expires']=time.monotonic()+120
+        timestamp=message.get('edit_date') or message.get('date')
+        if type(timestamp) is int and int(time.time())-timestamp>600:
+            return self._unavailable(item,'message_too_old')
+        if self.repo.has(cid,'normal_fingerprint',item['fingerprint']):
+            return
+        gate=rules.signals(item,config,self.repo.listed(cid,'domain_black'),self.repo.listed(cid,'domain_white'))
+        if gate['normal']:
+            return
+        try:
+            if not self._member(cid,uid): return
+        except TelegramAPIError:
+            return
+        self._route(item,config,gate)
+
+    def _route(self,item,config,gate=None):
+        gate=gate or rules.signals(item,config,self.repo.listed(item['cid'],'domain_black'),self.repo.listed(item['cid'],'domain_white'))
+        if gate['normal'] or self.repo.has(item['cid'],'normal_fingerprint',item['fingerprint']):
+            return
+        memory=rules.remembered(item,self.repo.memory(item['cid'])) if config['local_enabled'] else None
+        if memory or config['local_enabled'] and gate['local_ad']:
+            if memory: item={**item,'memory_id':memory['id']}
+            verdict={'label':'ad','confidence':1.,'category':'commercial','intent':'sell',
+                     'reason':'administrator_confirmed_memory' if memory else 'multiple_local_promotion_signals'}
+            self._verdict(item,verdict,'memory' if memory else 'local')
+            return
+        if item.get('photo_id') and config['images_enabled'] and not item.get('image_hash'):
+            key=f"image:{item['cid']}:{item['fingerprint']}:{config['revision']}"
+            if key in self.flights:
+                if len(self.flights[key]['items'])<100: self.flights[key]['items'].append(item)
+                return
+            if len(self.flights)+len(self.waiting)>=self.config.queue_size:
+                return self._unavailable(item,'queue_full')
+            future=self._image_pool().submit(self._inspect,item['photo_id'])
+            self.flights[key]={'kind':'image','future':future,'items':[item]}
+            return
+        if not gate.get('suspect') or not config['semantic_enabled'] and not (item.get('image_hash') and config['images_enabled'] and item.get('jpeg')):
+            return
+        profile=self.config.profiles.get(config['profile'])
+        if profile is None or self.config.error:
+            return self._unavailable(item,'model_profile_unconfigured')
+        if profile.provider!='ollama' and not profile.key:
+            return self._unavailable(item,'model_key_unconfigured')
+        if item.get('image_hash') and not profile.vision_model:
+            # Local QR/OCR remains available even without a vision model.
+            item.pop('jpeg',None)
+        if not config['semantic_enabled'] and not item.get('jpeg'):
+            return self._unavailable(item,'vision_model_unconfigured')
+        prompt_version=hashlib.sha256((providers.SYSTEM+json.dumps(providers.SCHEMA,sort_keys=True)).encode()).hexdigest()[:16]
+        key=hashlib.sha256(f"{prompt_version}:{item['cid']}:{config['revision']}:{profile.signature}:{item['fingerprint']}:{bool(item.get('jpeg'))}".encode()).hexdigest()
+        cached=self.repo.cache(item['cid'],key)
+        if cached:
+            return self._verdict(item,cached,'cache')
+        if key in self.flights:
+            items=self.flights[key]['items']
+            if len(items)<100 and not any(i['mid']==item['mid'] and i['version']==item['version'] for i in items): items.append(item)
+            return
+        for waiting in self.waiting:
+            if waiting['key']==key:
+                if len(waiting['items'])<100: waiting['items'].append(item)
+                return
+        if len(self.waiting)+len(self.flights)>=self.config.queue_size:
+            return self._unavailable(item,'queue_full')
+        self.waiting.append({'key':key,'kind':'model','profile':profile,'items':[item]})
+
+    def _inspect(self,file_id):
+        return self.image_reader(self.bot.api.fetch_photo(file_id,max_bytes=3_000_000))
+
+    def _unavailable(self,item,reason):
+        return self.repo.record(item,uncertain(reason),'system','needs_review')
+
+    def _valid(self,item):
+        config=self.repo.config(item['cid'])
+        if item.get('memory_id') and not self.repo.db.execute('SELECT 1 FROM ai_memory WHERE chat_id=? AND id=? AND active=1',(item['cid'],item['memory_id'])).fetchone():
+            return False
+        return (config['enabled'] and config['revision']==item['revision']
+                and time.monotonic()<item['expires'] and self.repo.current(item['cid'],item['mid'],item['version'])
+                and not self.repo.has(item['cid'],'normal_fingerprint',item['fingerprint'])
+                and str(item['uid']) not in self.repo.listed(item['cid'],'user_white'))
+
+    def tick(self):
+        if self.closed: return
+        control_deadline=time.monotonic()+.25
+        for _ in range(16):
+            try: task=self.controls.get_nowait()
+            except Empty: break
+            future,actor,cid,op,data,request_id=task
+            try: future.set_result(self.control(actor,cid,op,data,request_id=request_id))
+            except Exception as exc:
+                future.set_result({'ok':False,'error':str(exc) if isinstance(exc,ValueError) else 'operation_failed'})
+            if time.monotonic()>control_deadline: break
+        for key,flight in list(self.flights.items()):
+            future=flight['future']
+            if not future.running() and not future.done() and not any(self._valid(i) for i in flight['items']) and future.cancel():
+                del self.flights[key]
+                if flight['kind']=='model': self.repo.settle(flight['request_id'],{'input':0,'output':0,'total':0},cancelled=True)
+                continue
+            if not future.done(): continue
+            del self.flights[key]
+            try:
+                result=future.result()
+            except Exception as exc:
+                if flight['kind']=='model':
+                    self.repo.settle(flight['request_id'],getattr(exc,'usage',None),error=True)
+                    self.cooldown[flight['profile'].name]=time.monotonic()+30
+                for item in flight['items']:
+                    if self._valid(item): self._unavailable(item,'image_inspection_failed' if flight['kind']=='image' else 'ai_request_failed')
+                continue
+            if flight['kind']=='image':
+                for item in flight['items']:
+                    if not self._valid(item): continue
+                    enriched=dict(item); enriched.update({k:v for k,v in result.items() if k not in ('ocr',)})
+                    # QR data is never fetched. Only its domains/intent text are used.
+                    if result.get('sensitive_qr'):
+                        enriched.pop('jpeg',None)
+                        enriched['qr']=[]
+                    projected=rules.prepare({'message_id':item['mid'],'from':{'id':item['uid']},'chat':{'id':item['cid']},
+                        'text':item['local_text']+'\n'+('' if result.get('sensitive_qr') else result.get('ocr',''))+'\n'+'\n'.join(enriched.get('qr',[]))},self.repo.config(item['cid'])['content_chars'])
+                    enriched['text']=projected['text']; enriched['local_text']=projected['local_text']
+                    enriched['targets']=sorted(set(item['targets']+projected['targets']))[:40]
+                    enriched['urls']=sorted(set(item.get('urls',[])+projected.get('urls',[])))[:20]
+                    enriched['has_contact']=projected['has_contact'] or item['has_contact']
+                    enriched['fingerprint']=hashlib.sha256(json.dumps({'text':item['local_text'],'image':result['image_hash'],
+                        'targets':enriched['targets'],'forward':item['forwarded']},sort_keys=True).encode()).hexdigest()
+                    self._route(enriched,self.repo.config(item['cid']))
+            else:
+                try:
+                    verdict,consumed=result; verdict=providers.validate(verdict)
+                    self.repo.settle(flight['request_id'],consumed)
+                except Exception:
+                    self.repo.settle(flight['request_id'],error=True)
+                    for item in flight['items']:
+                        if self._valid(item): self._unavailable(item,'invalid_ai_output')
+                    continue
+                first=flight['items'][0]
+                self.repo.cache_put(first['cid'],key,verdict,ttl=3600)
+                for item in flight['items']:
+                    if self._valid(item): self._verdict(item,verdict,'ai')
+        for pending in list(self.waiting):
+            profile=pending['profile']; items=[i for i in pending['items'] if self._valid(i)]
+            if not items:
+                self.waiting.remove(pending); continue
+            if self.cooldown.get(profile.name,0)>time.monotonic():
+                self.waiting.remove(pending)
+                for item in items: self._unavailable(item,'provider_cooldown')
+                continue
+            active=sum(f['kind']=='model' and f['profile'].name==profile.name for f in self.flights.values())
+            if active>=profile.concurrency: continue
+            self.waiting.remove(pending); first=items[0]
+            request_id=uuid.uuid4().hex
+            amount=providers.reservation(profile,first['text'],bool(first.get('jpeg')),first['targets'])
+            if not self.repo.reserve(request_id,first['cid'],profile,amount,self.repo.config(first['cid'])['daily_tokens']):
+                for item in items: self._unavailable(item,'daily_budget_exhausted')
+                continue
+            try:
+                future=self._pool().submit(self.classifier,profile,first['text'],first['targets'],first.get('jpeg'))
+            except RuntimeError:
+                self.repo.settle(request_id,error=True)
+                continue
+            self.flights[pending['key']]={**pending,'items':items,'future':future,'request_id':request_id}
+        apply_deadline=time.monotonic()+.25
+        for _ in range(16):
+            if not self.verdicts: break
+            self._apply_verdict(*self.verdicts.popleft())
+            if time.monotonic()>apply_deadline: break
+        due=self.repo.db.execute("SELECT id FROM ai_cases WHERE stage IN ('delete_wait','mute_wait') AND next_at<=? LIMIT 4",(int(time.time()),)).fetchall()
+        for row in due:
+            self._step(row[0])
+            if time.monotonic()>apply_deadline: break
+        if time.monotonic()-self.last_prune>3600:
+            self.repo.prune(); self.last_prune=time.monotonic()
+
+    def _verdict(self,item,verdict,source):
+        if len(self.verdicts)>=self.config.queue_size*4:
+            return self._unavailable(item,'result_queue_full')
+        self.verdicts.append((item,verdict,source))
+
+    def _apply_verdict(self,item,verdict,source):
+        if not self._valid(item): return
+        config=self.repo.config(item['cid'])
+        if verdict['label']=='normal':
+            return  # Cache normal outcomes, never persist normal chat text.
+        case=self.repo.record(item,verdict,source)
+        self.bot.store.audit(item['cid'],item['mid'],item['uid'],REASON,'observed','ai',
+                             rule_key=verdict['category'],match_kind=source)
+        if (verdict['label']!='ad' or verdict['confidence']<config['threshold'] or config['observe_only']
+                or self.bot.store.settings(item['cid'])['observe_only'] or case['strike'] or case['status']=='corrected'):
+            return
+        gate=rules.signals(item,config,self.repo.listed(item['cid'],'domain_black'),self.repo.listed(item['cid'],'domain_white'))
+        if not gate.get('local_ad') and not set(gate['signals']) & {'solicitation','commercial','price','custom_pattern'}:
+            return  # A model must not turn one URL or QR into an automatic mute.
+        try:
+            person=self._member(item['cid'],item['uid'])
+            if not person: return
+            if not self.bot.is_supergroup(item['cid']) or not self.bot.bot_can(item['cid'],'can_delete_messages') or not self.bot.bot_can(item['cid'],'can_restrict_members'):
+                self.repo.update_case(case['id'],status='missing_permissions'); return
+        except TelegramAPIError:
+            self.repo.update_case(case['id'],status='needs_review'); return
+        ordinal=self.repo.db.execute("SELECT COUNT(*) FROM ai_cases WHERE chat_id=? AND user_id=? AND strike>0 AND status<>'corrected'",(item['cid'],item['uid'])).fetchone()[0]+1
+        minutes=config['mute_minutes'][min(ordinal-1,len(config['mute_minutes'])-1)]
+        previous={'member':{k:v for k,v in person.items() if k in ('status','until_date') or k.startswith('can_') and type(v) is bool},
+                  'revision':config['revision'],'bot_owned':False}
+        self.repo.update_case(case['id'],strike=ordinal,stage='delete_wait',status='pending',
+                              until_at=int(time.time())+minutes*60 if minutes else 0,previous=json.dumps(previous))
+        self._step(case['id'])
+
+    def _retry(self,case,stage,exc):
+        attempts=case['attempts']+1
+        if attempts>=4 or exc.error_code in (400,401,403):
+            self.repo.update_case(case['id'],stage='none',status='needs_review',attempts=attempts)
+        else:
+            retry=exc.retry_after if type(exc.retry_after) is int else 0
+            delay=max(min(max(0,retry),300),min(2**attempts,30))
+            self.repo.update_case(case['id'],stage=stage,status='retrying',attempts=attempts,next_at=int(time.time())+delay)
+
+    def _step(self,case_id):
+        raw=self.repo.db.execute("SELECT * FROM ai_cases WHERE id=?",(case_id,)).fetchone()
+        if raw is None: return
+        case=dict(raw); cid,uid=case['chat_id'],case['user_id']; config=self.repo.config(cid)
+        previous=json.loads(case['previous'])
+        if (case['status']=='corrected' or not config['enabled'] or config['observe_only']
+                or self.bot.store.settings(cid)['observe_only'] or config['revision']!=previous.get('revision')
+                or str(uid) in self.repo.listed(cid,'user_white') or not self.repo.current(cid,case['message_id'],case['version'])
+                or int(time.time())-case['created_at']>600):
+            self.repo.update_case(case_id,stage='none',status='cancelled' if case['status']!='corrected' else 'corrected'); return
+        stage=case['stage']
+        try:
+            person=self._member(cid,uid)
+            if not person or not self.bot.bot_can(cid,'can_delete_messages') or not self.bot.bot_can(cid,'can_restrict_members'):
+                self.repo.update_case(case_id,stage='none',status='missing_permissions'); return
+            if stage=='delete_wait':
+                self.repo.update_case(case_id,stage='deleting')
+                try:
+                    result=self.bot.api.call('deleteMessage',chat_id=cid,message_id=case['message_id'])
+                except TelegramAPIError as exc:
+                    if not (case['attempts'] and exc.error_code==400 and 'message to delete not found' in str(exc).lower()): raise
+                    result=True
+                if result is not True: raise TelegramAPIError('deleteMessage','request_not_confirmed')
+                self.repo.update_case(case_id,stage='mute_wait',status='deleted',attempts=0,next_at=0)
+                self.bot.store.audit(cid,case['message_id'],uid,REASON,'deleted','ai',rule_key=case['category'],match_kind=case['source'])
+                self.bot.store.stat(cid,'deleted'); self.bot.store.stat(cid,'ai_ads')
+                stage='mute_wait'; case=self.repo.case(cid,case_id)
+                person=self._member(cid,uid)  # Recheck after deletion and before muting.
+                if not person:
+                    self.repo.update_case(case_id,stage='none',status='admin_or_left'); return
+            if stage=='mute_wait':
+                if case['until_at'] and case['until_at']<=int(time.time())+30:
+                    self.repo.update_case(case_id,stage='none',status='mute_expired'); return
+                if person.get('status')=='restricted' and person.get('can_send_messages') is False:
+                    current=int(person.get('until_date') or 0)
+                    if not current or case['until_at'] and current>=case['until_at']:
+                        self.repo.update_case(case_id,stage='none',status='existing_restriction'); return
+                self.repo.update_case(case_id,stage='muting')
+                result=self.bot.api.call('restrictChatMember',chat_id=cid,user_id=uid,permissions=RESTRICTED,
+                                          use_independent_chat_permissions=True,until_date=case['until_at'])
+                if result is not True: raise TelegramAPIError('restrictChatMember','request_not_confirmed')
+                previous['bot_owned']=True
+                self.repo.update_case(case_id,stage='none',status='muted',previous=json.dumps(previous))
+                self.bot.store.stat(cid,'actions')
+                self.bot.store.stat(cid,'ai_mutes')
+        except TelegramAPIError as exc:
+            self._retry(case,stage,exc)
+
+    def unmute(self,cid,case_id):
+        case=self.repo.case(cid,case_id)
+        if not case: raise ValueError('case_not_found')
+        previous=json.loads(case['previous']); person=self._member(cid,case['user_id'])
+        if (not previous.get('bot_owned') or not person or person.get('status')!='restricted'
+                or int(person.get('until_date') or 0)!=case['until_at']
+                or any(person.get(key) is not False for key in RESTRICTED)):
+            raise ValueError('restriction_changed_or_not_owned')
+        if not self.bot.bot_can(cid,'can_restrict_members'): raise ValueError('missing_permissions')
+        old=previous['member']
+        old_until=int(old.get('until_date') or 0)
+        if old.get('status')=='restricted' and (not old_until or old_until>int(time.time())+30):
+            permissions={k:v for k,v in old.items() if k.startswith('can_') and type(v) is bool}
+            until=int(old.get('until_date') or 0)
+        else:
+            group=self.bot.api.call('getChat',chat_id=cid)
+            if not isinstance(group.get('permissions'),dict): raise ValueError('group_permissions_unavailable')
+            permissions={**{k:True for k in RESTRICTED},**{k:v for k,v in group['permissions'].items() if k.startswith('can_') and type(v) is bool}}
+            until=0
+        self.repo.update_case(case_id,stage='unmuting')
+        try:
+            if self.bot.api.call('restrictChatMember',chat_id=cid,user_id=case['user_id'],permissions=permissions,
+                                  use_independent_chat_permissions=True,until_date=until) is not True:
+                raise ValueError('unmute_not_confirmed')
+        except (TelegramAPIError,ValueError):
+            self.repo.update_case(case_id,stage='none',status='corrected' if case['status']=='corrected' else 'unmute_needs_review')
+            raise ValueError('unmute_needs_review') from None
+        previous['bot_owned']=False
+        self.repo.update_case(case_id,stage='none',status='corrected' if case['status']=='corrected' else 'unmuted',previous=json.dumps(previous))
+        return self.repo.case(cid,case_id)
+
+    def control(self,actor,cid,op,data=None,request_id=None):
+        data=data or {}
+        if not self.bot.store.chat(cid) or not self.bot.is_admin(cid,actor): raise ValueError('not_group_admin')
+        signature=op+':'+hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
+        if request_id:
+            old=self.repo.db.execute("SELECT * FROM ai_operations WHERE id=?",(request_id,)).fetchone()
+            if old:
+                if old['chat_id']!=cid or old['actor']!=actor or old['operation']!=signature: raise ValueError('idempotency_conflict')
+                return json.loads(old['result'])
+        if op=='status':
+            result={'config':self.repo.config(cid),'usage':self.repo.usage(cid),'profiles':[p.public() for p in self.config.profiles.values()],
+                    'image_tools':images.capabilities(),'configuration_error':self.config.error,'queued':len(self.waiting)+len(self.flights)}
+        elif op=='configure':
+            changes=data.get('changes',{})
+            if not isinstance(changes,dict) or type(data.get('revision')) is not int: raise ValueError('revision_required')
+            if changes.get('profile') and changes['profile'] not in self.config.profiles: raise ValueError('unknown_model_profile')
+            if changes.get('images_enabled') is True and not all(images.capabilities().values()): raise ValueError('image_tools_unavailable')
+            if changes.get('observe_only') is False and (not self.bot.is_supergroup(cid) or not self.bot.bot_can(cid,'can_delete_messages') or not self.bot.bot_can(cid,'can_restrict_members')):
+                raise ValueError('missing_permissions')
+            result=self.repo.configure(cid,changes,expected=data.get('revision'))
+        elif op=='cases': result=self.repo.cases(cid,data.get('limit',20))
+        elif op=='usage': result=self.repo.usage(cid,data.get('day'))
+        elif op=='lists': result={kind:self.repo.listed(cid,kind) for kind in ('user_white','domain_white','domain_black')}
+        elif op=='list': result={'value':self.repo.list_change(cid,data['kind'],data['value'],actor,data.get('remove',False))}
+        elif op=='memory': result=self.repo.memory(cid)
+        elif op=='memory_remove':
+            if not self.repo.db.execute('SELECT 1 FROM ai_memory WHERE chat_id=? AND id=?',(cid,int(data['id']))).fetchone(): raise ValueError('memory_not_found')
+            self.repo.db.execute("UPDATE ai_memory SET active=0 WHERE chat_id=? AND id=?",(cid,int(data['id'])))
+            self.repo.db.execute("DELETE FROM ai_cache WHERE chat_id=?",(cid,)); result={'removed':True}
+        elif op=='feedback':
+            case=self.repo.case(cid,int(data['case_id']))
+            if not case or data.get('version',case['version'])!=case['version']: raise ValueError('stale_case')
+            result=self.repo.feedback(cid,int(data['case_id']),actor,data['label'])
+            if data['label']=='normal' and json.loads(result['previous']).get('bot_owned'):
+                try: result=self.unmute(cid,result['id'])
+                except ValueError as exc: result={**result,'unmute_error':str(exc)}
+        elif op=='unmute':
+            case_id=data.get('case_id')
+            if case_id is None:
+                row=self.repo.db.execute("SELECT id FROM ai_cases WHERE chat_id=? AND user_id=? AND status IN ('muted','confirmed','unmute_needs_review') ORDER BY id DESC LIMIT 1",(cid,int(data['user_id']))).fetchone()
+                if not row: raise ValueError('owned_restriction_not_found')
+                case_id=row[0]
+            case=self.repo.case(cid,int(case_id))
+            if not case or data.get('version',case['version'])!=case['version']: raise ValueError('stale_case')
+            result=self.unmute(cid,int(case_id))
+        elif op=='analyze':
+            text=str(data.get('text',''))
+            if not 1<=len(text)<=1600: raise ValueError('invalid_text')
+            item=rules.prepare({'text':text,'chat':{'id':cid},'from':{'id':actor},'message_id':0})
+            result={'local':rules.signals(item,self.repo.config(cid),self.repo.listed(cid,'domain_black'),self.repo.listed(cid,'domain_white')),
+                    'memory':bool(rules.remembered(item,self.repo.memory(cid))),'ai_called':False}
+        else: raise ValueError('unknown_operation')
+        response={'ok':True,'data':result}
+        if request_id:
+            self.repo.db.execute("INSERT INTO ai_operations VALUES(?,?,?,?,?,?)",(request_id,cid,actor,signature,json.dumps(response,ensure_ascii=False),int(time.time())))
+        return response
+
+    def submit_control(self,actor,cid,op,data,request_id):
+        future=Future()
+        try: self.controls.put_nowait((future,actor,cid,op,data,request_id))
+        except Full: raise ValueError('management_queue_full') from None
+        return future
+
+    def shutdown(self):
+        self.closed=True
+        if self.server:
+            self.server.shutdown(); self.server.server_close()
+        if self.executor: self.executor.shutdown(wait=False,cancel_futures=True)
+        if self.image_executor: self.image_executor.shutdown(wait=False,cancel_futures=True)
+        for flight in self.flights.values():
+            if flight['kind']=='model' and flight['future'].cancelled():
+                self.repo.settle(flight['request_id'],{'input':0,'output':0,'total':0},cancelled=True)

@@ -1,0 +1,58 @@
+{
+  "queue_size": 32,
+  "profiles": {
+    "default": {
+      "provider": "openai",
+      "base_url": "https://api.openai.com/v1",
+      "model": "YOUR_TEXT_MODEL",
+      "vision_model": "YOUR_VISION_MODEL",
+      "key_env": "GROUPGUARD_AI_KEY",
+      "timeout": 15,
+      "concurrency": 2,
+      "daily_tokens": 100000,
+      "output_tokens": 256
+    },
+    "gemini": {
+      "provider": "gemini",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "model": "YOUR_GEMINI_MODEL",
+      "vision_model": "YOUR_GEMINI_VISION_MODEL",
+      "key_env": "GROUPGUARD_AI_GEMINI_KEY"
+    },
+    "deepseek": {
+      "provider": "deepseek",
+      "base_url": "https://api.deepseek.com/v1",
+      "model": "YOUR_DEEPSEEK_MODEL",
+      "key_env": "GROUPGUARD_AI_DEEPSEEK_KEY"
+    },
+    "compatible": {
+      "provider": "compatible",
+      "base_url": "https://YOUR_TRUSTED_API_HOST/v1",
+      "model": "YOUR_TEXT_MODEL",
+      "vision_model": "YOUR_VISION_MODEL",
+      "key_env": "GROUPGUARD_AI_KEY"
+    },
+    "local": {
+      "provider": "ollama",
+      "base_url": "http://127.0.0.1:11434",
+      "model": "YOUR_LOCAL_MODEL",
+      "vision_model": "YOUR_LOCAL_VISION_MODEL",
+      "allow_private": true,
+      "timeout": 30,
+      "concurrency": 1
+    }
+  },
+  "management": {
+    "enabled": false,
+    "bind": "127.0.0.1",
+    "port": 8766,
+    "principals": [
+      {
+        "token_env": "GROUPGUARD_AI_MANAGEMENT_TOKEN",
+        "actor_id": 12345678,
+        "chats": [-1001234567890],
+        "scopes": ["read", "write"]
+      }
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "api_url": "http://127.0.0.1:8766",
+  "token_env": "GROUPGUARD_AI_MANAGEMENT_TOKEN",
+  "timeout": 10
+}
