@@ -2,6 +2,7 @@
 from urllib.parse import quote
 
 from .i18n import msg as _ui
+from . import promotion
 
 
 DOCS_URL = "https://slobys.github.io/telegram-group-manager/"
@@ -438,10 +439,15 @@ OCR删除不追加违禁词/防刷屏的禁言、踢出、封禁，也不计全�
 不同群使用同一个Telegram用户ID，但群ID、群配置和积分余额分别保存。"""), "guide/permissions.html#查看群-id-和成员-id"),
 }
 
+GUIDES["promotion"] = (_ui('📖 功能说明') + "\n" + promotion.TITLE + "\n\n" + promotion.DESCRIPTION
+                       + "\n\n" + promotion.HINT + "\n\n" + promotion.EFFECT, "moderation/anti-spam.html#广告组合识别")
+GUIDES["spam"] = (GUIDES["spam"][0] + "\n\n" + promotion.TITLE + ": " + promotion.DESCRIPTION
+                  + "\n" + promotion.HINT, GUIDES["spam"][1])
+
 # Route names are allowlisted independently of content keys. Help cannot jump
 # to arbitrary callbacks, or turn a member's back button into a write action.
 ADMIN_PAGES = {key: key for key in (
-    "spam", "links", "forward", "flood", "floodrepeat", "floodmedia", "crossflood",
+    "spam", "promotion", "links", "forward", "flood", "floodrepeat", "floodmedia", "crossflood",
     "words", "wordpacks", "wordpenalty", "verify", "raid", "members", "bots", "photo", "ocr", "domains",
     "manage", "welcome", "replies", "schedules", "stats", "activity", "overview",
     "audit", "logs", "permissions", "points", "shop", "orders", "raffle", "language", "help",

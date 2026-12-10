@@ -1114,5 +1114,12 @@
   "OCR引擎未启用或未安装。\n在服务器SSH运行 gg ocr，选择1，等待构建并重启机器人。\n之后回到本页选择“仅审核”或“自动删除”。安装引擎不会自动开启各群OCR。": "Die OCR-Engine ist deaktiviert oder nicht installiert.\nFühren Sie gg ocr in Ihrem Serverterminal SSH aus, wählen Sie 1 und warten Sie auf den Build- und Bot-Neustart.\nKehren Sie dann hierher zurück und wählen Sie „Nur überprüfen“ oder „Automatisches Löschen“. Durch die Installation der Engine wird OCR nicht in einzelnen Gruppen aktiviert.",
   "关闭（off）": "Aus (off)",
   "仅审核（review）": "Nur protokollieren (review)",
-  "自动删除（delete）": "Automatisches Löschen (delete)"
+  "自动删除（delete）": "Automatisches Löschen (delete)",
+  "📣 广告组合识别": "📣 Kombinierte Werbeerkennung",
+  "广告组合命中": "Werbemuster erkannt",
+  "能量租赁推广": "Werbung für Energiemiete",
+  "博彩包赢招揽": "Glücksspielwerbung mit Gewinngarantie",
+  "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Kombiniert Merkmale von Energiemietwerbung und Glücksspiel mit Gewinngarantie; eine Währung, Sportart oder ein einzelnes @Konto reicht nicht aus.",
+  "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Erfordert den intelligenten Spamschutz. Standardmäßig aus; zuerst beobachten. Liest keine Namen, alten Nachrichten oder Texte in Bildern.",
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Die globale Beobachtung hat Vorrang. Automatische Löschungen können zur kumulativen Stummschaltung zählen; andere Regeln gelten unabhängig."
 }

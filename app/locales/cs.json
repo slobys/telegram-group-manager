@@ -1114,5 +1114,12 @@
   "OCR引擎未启用或未安装。\n在服务器SSH运行 gg ocr，选择1，等待构建并重启机器人。\n之后回到本页选择“仅审核”或“自动删除”。安装引擎不会自动开启各群OCR。": "Motor OCR je zakázán nebo není nainstalován.\nSpusťte gg ocr na svém serveru SSH terminálu, vyberte 1 a počkejte na sestavení a restart robota.\nPoté se vraťte sem a vyberte možnost Pouze prohlížet nebo Automatické mazání. Instalace motoru nepovolí OCR v jednotlivých skupinách.",
   "关闭（off）": "Vypnuto (off)",
   "仅审核（review）": "Pouze kontrola (review)",
-  "自动删除（delete）": "Automatické mazání (delete)"
+  "自动删除（delete）": "Automatické mazání (delete)",
+  "📣 广告组合识别": "📣 Kombinované rozpoznávání reklamy",
+  "广告组合命中": "Rozpoznána kombinace reklamních znaků",
+  "能量租赁推广": "Propagace pronájmu energie",
+  "博彩包赢招揽": "Propagace sázek se zaručenou výhrou",
+  "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Kombinuje znaky pronájmu energie a sázek se zaručenou výhrou; samotná měna, sport nebo jeden @účet nestačí.",
+  "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Vyžaduje chytrý antispam. Ve výchozím stavu vypnuto; nejprve pozorujte. Nečte jména, historii zpráv ani text v obrázcích.",
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Globální pozorování má přednost. Automatická smazání se mohou započítat do kumulativního ztlumení; ostatní pravidla jsou nezávislá."
 }

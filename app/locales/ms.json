@@ -1114,5 +1114,12 @@
   "OCR引擎未启用或未安装。\n在服务器SSH运行 gg ocr，选择1，等待构建并重启机器人。\n之后回到本页选择“仅审核”或“自动删除”。安装引擎不会自动开启各群OCR。": "Enjin OCR dinyahdayakan atau tidak dipasang.\nJalankan gg ocr dalam terminal SSH pelayan anda, pilih 1 dan tunggu binaan dan bot dimulakan semula.\nKemudian kembali ke sini dan pilih Semak sahaja atau Pemadaman automatik. Memasang enjin tidak mendayakan OCR dalam kumpulan individu.",
   "关闭（off）": "Mati (off)",
   "仅审核（review）": "Semakan sahaja (review)",
-  "自动删除（delete）": "Pemadaman automatik (delete)"
+  "自动删除（delete）": "Pemadaman automatik (delete)",
+  "📣 广告组合识别": "📣 Pengesanan iklan gabungan",
+  "广告组合命中": "Corak iklan dikesan",
+  "能量租赁推广": "Promosi sewaan tenaga",
+  "博彩包赢招揽": "Promosi judi dengan jaminan menang",
+  "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Menggabungkan petunjuk sewaan tenaga dan judi dengan jaminan menang; mata wang, sukan atau satu @akaun sahaja tidak mencukupi.",
+  "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Memerlukan antispam pintar. Dimatikan secara lalai; pantau dahulu. Tidak membaca nama, sejarah mesej atau teks dalam gambar.",
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Pemantauan global diutamakan. Pemadaman automatik boleh dikira untuk sekatan sembang terkumpul; peraturan lain kekal bebas."
 }

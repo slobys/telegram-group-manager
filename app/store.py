@@ -30,6 +30,7 @@ DEFAULTS = {
     "repeat_photo_limit": 3,
     "repeat_photo_window": 60,
     "spam_guard_enabled": False,
+    "promotion_mode": "off",
     "word_loose_match": False,
     "word_traditional_mode": "off",
     "word_homophone_mode": "off",
@@ -451,6 +452,8 @@ class Store:
             raise ValueError(_ui('未知防刷屏处罚方式'))
         if name == "cross_flood_mode" and value not in ("off", "observe", "enforce"):
             raise ValueError(_ui('跨账号检测模式只能为 off、observe、enforce'))
+        if name == "promotion_mode" and value not in ("off", "observe", "enforce"):
+            raise ValueError(_ui('未知设置'))
         if name == "word_notice_seconds" and (
             type(value) is not int or value not in (0, 10, 30, 60)):
             raise ValueError(_ui('违禁词删除提醒只能为 0、10、30、60 秒'))

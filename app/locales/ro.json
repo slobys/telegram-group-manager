@@ -1114,5 +1114,12 @@
   "OCR引擎未启用或未安装。\n在服务器SSH运行 gg ocr，选择1，等待构建并重启机器人。\n之后回到本页选择“仅审核”或“自动删除”。安装引擎不会自动开启各群OCR。": "Motorul OCR este dezactivat sau nu este instalat.\nRulați gg ocr în terminalul dvs. de server SSH, alegeți 1 și așteptați repornirea build-ului și a botului.\nApoi reveniți aici și selectați Numai revizuire sau Ștergere automată. Instalarea motorului nu activează OCR în grupuri individuale.",
   "关闭（off）": "Dezactivat (off)",
   "仅审核（review）": "Doar verificare (review)",
-  "自动删除（delete）": "Ștergere automată (delete)"
+  "自动删除（delete）": "Ștergere automată (delete)",
+  "📣 广告组合识别": "📣 Detectarea combinată a reclamelor",
+  "广告组合命中": "Tipar publicitar detectat",
+  "能量租赁推广": "Promovare a închirierii de energie",
+  "博彩包赢招揽": "Promovare de pariuri cu câștig garantat",
+  "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Combină indicii de închiriere a energiei și pariuri cu câștig garantat; doar o monedă, un sport sau un singur @cont nu este suficient.",
+  "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Necesită antispam inteligent. Dezactivat implicit; observați mai întâi. Nu citește nume, istoricul mesajelor sau textul din imagini.",
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Observarea globală are prioritate. Ștergerile automate pot conta pentru restricționarea cumulativă; celelalte reguli rămân independente."
 }

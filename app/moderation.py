@@ -323,6 +323,10 @@ def evaluate(message, settings, banned_words, allowed_domains, flood=None,
         if settings.get("block_links") and any(
                 not allowed(domain, allowlist) for domain in obfuscated_domains(clean)):
             return _ui('伪装链接')
+        if settings.get("promotion_mode") == "enforce":
+            from .promotion import hit, REASON
+            if hit(message, settings):
+                return REASON
     if settings.get("anti_flood") and flood is not None and not is_edit:
         user = message.get("from", {}).get("id")
         chat = message.get("chat", {}).get("id")

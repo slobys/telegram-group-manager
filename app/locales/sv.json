@@ -1114,5 +1114,12 @@
   "OCR引擎未启用或未安装。\n在服务器SSH运行 gg ocr，选择1，等待构建并重启机器人。\n之后回到本页选择“仅审核”或“自动删除”。安装引擎不会自动开启各群OCR。": "OCR-motorn är inaktiverad eller inte installerad.\nKör gg ocr i din server SSH terminal, välj 1 och vänta på att byggandet och boten startar om.\nGå sedan tillbaka hit och välj Endast granskning eller Automatisk radering. Installation av motorn aktiverar inte OCR i enskilda grupper.",
   "关闭（off）": "Av (off)",
   "仅审核（review）": "Endast granskning (review)",
-  "自动删除（delete）": "Automatisk radering (delete)"
+  "自动删除（delete）": "Automatisk radering (delete)",
+  "📣 广告组合识别": "📣 Kombinerad annonsidentifiering",
+  "广告组合命中": "Annonsmönster hittat",
+  "能量租赁推广": "Reklam för energihyra",
+  "博彩包赢招揽": "Spelreklam med vinstgaranti",
+  "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Kombinerar tecken på energihyra och spel med vinstgaranti; en valuta, sport eller ett enda @konto räcker inte.",
+  "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Kräver smart skräppostskydd. Av som standard; observera först. Läser inte namn, meddelandehistorik eller text i bilder.",
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Global observation har företräde. Automatiska raderingar kan räknas mot samlad avstängning av skrivåtkomst; andra regler är oberoende."
 }

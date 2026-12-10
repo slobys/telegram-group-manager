@@ -1114,5 +1114,12 @@
   "OCR引擎未启用或未安装。\n在服务器SSH运行 gg ocr，选择1，等待构建并重启机器人。\n之后回到本页选择“仅审核”或“自动删除”。安装引擎不会自动开启各群OCR。": "OCR dvigateli oʻchirilgan yoki oʻrnatilmagan.\nServeringizdagi SSH terminalida gg ocr-ni ishga tushiring, 1-ni tanlang va qurilish va botni qayta ishga tushirishni kuting.\nKeyin bu yerga qayting va Faqat ko‘rib chiqish yoki Avtomatik o‘chirish-ni tanlang. Dvigatelni o'rnatish alohida guruhlarda OCR ni yoqmaydi.",
   "关闭（off）": "Oʻchirilgan (off)",
   "仅审核（review）": "Faqat tekshirish (review)",
-  "自动删除（delete）": "Avtomatik o'chirish (delete)"
+  "自动删除（delete）": "Avtomatik o'chirish (delete)",
+  "📣 广告组合识别": "📣 Birgalikdagi reklama aniqlash",
+  "广告组合命中": "Reklama belgilari aniqlandi",
+  "能量租赁推广": "Energiya ijarasi reklamasi",
+  "博彩包赢招揽": "Yutuq kafolatlangan qimor reklamasi",
+  "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Energiya ijarasi va yutuq kafolatlangan qimor belgilarini birga tekshiradi; valyuta, sport yoki bitta @hisobning o‘zi yetarli emas.",
+  "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Aqlli spam himoyasi yoqilishi kerak. Dastlab o‘chiq; avval kuzating. Ismlar, xabarlar tarixi yoki rasmlardagi matnni o‘qimaydi.",
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Umumiy kuzatuv ustuvor. Avtomatik o‘chirishlar jamlangan yozish chekloviga hisoblanishi mumkin; boshqa qoidalar mustaqil."
 }

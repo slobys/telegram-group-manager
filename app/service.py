@@ -29,6 +29,7 @@ from .cross_flood import CrossAccountGuard, REASON as CROSS_REASON
 from .flood_penalty import penalty_label, apply_penalty
 from .flood_ui import FloodUI
 from .feature_help import FeatureHelp, ADMIN_PAGES
+from . import promotion
 
 LOG = logging.getLogger(__name__)
 GROUP_TYPES = {"group", "supergroup"}
@@ -369,6 +370,8 @@ class GroupBot:
             text = (
                 _ui('🛡️ 智能反垃圾\n链接：{p0} / 伪装链接与批量@：{p1}\n批量提及：超过 {p2} 个触发\n拆字关键词：{p3}\n违规自动禁言：{p4}\n累计 {p5} 次实际删除 / 10 分钟 → 禁言 {p6} 分钟\n检测文字及媒体说明中的显式@和隐藏提及；伪装链接同样遵守域名白名单。\n采用规则识别，可能漏判或误判，请先在测试群调整。\n注：自动禁言默认关闭，启用前请确认机器人限制成员权限。', p0=_ui('开') if conf['block_links'] else _ui('关'), p1=_ui('开') if conf['spam_guard_enabled'] else _ui('关'), p2=conf['mention_limit'], p3=_ui('开') if conf['word_loose_match'] else _ui('关'), p4=_ui('开') if conf['auto_mute_enabled'] else _ui('关'), p5=conf['auto_mute_after'], p6=conf['auto_mute_minutes'])
             )
+        elif what == "promotion":
+            text, keyboard = promotion.page(self, chat_id)
         elif what == "flood":
             text = (
                 _ui('💬 反刷屏\n\n状态：{p0}\n当前：{p1} 秒 / 超过 {p2} 条\n重复：{p3} 秒 / {p4} 次\n媒体连发：{p5}（{p6} 秒 / 超过 {p7} 条）\n跨账号重复：{p8}\n惩罚：{p9}\n删除提醒：{p10}', p0=_ui('✅ 启用') if conf['anti_flood'] else _ui('⭕ 关闭'), p1=conf['flood_window'], p2=conf['flood_limit'], p3=conf['repeat_window'], p4=conf['repeat_limit'], p5=_ui('✅ 开启') if conf['media_flood_enabled'] else _ui('关闭'), p6=conf['media_flood_window'], p7=conf['media_flood_limit'], p8=_ui('关闭') if conf['cross_flood_mode'] == 'off' else _ui('仅观察') if conf['cross_flood_mode'] == 'observe' else _ui('自动清理'), p9=penalty_label(conf), p10=str(conf['flood_notice_seconds']) + _ui(' 秒后撤回') if conf['flood_notice_seconds'] else _ui('关闭（静默）'))
@@ -1429,6 +1432,11 @@ class GroupBot:
             word_hit = policy.hit(message, loose=settings["word_loose_match"], settings=settings)
             if word_hit:
                 reason = _ui('违禁词')
+        promotion_hit = None
+        if reason == promotion.REASON or not reason:
+            promotion_hit = promotion.hit(message, settings)
+            if promotion_hit:
+                reason = promotion.REASON
         if not reason and cross:
             reason = CROSS_REASON
         if reason:
@@ -1445,7 +1453,10 @@ class GroupBot:
                 return True
             details = {"rule_key": word_hit["word"], "pack_id": word_hit["pack"],
                        "match_kind": word_hit.get("match_kind", "")} if word_hit else {}
+            if promotion_hit:
+                details = {"rule_key": promotion.RULES[promotion_hit["rule"]], "pack_id": "promotion"}
             if (settings["observe_only"] or word_hit and word_hit["observe"]
+                    or promotion_hit and promotion_hit["observe"]
                     or reason == CROSS_REASON and settings["cross_flood_mode"] == "observe"):
                 self.store.audit(chat_id, message["message_id"], user_id, reason, "observed", **details)
                 return True

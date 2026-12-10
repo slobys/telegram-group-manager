@@ -1123,5 +1123,12 @@
   "OCR模式已变化，请返回功能页面重新选择。": "The OCR mode has changed. Return to the feature page and select again.",
   "\n⚠️ 违禁词总开关已关闭，OCR暂不检查关键词。": "\n⚠️ The keyword filter is off. OCR keyword checks are currently disabled.",
   "🔎 OCR 已设为 {p0}。仅审核写入防护记录，不删除；已设置日志群时同时发送日志。": "🔎 OCR set to {p0}. Review only records matches without deleting. If a log group is configured, reports are also sent there.",
-  "🔎 图片文字 OCR 模式：{p0}\n引擎：{p1}\n最低可信度：{p2}\n仅扫描普通成员的 Telegram 照片，使用本机 Tesseract。\n命中至少 4 字的违禁词才记录或处理，不识别二维码。\n\n/ocr review 仅审核，写入防护记录（推荐）\n/ocr delete 高置信自动删除（误判风险）\n/ocr off 关闭 /ocrconfidence 70 设置可信度\nOCR_ENABLED=1 且容器安装 Tesseract 才能运行。": "🔎 Photo text OCR mode: {p0}\nEngine: {p1}\nMinimum confidence: {p2}\nScans regular members’ Telegram photos using local Tesseract.\nOnly keyword matches of at least 4 characters are recorded or processed; QR codes are not recognized.\n\n/ocr review — review only, save protection records (recommended)\n/ocr delete — automatic deletion at high confidence (false-positive risk)\n/ocr off — disable; /ocrconfidence 70 — set confidence\nRequires OCR_ENABLED=1 and Tesseract installed in the container."
+  "🔎 图片文字 OCR 模式：{p0}\n引擎：{p1}\n最低可信度：{p2}\n仅扫描普通成员的 Telegram 照片，使用本机 Tesseract。\n命中至少 4 字的违禁词才记录或处理，不识别二维码。\n\n/ocr review 仅审核，写入防护记录（推荐）\n/ocr delete 高置信自动删除（误判风险）\n/ocr off 关闭 /ocrconfidence 70 设置可信度\nOCR_ENABLED=1 且容器安装 Tesseract 才能运行。": "🔎 Photo text OCR mode: {p0}\nEngine: {p1}\nMinimum confidence: {p2}\nScans regular members’ Telegram photos using local Tesseract.\nOnly keyword matches of at least 4 characters are recorded or processed; QR codes are not recognized.\n\n/ocr review — review only, save protection records (recommended)\n/ocr delete — automatic deletion at high confidence (false-positive risk)\n/ocr off — disable; /ocrconfidence 70 — set confidence\nRequires OCR_ENABLED=1 and Tesseract installed in the container.",
+  "📣 广告组合识别": "📣 Combined ad detection",
+  "广告组合命中": "Ad pattern matched",
+  "能量租赁推广": "Energy rental promotion",
+  "博彩包赢招揽": "Guaranteed-win gambling promotion",
+  "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Combines signals for energy rental ads and guaranteed-win gambling pitches; a currency, sport or single @account alone never triggers it.",
+  "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Requires Smart anti-spam. Off by default; observe first. Does not read names, message history or text inside images.",
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Global observe takes priority. Automatic deletion may count toward cumulative muting; other rules remain independent."
 }

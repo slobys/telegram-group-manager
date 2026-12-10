@@ -15,6 +15,7 @@ from .word_library import parse_import, IMPORT_BYTES, describe_hit
 from .membership import is_current_member
 from .ocr import OCR_MODES, OCR_SETUP_HINT
 from .flood_penalty import PENALTIES
+from . import promotion
 
 
 FORMS = {
@@ -196,6 +197,11 @@ class AdminUI:
                     reason = describe_hit(hit, conf) if hit else None
                 elif reason == _ui('违禁词'):
                     reason = describe_hit(policy.hit({"text": text}, loose=conf["word_loose_match"], settings=conf), conf)
+                if reason == promotion.REASON or not reason:
+                    detected = promotion.hit({"text": text}, conf)
+                    if detected:
+                        reason = promotion.REASON + " · " + promotion.RULES[detected["rule"]] + " · " + (
+                            _ui('仅观察') if conf["observe_only"] or detected["observe"] else _ui('自动清理'))
                 self.cancel(uid)
                 self.bot.send(uid, _ui('🧪 文字规则测试：') + (reason or _ui('未命中')) + _ui('\n不包含图片、隐藏实体、频率或成员身份检查。'),
                               reply_markup={"inline_keyboard": self.back(cid, "spam")})
@@ -330,6 +336,8 @@ class AdminUI:
             keyboard = self.bot._settings_controls(cid, page, self.bot.store.settings(cid)) + extra
         if page == "spam":
             conf = self.bot.store.settings(cid)
+            text += "\n" + promotion.TITLE + ": " + promotion.MODES[conf["promotion_mode"]]
+            keyboard.append([b(promotion.TITLE, f"v:{cid}:promotion")])
             text += (_ui('\n\n🔍 内容过滤执行：') + (_ui('仅观察') if conf["observe_only"] else _ui('正常处罚'))
                      + _ui('\n观察包括违禁词、链接、转发、刷屏、图片和频道过滤；不改变新人验证及手动管理操作。'))
             keyboard.append([add(_ui('🧪 测试文字规则'), "spam_test"), b(_ui('🔍 查看防护记录'), _ui('v:{p0}:audit', p0=cid))])
@@ -436,7 +444,10 @@ class AdminUI:
                 stamp = datetime.fromtimestamp(row['created_at'],store.tz).strftime("%m-%d %H:%M")
                 lines.append(_ui('#{p0} {p1} · 消息{p2} · {p3} · {p4} · {p5}', p0=row['id'], p1=stamp, p2=row['message_id'], p3=row['target_id'], p4=_ui(row['reason']), p5=outcomes[row['outcome']]) + (_ui(' · 已复核') if row['reviewed_by'] else ""))
                 if row.get("rule_key"):
-                    lines.append(_ui('  规则：{p0}', p0=row['rule_key']) + (_ui(' · 分类：{p0}', p0=row['pack_id']) if row.get("pack_id") else _ui(' · 自定义')))
+                    is_promotion = row.get("pack_id") == "promotion" and row['rule_key'] in promotion.RULES.values()
+                    rule = _ui(row['rule_key']) if is_promotion else row['rule_key']
+                    pack = promotion.TITLE if is_promotion else row.get("pack_id")
+                    lines.append(_ui('  规则：{p0}', p0=rule) + (_ui(' · 分类：{p0}', p0=pack) if pack else _ui(' · 自定义')))
                 if row.get("match_kind"):
                     from .variants import kind_text
                     lines.append(_ui('  识别：')+kind_text(row["match_kind"]))
@@ -488,6 +499,10 @@ class AdminUI:
                     raise ValueError(_ui('确认已失效，请重新打开操作。'))
                 self.cancel(uid)  # One attempt; never retry an uncertain Telegram side effect.
                 result = self.commit(uid, draft)
+                if draft["op"] == "promotion":
+                    bot.answer(qid, _ui('✅ 操作完成'))
+                    bot.log(cid, _ui('按钮操作 {p0}', p0=draft['op']), actor=uid)
+                    return bot._private_view(uid, cid, "promotion", mid, verified_admin=True)
                 if draft["op"] == "ocr":
                     bot.answer(qid, _ui('✅ 已保存：{p0}', p0=OCR_MODES[bot.store.settings(cid)["ocr_mode"]]))
                     page = bot._private_view(uid, cid, "ocr", mid, verified_admin=True)
@@ -554,6 +569,13 @@ class AdminUI:
                 page, values = "raid", {"previous": bot.store.raid_until(cid), "action": arg, "duration": duration}
                 summary = (_ui('立即开始 {p0} 分钟额外新人验证。', p0=duration) if arg == "start" else
                            _ui('停止额外新人验证；已有验证题仍有效，常规新人验证开关不受影响。'))
+            elif action == "promotion":
+                if arg not in promotion.MODES:
+                    raise ValueError(_ui('未知设置'))
+                current = bot.store.settings(cid)["promotion_mode"]
+                page, values = "promotion", {"mode": arg, "previous": current}
+                summary = (promotion.TITLE + ": " + promotion.MODES[current] + " → " + promotion.MODES[arg]
+                           + "\n" + promotion.DESCRIPTION + "\n" + promotion.HINT + "\n" + promotion.EFFECT)
             elif action == "ocr":
                 if arg not in OCR_MODES:
                     raise ValueError(_ui('无效OCR模式。'))
@@ -608,6 +630,13 @@ class AdminUI:
     def commit(self, uid, draft):
         bot, store, cid = self.bot, self.bot.store, draft["cid"]
         op, v = draft["op"], draft["values"]
+        if op == "promotion":
+            if store.settings(cid)["promotion_mode"] != v["previous"]:
+                raise ValueError(_ui('设置已被其他管理员修改，请重新操作。'))
+            if v["mode"] == "enforce" and not bot.bot_can(cid, "can_delete_messages"):
+                raise ValueError(_ui('机器人缺少删除消息权限。'))
+            store.set(cid, "promotion_mode", v["mode"])
+            return _ui('已保存，请返回功能页面查看。')
         if op == "flood_config":
             return bot.flood_ui.commit(draft)
         if op.startswith("library_") or op in ("word_import", "pack_exclude", "pack_restore"):

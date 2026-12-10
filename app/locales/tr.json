@@ -1114,5 +1114,12 @@
   "OCR引擎未启用或未安装。\n在服务器SSH运行 gg ocr，选择1，等待构建并重启机器人。\n之后回到本页选择“仅审核”或“自动删除”。安装引擎不会自动开启各群OCR。": "OCR motoru devre dışı veya kurulu değil.\nSunucunuzun SSH terminalinde gg ocr komutunu çalıştırın, 1'i seçin ve derlemenin ve botun yeniden başlatılmasını bekleyin.\nDaha sonra buraya dönün ve Yalnızca inceleme veya Otomatik silme seçeneğini seçin. Motorun kurulması bireysel gruplarda OCR'yi etkinleştirmez.",
   "关闭（off）": "Kapalı (off)",
   "仅审核（review）": "Yalnızca incele (review)",
-  "自动删除（delete）": "Otomatik silme (delete)"
+  "自动删除（delete）": "Otomatik silme (delete)",
+  "📣 广告组合识别": "📣 Birleşik reklam tespiti",
+  "广告组合命中": "Reklam örüntüsü eşleşti",
+  "能量租赁推广": "Enerji kiralama reklamı",
+  "博彩包赢招揽": "Garantili kazanç vaat eden kumar reklamı",
+  "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": "Enerji kiralama ve garantili kazanç vaat eden kumar belirtilerini birlikte inceler; tek başına para birimi, spor veya bir @hesap yeterli değildir.",
+  "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Akıllı spam koruması gerekir. Varsayılan olarak kapalıdır; önce gözlemleyin. Adları, mesaj geçmişini veya görsel içindeki yazıları okumaz.",
+  "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Genel gözlem önceliklidir. Otomatik silmeler birikimli susturmaya sayılabilir; diğer kurallar bağımsızdır."
 }
