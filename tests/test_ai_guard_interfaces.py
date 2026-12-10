@@ -171,7 +171,9 @@ class WireTests(unittest.TestCase):
     @unittest.skipUnless(images.capabilities()['pillow'],'optional Pillow is not installed')
     def test_real_image_sanitation_fingerprints_invalid_images(self):
         from PIL import Image
-        image=Image.new('RGB',(800,600),'white'); output=io.BytesIO(); image.save(output,format='JPEG')
+        image=Image.new('RGB',(800,600),'white'); output=io.BytesIO()
+        exif=Image.Exif(); exif[270]='synthetic private metadata'
+        image.save(output,format='JPEG',exif=exif)
         result=images.inspect(output.getvalue())
         self.assertEqual(len(result['image_hash']),64); self.assertEqual(len(result['perceptual']),16)
         with Image.open(io.BytesIO(result['jpeg'])) as sanitized:
