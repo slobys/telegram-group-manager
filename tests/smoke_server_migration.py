@@ -43,6 +43,10 @@ def seed(deployment, cid, points):
 import os, sys
 from app.store import Store
 from app.economy import Economy
+from app.ai_guard.store import Repository
+from app.ai_guard.config import Profile
+from pathlib import Path
+import json
 cid, amount = map(int, sys.argv[1:])
 store = Store(os.environ['DB_PATH'])
 store.ensure_chat(cid, 'real Docker migration fixture')
@@ -54,6 +58,17 @@ store.change_points(cid, 2, amount, 1)
 economy = Economy(store)
 item = economy.add_item(cid, 1, 'reward', 'migration fixture', 10, 5)
 economy.purchase(cid, 2, item, 1)
+ai=Repository(store)
+ai.configure(cid, {'enabled':True,'observe_only':True,'mute_minutes':[1440,10080,0]})
+case=ai.record({'cid':cid,'mid':987,'uid':2,'version':'version','fingerprint':'fingerprint','text':'Synthetic promotion fixture',
+                'targets':['fixture.example']}, {'label':'ad','confidence':.99,'category':'commercial','reason':'fixture'}, 'ai')
+ai.feedback(cid,case['id'],1,'ad')
+ai.list_change(cid,'user_white','3',1)
+profile=Profile('fixture','ollama','http://127.0.0.1:11434','fixture',allow_private=True)
+assert ai.reserve('fixture-request',cid,profile,300,1000)
+ai.settle('fixture-request',{'input':80,'output':20,'total':100})
+config_path=Path(os.environ['DB_PATH']).parent/'ai-config.json'
+config_path.write_text(json.dumps({'profiles':{}})); config_path.chmod(0o600)
 store.save_offset(123456)
 os._exit(0)
 """
@@ -62,7 +77,7 @@ os._exit(0)
 
 def read_state(deployment):
     code = """
-import json, os, sqlite3
+import json, os, sqlite3, pathlib, hashlib
 db = sqlite3.connect(os.environ['DB_PATH'])
 state = {'chats': db.execute('SELECT chat_id FROM chats ORDER BY chat_id').fetchall(),
          'points': db.execute('SELECT chat_id,user_id,balance FROM point_balances ORDER BY chat_id,user_id').fetchall(),
@@ -70,6 +85,12 @@ state = {'chats': db.execute('SELECT chat_id FROM chats ORDER BY chat_id').fetch
          'words': db.execute('SELECT COUNT(*) FROM filters').fetchone()[0],
          'languages': db.execute('SELECT owner_id,locale FROM ui_languages ORDER BY owner_id').fetchall(),
          'offset': db.execute("SELECT value FROM meta WHERE key='last_update_id'").fetchone()[0],
+         'ai_config': db.execute('SELECT chat_id,config FROM ai_settings ORDER BY chat_id').fetchall(),
+         'ai_memory': db.execute('SELECT chat_id,fingerprint,active FROM ai_memory ORDER BY chat_id').fetchall(),
+         'ai_feedback': db.execute('SELECT chat_id,actor,label FROM ai_feedback ORDER BY id').fetchall(),
+         'ai_lists': db.execute('SELECT chat_id,kind,value FROM ai_lists ORDER BY chat_id').fetchall(),
+         'ai_usage': db.execute('SELECT chat_id,charged,estimated,status FROM ai_requests ORDER BY chat_id').fetchall(),
+         'ai_profile_file': hashlib.sha256((pathlib.Path(os.environ['DB_PATH']).parent/'ai-config.json').read_bytes()).hexdigest(),
          'bot_id': os.environ['BOT_TOKEN'].split(':')[0],
          'owner': os.stat(os.environ['DB_PATH']).st_uid}
 db.close()
@@ -129,7 +150,7 @@ os._exit(0)
                 raise AssertionError("failure injection did not run")
             assert read_state(old_target) == previous, "rollback did not restore the original environment/data"
             assert not source.running()["groupbot"]
-            print("REAL DOCKER MIGRATION OK: WAL, fresh import, ownership, points/orders/config and rollback")
+            print("REAL DOCKER MIGRATION OK: WAL, ownership, points/orders/config, AI memory/usage/profiles and rollback")
         finally:
             for deployment in reversed(deployments):
                 assert deployment.project.parent == base and deployment.project.name.startswith("ggmig-")

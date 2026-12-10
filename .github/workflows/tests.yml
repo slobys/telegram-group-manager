@@ -31,6 +31,9 @@ jobs:
       - run: bash -n scripts/server-bootstrap.sh
       - run: bash -n scripts/server-manager.sh
       - run: python -m unittest discover -s tests -v
+      - name: Real optional AI image container smoke
+        if: matrix.python == '3.12'
+        run: python tests/smoke_ai_images.py
       - name: Real Docker server migration smoke
         if: matrix.python == '3.12'
         run: python tests/smoke_server_migration.py

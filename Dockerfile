@@ -8,7 +8,7 @@ ARG WITH_AI_IMAGES=0
 COPY requirements-ai-images.txt /app/requirements-ai-images.txt
 RUN if [ "$WITH_OCR" = "1" ] || [ "$WITH_AI_IMAGES" = "1" ]; then \
       apt-get update && apt-get install -y --no-install-recommends \
-      tesseract-ocr tesseract-ocr-chi-sim \
+      tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng \
       && rm -rf /var/lib/apt/lists/*; \
     fi
 RUN if [ "$WITH_AI_IMAGES" = "1" ]; then \
