@@ -7,7 +7,7 @@ from collections import OrderedDict
 
 from .ai_guard.rules import prepare
 from .api import TelegramAPIError
-from .cross_flood import REASON, SIMILAR
+from .cross_flood import COORDINATED, MATCH_KINDS, REASON, SIMILAR, qualifies
 from .flood_penalty import MEMBER_PENALTIES, apply_penalty, cross_settings, punish_all_participants
 from . import similar_ads
 
@@ -25,6 +25,13 @@ CREATE TABLE IF NOT EXISTS flood_corrections(
  chat_id INTEGER NOT NULL, digest TEXT NOT NULL, expires INTEGER NOT NULL,
  PRIMARY KEY(chat_id,digest));
 """
+
+
+def _signature(key):
+    # Keep the same topic, targets, media and content digest when switching
+    # between ordinary similar matching and the stricter coordinated rule.
+    parts = key[3:] if key[2] == b"ad" else key[2:]
+    return ":".join([str(key[1]), *(part.hex() for part in parts)])
 
 
 class Campaigns:
@@ -55,16 +62,20 @@ class Campaigns:
     def entries(self, eid):
         return self.db.execute("SELECT * FROM flood_entries WHERE event_id=? ORDER BY mid", (eid,)).fetchall()
 
+    def ad_exempt(self, row):
+        repo = self.bot.ai.repo
+        cid, fingerprint = row["cid"], row.get("fingerprint")
+        return repo.has(cid, "user_white", row["uid"]) or (
+            fingerprint is not None and repo.has(cid, "normal_fingerprint", fingerprint)
+        )
+
     def first_decision(self, first, rows, mode):
         if mode != "smart":
             return mode
         if any(r["uid"] == first["uid"] and r["mid"] != first["mid"] and not r.get("edited") for r in rows):
             return "repeat"
         cid, fingerprint = first["cid"], first.get("fingerprint")
-        repo = self.bot.ai.repo
-        if repo.has(cid, "user_white", first["uid"]) or (
-            fingerprint and repo.has(cid, "normal_fingerprint", fingerprint)
-        ):
+        if self.ad_exempt(first):
             return "uncertain"
         if first.get("promotion"):
             return "promotion"
@@ -80,13 +91,14 @@ class Campaigns:
 
     def _set_first_decision(self, state, decision):
         state["decision"] = decision
-        if decision == "uncertain":
+        if decision in ("uncertain", "always"):
             state["protected"] = state["first"]
         else:
             state.pop("protected", None)
         saved = self.get(state["cid"], state["id"])
         if saved and saved["sample"]:
             sample = json.loads(saved["sample"])
+            sample["first"] = state["first"]
             sample["decision"] = decision
             self.db.execute(
                 "UPDATE flood_events SET sample=? WHERE id=?",
@@ -118,11 +130,12 @@ class Campaigns:
             now = int(time.time())
             # Include media, hidden targets, and the topic. The AI fingerprint alone
             # cannot distinguish textless stickers or different hidden URL paths.
-            digest = ":".join([str(event["key"][1]), *(part.hex() for part in event["key"][2:])])
-            if self.db.execute(
+            trigger = next(r for r in event["rows"] if r["mid"] == message["message_id"])
+            digests = {_signature(trigger[k]) for k in MATCH_KINDS if k in trigger}
+            if any(self.db.execute(
                 "SELECT 1 FROM flood_corrections WHERE chat_id=? AND digest=? AND expires>?",
                 (cid, digest, now),
-            ).fetchone():
+            ).fetchone() for digest in digests):
                 state["corrected"] = True
                 return False
             # Only a previously received post can be the one copied by others.
@@ -135,7 +148,6 @@ class Campaigns:
             state.update(cid=cid, first=first["mid"], decision=decision)
             if decision in ("always", "uncertain"):
                 state["protected"] = first["mid"]
-            trigger = next(r for r in event["rows"] if r["mid"] == message["message_id"])
             strong = trigger.get("promotion") if mode == "smart" else similar_ads.first_signals(message)
             # Keep only a digest for ordinary copies. Sample promotional text only.
             item = prepare(message, 240) if strong or event["match_kind"] == SIMILAR else {}
@@ -147,7 +159,8 @@ class Campaigns:
             text = re.sub(r"(?i)[^\s@]+@[^\s@]+\.[a-z]{2,}|\b\d{6,}\b|\S+\?\S+=\S+", "[redacted]", text)
             sample = json.dumps(
                 {
-                    "digest": digest,
+                    "digest": _signature(event["key"]),
+                    "digests": sorted(digests),
                     "fingerprint": item.get("fingerprint", ""),
                     "text": text[:240],
                     "first": first["mid"],
@@ -156,7 +169,8 @@ class Campaigns:
                 },
                 ensure_ascii=False,
             )
-            minimum = settings["cross_similarity"] if event["match_kind"] == SIMILAR else 100
+            minimum = {SIMILAR: settings["cross_similarity"],
+                       COORDINATED: settings["cross_ad_similarity"]}.get(event["match_kind"], 100)
             cur = self.db.execute(
                 "INSERT INTO flood_events(chat_id,started,updated,kind,minimum,observing,sample) "
                 "VALUES(?,?,?,?,?,?,?)",
@@ -177,6 +191,17 @@ class Campaigns:
         saved = self.get(cid, eid)
         if not saved or saved["decision"] == "normal":
             return False
+        # A wider rule may qualify later and expose the original, innocent
+        # message that preceded the promotional copies. Reassess that author
+        # before merging the backfill, never transfer the ad's verdict.
+        if event["active"] and settings["cross_first_mode"] != "off":
+            first = min(event["rows"], key=lambda r: r["mid"])
+            if (first["mid"] < state["first"] and first["mid"] != message["message_id"]
+                    and not first["processed"] and not first.get("edited")):
+                decision = self.first_decision(first, event["rows"], settings["cross_first_mode"])
+                if decision in ("uncertain", "always"):
+                    state["first"] = first["mid"]
+                    self._set_first_decision(state, decision)
         if (
             not observing
             and event["active"]
@@ -466,6 +491,7 @@ class Campaigns:
                 for r in rows
                 if self.bot.cross_guard.records.get((cid, r["mid"])) is r
                 and r["mid"] != event["state"].get("protected")
+                and (r["mid"] in event["ordinary_ids"] or not self.ad_exempt(r))
                 and (job in ("penalty", "deferred") or not r["processed"])
             ]
             self.cancel(eid, job, [r for r in rows if r not in live])
@@ -488,17 +514,36 @@ class Campaigns:
             if not self.bot.bot_can(cid, "can_delete_messages"):
                 self.failed(event, job, valid)
                 return
-            if job == "trigger" and event["state"].get("requires_threshold"):
-                still = [r for r in event["rows"] if self.bot.cross_guard.records.get((cid, r["mid"])) is r]
-                known = {u for u in {r["uid"] for r in still} if self.member(cid, u)}
-                if (
-                    valid[0]["uid"] not in known
-                    or len(known) < settings["cross_flood_users"]
-                    or sum(r["uid"] in known for r in still) < settings["cross_flood_limit"]
-                ):
+            if job == "trigger":
+                # A retry must still meet at least one original threshold.
+                # Never borrow accounts or rows from a different time window.
+                guard = self.bot.cross_guard
+                eligible, ordinary_ids = set(), set()
+                for bucket, limits, evidence, established, coordinated in event["evidence"]:
+                    current = []
+                    for row in evidence:
+                        if guard.records.get((cid, row["mid"])) is not row:
+                            continue
+                        if coordinated and self.ad_exempt(row):
+                            continue
+                        uid = row["uid"]
+                        if uid not in people:
+                            people[uid] = self.member(cid, uid)
+                        if people[uid]:
+                            current.append(row)
+                    if (established or qualifies(current, limits)) and any(r is valid[0] for r in current):
+                        eligible.update(r["mid"] for r in current)
+                        if not coordinated:
+                            ordinary_ids.update(r["mid"] for r in current)
+                    elif (bucket in guard.active and guard.active[bucket][2] is event["state"]
+                          and event["state"].get("requires_threshold")):
+                        del guard.active[bucket]
+                if valid[0]["mid"] not in eligible:
                     self.cancel(eid, job, valid)
                     continue
-                event = {**event, "rows": [r for r in still if r["uid"] in known]}
+                event = {**event, "ordinary_ids": ordinary_ids,
+                         "rows": [r for r in event["rows"] if r["mid"] in eligible]}
+                self._recheck_first(event)
             if self._delete(event, job, valid, settings, attempt):
                 if job == "trigger":
                     self.finish(event, valid[0], settings)
@@ -551,9 +596,9 @@ class Campaigns:
                 if owned:
                     memory_id = owned[0]
             elif sample.get("digest") and now - event["started"] < 86400:
-                self.db.execute(
+                self.db.executemany(
                     "INSERT OR REPLACE INTO flood_corrections VALUES(?,?,?)",
-                    (cid, sample["digest"], now + 86400),
+                    [(cid, d, now + 86400) for d in sample.get("digests", [sample["digest"]])],
                 )
             if label == "normal" and event["memory_id"]:
                 self.db.execute(

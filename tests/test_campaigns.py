@@ -32,6 +32,400 @@ class Campaigns(unittest.TestCase):
         for n, u in enumerate((2, 3, 4, 3, 4)):
             self.group(u, start + n, text, **fields)
 
+    def coordinated(self, *, only=False, **overrides):
+        self.enable_all("mute")
+        for name, value in dict(
+            cross_ad_enabled=True, cross_regular_enabled=not only, **overrides
+        ).items():
+            self.store.set(-1001, name, value)
+
+    def three_posts(self, start=1, text=AD, **fields):
+        for mid, uid in enumerate((2, 3, 4), start):
+            self.group(uid, mid, text + base.TAILS[mid % 5], **fields)
+
+    def test_dual_trigger_settings_validate_and_stay_independent(self):
+        self.click("v:-1001:crossflood")
+        buttons = {
+            b["callback_data"]: b["text"]
+            for row in self.page()["reply_markup"]["inline_keyboard"]
+            for b in row
+            if "callback_data" in b
+        }
+        self.assertIn("✅ 普通刷屏", buttons["v:-1001:crossnormal"])
+        self.assertIn("⭕ 协同广告", buttons["v:-1001:crossad"])
+        self.click("v:-1001:crossad")
+        controls = {
+            b.get("callback_data")
+            for row in self.page()["reply_markup"]["inline_keyboard"]
+            for b in row
+        }
+        self.assertIn("ad:-1001:xtrigger:crossad", controls)
+        self.assertIn("fh:-1001:crossad", controls)
+        self.click("fh:-1001:crossad")
+        self.assertIn("每条都有明确推广信号", self.page()["text"])
+        self.click("ad:-1001:xtrigger:crossad", uid=3)
+        self.click("ad:-1001:xtrigger:cross_policy")
+        self.click("t:-1001:cross_ad_enabled")
+        self.assertFalse(self.bot.admin_ui.drafts)
+        self.click("ad:-1001:xtrigger:crossad")
+        self.assertIn("✅ 协同广告", self.page()["text"])
+        self.assertFalse(self.store.settings(-1001)["cross_ad_enabled"])
+        self.confirm()
+        for field, step in (
+            ("users", 1),
+            ("limit", 1),
+            ("window", 5),
+            ("min_chars", 1),
+            ("similarity", 1),
+        ):
+            cb = f"n:-1001:cross_ad_{field}:+{step}:crossad"
+            self.assertIn(cb, controls)
+            self.click(cb)
+        self.click("n:-1001:cross_ad_users:+2:crossad")
+        self.click("n:-1001:cross_flood_users:+1:crossad")
+        self.click("n:-1001:cross_ad_users:+1:crossnormal")
+        self.click("n:-1001:cross_flood_limit:+1:crossnormal")
+        self.click("ad:-1001:xtrigger:crossnormal")
+        self.confirm()
+        conf = self.store.settings(-1001)
+        self.assertEqual((conf["cross_flood_limit"], conf["cross_flood_users"]), (6, 3))
+        self.assertFalse(conf["cross_regular_enabled"])
+        self.assertTrue(conf["cross_ad_enabled"])
+        self.assertEqual(
+            [
+                conf["cross_ad_" + key]
+                for key in ("users", "limit", "window", "min_chars", "similarity")
+            ],
+            [4, 4, 125, 9, 91],
+        )
+        self.assertFalse(self.store.settings(-1002)["cross_ad_enabled"])
+        self.click("ad:-1001:preset:balanced")
+        self.confirm()
+        after = self.store.settings(-1001)
+        for key in conf:
+            if key.startswith(("cross_ad_", "cross_regular_")):
+                self.assertEqual(after[key], conf[key])
+        for key, bad in (
+            ("users", 1),
+            ("limit", 2),
+            ("similarity", 89),
+            ("window", 301),
+            ("min_chars", 7),
+            ("enabled", 1),
+        ):
+            with self.assertRaises(ValueError):
+                self.store.set(-1001, "cross_ad_" + key, bad)
+
+    def test_dual_legacy_preview_epoch_and_permissions(self):
+        self.enable_all("mute")
+        self.three_posts()
+        self.assertFalse(self.deleted())
+        self.click("ad:-1001:xtrigger:crossad")
+        self.store.set(-1001, "cross_flood_limit", 6)
+        self.confirm()
+        self.assertFalse(self.store.settings(-1001)["cross_ad_enabled"])
+        for denied in ("can_restrict_members", "can_delete_messages"):
+            self.click("ad:-1001:xtrigger:crossad")
+            with patch.object(
+                self.bot, "bot_can", side_effect=lambda cid, right: right != denied
+            ):
+                self.confirm()
+            self.assertFalse(self.store.settings(-1001)["cross_ad_enabled"])
+        self.click("ad:-1001:xtrigger:crossad")
+        self.confirm()
+        self.group(5, 4, AD)
+        self.assertFalse(self.deleted())
+        self.group(2, 5, AD)
+        self.group(3, 6, AD)
+        self.assertCountEqual(self.deleted(), [4, 5, 6])
+
+    def test_dual_three_accounts_then_all_three_detectors_only_one_action(self):
+        self.coordinated(cross_ad_similarity=97)
+        for i, uid in enumerate((2, 3, 4, 2, 3, 5), 1):
+            self.group(uid, i, AD)
+            self.assertCountEqual(self.deleted(), range(1, i + 1) if i >= 3 else [])
+        self.assertCountEqual(
+            [p["user_id"] for p in self.calls("restrictChatMember")], [2, 3, 4, 5]
+        )
+        self.assertIsNone(self.bot.campaigns.get(-1001, 2))
+        self.assertEqual(len(self.bot.campaigns.entries(1)), 6)
+        self.click("ad:-1001:event:1")
+        self.assertIn("协同广告 ≥ 97%", self.page()["text"])
+        self.click("v:-1001:audit")
+        self.assertIn("识别：协同广告", self.page()["text"])
+
+    def test_dual_clear_ads_including_short_sales_homophones_and_counters(self):
+        self.coordinated(only=True, cross_match="exact")
+        for i, text in enumerate(
+            ("出售机场节点，私聊购买", "菠菜足球篮球包赢 日赚5千", AD)
+        ):
+            self.three_posts(1 + i * 3, text)
+        for i, text in enumerate(
+            ("限时优惠进群领取福利", "限时优蕙进裙领取福利", "限时you惠 jin群领取福利")
+        ):
+            self.group(i + 2, 10 + i, text + " 10" + str(i))
+        self.assertCountEqual(self.deleted(), range(1, 13))
+        self.assertEqual(len(self.calls("restrictChatMember")), 12)
+
+    def test_dual_weak_lookalike_is_not_punished_when_wider_rule_matures(self):
+        self.coordinated()
+        original = "私聊获取最新资料和完整文件 @ContactBot"
+        self.group(2, 1, original)
+        self.group(3, 2, "优惠" + original)
+        self.group(4, 3, "优惠" + original)
+        self.assertFalse(self.deleted())
+        self.group(5, 4, "优惠" + original)
+        self.assertCountEqual(self.deleted(), [2, 3, 4])
+        self.group(3, 5, "优惠" + original)
+        self.assertCountEqual(self.deleted(), [2, 3, 4, 5])
+        self.assertCountEqual(
+            [p["user_id"] for p in self.calls("restrictChatMember")], [3, 4, 5]
+        )
+        self.click("ad:-1001:event:1")
+        self.assertIn("保留首条 · #1", self.page()["text"])
+
+    def test_dual_requires_promotion_for_each_post_even_in_active_wave(self):
+        self.coordinated(only=True, cross_code=False, cross_tech=False)
+        for i, text in enumerate(
+            (
+                "昨天分享的免费资料进群领取",
+                "私聊获取最新资料和完整文件 @ContactBot",
+                "请问这个机场靠谱吗 " + AD,
+                "警惕诈骗 " + AD,
+                "git clone " + AD,
+                "https://github.com/example/demo",
+                "VPN 节点连接失败 " + AD,
+                "低价节点",
+                "周末我们一起去海边看日落",
+            )
+        ):
+            for j in range(3):
+                self.group(j + 2, i * 3 + j + 1, text)
+        self.assertFalse(self.deleted())
+        self.three_posts(31, quote={"text": AD})
+        self.three_posts(34, reply_to_message={"message_id": 1})
+        self.three_posts(37, entities=[{"type": "pre", "offset": 0, "length": len(AD)}])
+        self.assertFalse(self.deleted())
+        self.three_posts(40)
+        self.group(5, 43, AD + " 是骗局吗？")
+        self.group(6, 44, "请勿相信" + AD)
+        self.assertCountEqual(self.deleted(), [40, 41, 42])
+
+    def test_dual_discussing_ads_is_not_advertising(self):
+        self.coordinated()
+        for i, text in enumerate(
+            (
+                "请帮忙识别这个广告 " + AD,
+                "这条限时优惠私聊信息是广告",
+                "谁用过这个出售节点的 @ExampleBot",
+                "出售节点的 @ExampleBot 骗人",
+                "大家看这个广告 " + AD,
+                "我看到限时优惠请联系我这种广告",
+            )
+        ):
+            self.three_posts(i * 3 + 1, text, message_thread_id=i + 1)
+        self.assertFalse(self.deleted() or self.calls("restrictChatMember"))
+
+    def test_dual_no_pooling_across_destinations_prices_users_topics_or_time(self):
+        self.coordinated(only=True, cross_ad_window=5)
+        for mid, text in enumerate(
+            (AD + " 月付 {}元", AD + "{}", AD + " https://example.com/{}"), 1
+        ):
+            for uid in (2, 3, 4):
+                self.group(uid, 10 * mid + uid, text.format(100 + uid))
+        self.group(2, 41, AD, date=int(time.time()) - 10)
+        self.group(2, 42, AD, message_thread_id=7)
+        self.group(2, 43, AD)
+        self.group(3, 44, AD)
+        self.group(4, 44, AD)
+        self.group(3, 45, AD)
+        self.assertFalse(self.deleted())
+        self.group(4, 46, AD)
+        self.assertCountEqual(self.deleted(), [43, 44, 45, 46])
+
+    def test_dual_adjustable_account_total_and_similarity_limits(self):
+        self.coordinated(
+            only=True, cross_ad_users=4, cross_ad_limit=5, cross_ad_similarity=100
+        )
+        original = "限时优惠进群领取活动福利天天惊喜欢迎联系我"
+        for i, uid in enumerate((2, 3, 4, 5, 6), 1):
+            self.group(uid, i, original if i != 1 else original.replace("天天", "每日"))
+        self.assertFalse(self.deleted())
+        self.group(3, 6, original)
+        self.assertCountEqual(self.deleted(), range(2, 7))
+        self.store.set(-1001, "cross_ad_similarity", 90)
+        for i, uid in enumerate((2, 3, 4, 2, 3), 7):
+            self.group(uid, i, original if i != 7 else original.replace("天天", "每日"))
+        self.assertCountEqual(self.deleted(), range(2, 7))
+        self.group(5, 12, original)
+        self.assertCountEqual(self.deleted(), range(2, 13))
+
+    def test_dual_regular_flood_works_without_clear_promotions(self):
+        self.coordinated()
+        text = "今晚大家一起去看日落"
+        for i, uid in enumerate((2, 3, 4, 3), 1):
+            self.group(uid, i, text)
+        self.assertFalse(self.deleted())
+        self.group(4, 5, text)
+        self.assertCountEqual(self.deleted(), [2, 3, 4, 5])
+        self.store.set(-1001, "cross_regular_enabled", False)
+        self.wave(text, start=6)
+        self.assertCountEqual(self.deleted(), [2, 3, 4, 5])
+
+    def test_dual_observation_first_mode_and_trigger_scope(self):
+        self.coordinated(cross_flood_mode="observe")
+        self.three_posts()
+        self.assertEqual(self.bot.campaigns.get(-1001, 1)["observing"], 1)
+        self.store.set(-1001, "cross_flood_mode", "enforce")
+        self.store.set(-1001, "observe_only", True)
+        self.three_posts(4)
+        self.assertFalse(self.deleted() or self.calls("restrictChatMember"))
+        self.store.set(-1001, "observe_only", False)
+        self.store.set(-1001, "cross_first_mode", "always")
+        self.store.set(-1001, "cross_penalty_scope", "trigger")
+        self.three_posts(7)
+        self.assertCountEqual(self.deleted(), [8, 9])
+        self.assertEqual([p["user_id"] for p in self.calls("restrictChatMember")], [4])
+
+    def test_dual_rate_limit_rechecks_individual_rule(self):
+        self.coordinated()
+        with self.limited("deleteMessage"):
+            self.three_posts()
+        self.retry_all()
+        self.assertCountEqual(self.deleted(), [1, 2, 3])
+        self.assertEqual(len(self.calls("restrictChatMember")), 3)
+        self.bot.cross_guard.clear(-1001)
+        with self.limited("deleteMessage"):
+            self.three_posts(4)
+        self.group(2, 4, "我已经改成正常内容", edit=True)
+        self.retry_all()
+        self.assertCountEqual(self.deleted(), [1, 2, 3])
+        self.group(5, 7, AD)
+        self.assertTrue(self.bot.campaigns.pending)
+        self.retry_all()
+        self.assertCountEqual(self.deleted(), [1, 2, 3, 5, 6, 7])
+
+    def test_dual_retry_cannot_combine_incomplete_sets(self):
+        self.coordinated(cross_match="exact", cross_flood_limit=3, cross_ad_window=5)
+        self.group(2, 1, AD, date=int(time.time()) - 10)
+        self.group(3, 2, AD + " 123")
+        self.group(4, 3, AD)
+        with self.limited("deleteMessage"):
+            self.group(5, 4, AD)
+        self.assertTrue(self.bot.campaigns.pending)
+        self.group(4, 3, "改成普通聊天", edit=True)
+        self.retry_all()
+        self.assertFalse(self.deleted() or self.calls("restrictChatMember"))
+
+    def test_dual_retry_backfills_only_remaining_valid_bucket(self):
+        self.coordinated(cross_match="exact", cross_flood_limit=3, cross_ad_window=5)
+        self.group(2, 1, AD, date=int(time.time()) - 10)
+        self.group(3, 2, AD + " 123")
+        self.group(4, 3, AD)
+        with self.limited("deleteMessage"):
+            self.group(5, 4, AD)
+        self.group(3, 2, "正常聊天", edit=True)
+        self.retry_all()
+        self.assertCountEqual(self.deleted(), [1, 3, 4])
+        self.group(6, 5, AD + " 889")
+        self.retry_all()
+        self.assertCountEqual(self.deleted(), [1, 3, 4, 5])
+        self.assertEqual(len(self.calls("restrictChatMember")), 4)
+
+    def test_dual_correction_applies_across_modes_and_cancels_retries(self):
+        self.coordinated()
+        with self.limited("deleteMessage"):
+            for uid in (2, 3, 4):
+                self.group(uid, uid, AD)
+        self.assertTrue(self.bot.campaigns.decide(-1001, 1, 1, "normal"))
+        self.retry_all()
+        self.store.set(-1001, "cross_ad_enabled", False)
+        self.wave(start=10)
+        self.assertFalse(self.deleted() or self.calls("restrictChatMember"))
+
+    def test_dual_minimum_length_and_album_identity(self):
+        self.coordinated(only=True, cross_ad_min_chars=12)
+        self.three_posts(text="限时优惠进群领取福利")
+        self.assertFalse(self.deleted())
+        for mid, uid in enumerate((2, 3, 4, 5), 4):
+            self.group(
+                uid,
+                mid,
+                "",
+                photo=[{"file_unique_id": "different" if mid == 4 else "same"}],
+                caption=AD + " " + str(100 + mid),
+            )
+        self.assertCountEqual(self.deleted(), [5, 6, 7])
+
+    def test_dual_recheck_admin_and_cancel_on_setting_change(self):
+        self.coordinated()
+        self.group(2, 1, AD)
+        self.group(3, 2, AD)
+        original = self.api.call
+
+        def promote(method, **kw):
+            if method == "getChatMember" and kw["user_id"] == 2:
+                return {"status": "administrator"}
+            return original(method, **kw)
+
+        with patch.object(self.api, "call", side_effect=promote):
+            self.group(4, 3, AD)
+        self.assertFalse(self.deleted() or self.calls("restrictChatMember"))
+        with self.limited("deleteMessage"):
+            self.group(5, 4, AD)
+        self.assertTrue(self.bot.campaigns.pending)
+        self.click("n:-1001:cross_ad_window:+5:crossad")
+        self.retry_all()
+        self.assertFalse(self.deleted() or self.calls("restrictChatMember"))
+
+    def test_dual_excludes_trusted_participants_and_normal_fingerprints(self):
+        from app.ai_guard.rules import prepare
+
+        self.coordinated(only=True, cross_first_mode="off")
+        repo = self.bot.ai.repo
+        repo.list_change(-1001, "user_white", "3", 1)
+        self.three_posts()
+        self.assertFalse(self.deleted())
+        self.group(5, 4, AD)
+        self.assertCountEqual(self.deleted(), [1, 3, 4])
+        self.assertCountEqual([p["user_id"] for p in self.calls("restrictChatMember")], [2, 4, 5])
+        self.group(3, 5, AD)
+        fingerprint = prepare(base.message(6, 6, AD), fingerprint_only=True)
+        self.store.db.execute(
+            "INSERT INTO ai_lists VALUES(?,?,?,?,?)",
+            (-1001, "normal_fingerprint", fingerprint, 1, int(time.time())),
+        )
+        self.group(6, 6, AD)
+        self.assertCountEqual(self.deleted(), [1, 3, 4])
+
+    def test_dual_trusted_user_added_between_trigger_and_retry(self):
+        self.coordinated()
+        with self.limited("deleteMessage"):
+            self.three_posts()
+        self.bot.ai.repo.list_change(-1001, "user_white", "3", 1)
+        self.retry_all()
+        self.assertFalse(self.deleted() or self.calls("restrictChatMember"))
+
+    def test_dual_bounds_and_invalidation(self):
+        from app.store import DEFAULTS
+
+        guard = base.CrossAccountGuard(max_records=8, max_buckets=9)
+        conf = {
+            **DEFAULTS,
+            "cross_flood_mode": "enforce",
+            "cross_ad_enabled": True,
+            "cross_match": "similar",
+        }
+        for mid in range(1, 80):
+            guard.check(base.message(2, mid, AD + str(mid)), conf)
+            self.assertLessEqual(len(guard.buckets), 9)
+            self.assertLessEqual(len(guard.records), 8)
+        self.assertTrue(guard.anchors)
+        guard.clear(-1001)
+        self.assertFalse(
+            guard.records or guard.anchors or guard.buckets or guard.active
+        )
+
     def test_delayed_delivery_uses_send_times_for_all_windows(self):
         self.enable_all("ban")
         self.store.set(-1001, "repeat_limit", 3)

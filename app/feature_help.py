@@ -2,7 +2,7 @@
 from urllib.parse import quote
 
 from .i18n import msg as _ui
-from .flood_ui import cleanup_label, CLEANUP_HINT, match_hint, scope_details, safety_summary
+from .flood_ui import cleanup_label, CLEANUP_HINT, match_hint, scope_details, safety_summary, trigger_summary
 from . import promotion
 
 
@@ -101,17 +101,8 @@ OCR删除不追加违禁词/防刷屏的禁言、踢出、封禁，也不计全�
 开启“相册按一条计数”后，同一相册在频率统计中算一组；每条说明仍检查关键词和文字重复。
 
 默认只删除触发消息，不因媒体连发回删此前媒体；成员处罚跟随防刷屏惩罚。全局观察优先，删除失败不追加处罚。"""), "moderation/anti-flood.html#图片与相册"),
-    "crossflood": (_ui("""📖 跨账号重复 · 功能说明
-
-同群、同话题、滚动窗口内，同时检查相同内容的总条数和不同账号数，识别多人复制同一广告。
-
-当前门槛：{cross_flood_window}秒内，至少{cross_flood_limit}条、{cross_flood_users}个不同账号；纯文字至少{cross_flood_min_chars}个非空白字符。条数和人数必须同时达到，只有一个账号不满足多人条件。
-
-• 关闭：不参与检测。
-• 仅观察：记录命中，不删帖、不处罚。
-• 自动清理：先删除触发消息，成功后清理窗口内缓存的同内容消息。
-
-需要防刷屏主开关开启，全局观察优先。比较完整内容、媒体标识与链接，不做语义相似合并；不扫描群历史，重启或改参数后重新累计。"""), "cross-account-flood.html"),
+    "crossflood": (_ui("同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。"),
+                   "cross-account-flood.html"),
     "penalties": (_ui("""📖 防刷屏惩罚 · 功能说明
 
 触发消息成功删除后，再执行选中的成员处罚：
@@ -457,6 +448,7 @@ ADMIN_PAGES = {key: key for key in (
     "audit", "logs", "permissions", "points", "shop", "orders", "raffle", "language", "help",
 )}
 ADMIN_PAGES.update({
+    "crossnormal": "crossflood", "crossad": "crossflood",
     "floodcount": "flood", "floodinterval": "flood", "floodpenalty": "penalties",
     "floodmutetime": "durations", "floodbantime": "durations", "floodnotice": "notices",
     "wordnotice": "notices", "wordvariants": "variants", "wordlist": "wordmodes",
@@ -497,9 +489,9 @@ class FeatureHelp:
         if topic in ("crossflood", "penalties", "flood"):
             text += "\n\n" + scope_details(values)
         if topic == "crossflood":
+            text = (_ui("📖 功能说明") + " · " + _ui("👥 跨账号重复") + "\n\n"
+                    + trigger_summary(values) + "\n" + text)
             text += "\n\n" + safety_summary(values) + "\n\n" + match_hint(values)
-            if values["cross_match"] == "exact":
-                text += "\n✅ " + _ui("仅精确匹配")
         if topic in ("flood", "floodmedia", "floodrepeat", "photo", "penalties"):
             text += "\n\n" + _ui("🚦 防刷屏") + " → " + _ui("⚖️ 惩罚") + "\n🧹 " + cleanup_label(values) + "\n" + CLEANUP_HINT
         keyboard = [[self.bot._button(label, data) for label, data in row] for row in links]

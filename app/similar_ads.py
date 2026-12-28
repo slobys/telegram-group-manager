@@ -13,7 +13,8 @@ from .mixed_pinyin import readings
 
 
 _DISCUSSION = re.compile(
-    r"别信|勿信|请勿|诈骗|骗子|避雷|举报|辟谣|不要|切勿|样本|示例|测试|截图|转述|有人发|"
+    r"别信|勿信|请勿|诈骗|骗子|骗人|被骗|避雷|举报|辟谣|不要|切勿|样本|示例|测试|截图|转述|有人发|"
+    r"谁用过|谁试过|有没有用过|帮忙(?:看|识别|判断)|(?:这[种个条]|是|疑似|看到|收到)广告|"
     r"(?:拦截|过滤|屏蔽|去除?|识别|清理|检测)广告|广告(?:拦截|过滤|屏蔽|识别|清理|检测|规则)|"
     r"教程|求助|求推荐|谁知道|能否|有没有|是不是|靠谱吗|是真的吗|问问|吗[啊呀呢]?(?:$|[?？\s])|"
     r"开源|源码|固件|报错|故障|配置文件|说明文档|使用说明|复现|求教|不建议|别买|别点|别加|"
@@ -28,7 +29,8 @@ _TAIL = re.compile(r"(\d{1,8})$")
 _END = re.compile(r"(?:福利|领取|下单|加入|进群|加群|联系我|私聊|私信|加我|咨询|抢购|报名|推广|客服|点击这里|"
                   r"联系|名额有限|机会难得|手慢无|先到先得|等你来|错过不再|活动详情|详情|链接|红包|好礼|"
                   r"进来看看|立即体验|免费试用|点击查看|点击进入|欢迎光临|速来|私我|找我|有惊喜|大礼包|"
-                  r"优惠活动|专属优惠|优惠券|推广消息|广告信息|广告文案|包邮|有意者|私聊我|私信我)$")
+                  r"优惠活动|专属优惠|优惠券|推广消息|广告信息|广告文案|包邮|有意者|私聊我|私信我|"
+                  r"(?:私聊|私信)(?:购买|订阅|了解|详询))$")
 _BILLING = re.compile(r"月付|年付|季付|月租|年费|每天|每月|每年|每小时|售价|原价|现价|报价|价格|折扣|日赚")
 _PROTECTED = re.compile(
     r"(?i)[a-z_0-9]+(?:[.:/-][a-z_0-9]+)*|[$¥€£%]|(?<=\d)(?:元|块|折|天|月|年|万|千|个|人|小时|分钟)|"
@@ -41,14 +43,14 @@ _ERROR = re.compile(r"connection (?:timed out|refused)|failed to connect|permiss
 _GAIN = re.compile(r"(?:日赚|日入|月入|每天赚|每日赚)\d{1,7}[千万亿]?([^\w/.:%$¥€£]+)(\d{1,8})$")
 
 
-def protected(message, text, settings):
+def protected(message, text, settings, *, strict=False):
     if settings["cross_stickers"] and message.get("sticker") and not text:
         return True
-    if settings["cross_code"] and (_CODE.search(text) or any(
+    if (strict or settings["cross_code"]) and (_CODE.search(text) or any(
             e.get("type") in ("code", "pre") and e.get("length", 0) >= len(text) * .75
             for _, e in _entities(message))):
         return True
-    if not settings["cross_tech"]:
+    if not strict and not settings["cross_tech"]:
         return False
     folded = simplify(text)
     return bool(_WARNING.search(folded) or _QUESTION.search(folded) or _ERROR.search(folded)
@@ -166,7 +168,7 @@ def _strip_tail(text):
 
 
 def candidate(message, text, minimum, metadata):
-    """Return hard constraints, a canonical digest and a short comparison sketch."""
+    """Return hard constraints, a digest, a bounded sketch and the cleaned length."""
     reply = message.get("reply_to_message") or {}
     if (text.startswith("/") or message.get("quote")
             or reply and reply.get("message_id") != message.get("message_thread_id")):
@@ -210,7 +212,7 @@ def candidate(message, text, minimum, metadata):
     hard = (metadata, contacts, links, raw_urls, entities, _PROTECTED.findall(body), _BILLING.findall(body))
     digest = sha256(core.encode()).digest()
     sketch = array("q", map(hash, core)) if len(core) <= 256 else None
-    return hard, digest, sketch
+    return hard, digest, sketch, len(core)
 
 
 def close_enough(a, b, threshold):
