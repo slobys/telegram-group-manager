@@ -88,6 +88,19 @@ class CleanupTests(unittest.TestCase):
         self.send(2, "另一个话题", message_thread_id=9)
         self.send(3, "引流第一段")
         self.send(4, "引流第二段")
+        self.assertFalse(self.calls("deleteMessage") or self.batches())
+        self.send(5, "另一个话题的第 4 条新消息", message_thread_id=9)
+        self.assertEqual([p["message_id"] for p in self.calls("deleteMessage")], [5])
+        self.assertEqual(self.batches(), [[2]])
+        self.send(6, "引流第三段")
+        self.assertEqual(self.batches(), [[2], [3, 4]])
+
+    def test_fresh_frequency_only_cleans_same_topic(self):
+        self.set(flood_cleanup="wave", flood_limit=3)
+        self.send(1, "其他话题", message_thread_id=10)
+        self.send(2, "另一个话题", message_thread_id=9)
+        self.send(3, "引流第一段")
+        self.send(4, "引流第二段")
         self.assertEqual(self.batches(), [[3]])
 
     def test_media_wave_skips_text_and_repeat_wave_skips_other_text(self):

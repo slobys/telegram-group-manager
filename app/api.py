@@ -154,7 +154,12 @@ class TelegramAPI:
         for session in sessions:
             session.close()
 
+    @property
+    def last_error(self):
+        return getattr(self._thread, "last_error", None)
+
     def safe(self, method, **params):
+        self._thread.last_error = None
         try:
             return self.call(method, **params)
         except TelegramAPIError as exc:
@@ -165,6 +170,9 @@ class TelegramAPI:
                     and "message is not modified" in str(exc).lower()):
                 return True
             LOG.warning("Telegram %s 未成功: %s", method, exc)
+            # Keep only the retry metadata, never a traceback with request data.
+            self._thread.last_error = TelegramAPIError(
+                method, retry_after=exc.retry_after, error_code=exc.error_code)
             return None
 
     def fetch_photo(self, file_id, max_bytes=3_000_000):

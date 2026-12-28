@@ -431,7 +431,10 @@ class AdminUI:
                 kb.append([b(_ui('➕ 创建免费抽奖'), _ui('ad:{p0}:begin:raffle_add', p0=cid))])
         elif page == "audit":
             rows, index, pages = store.audit_page(cid, index)
+            from .flood_ui import EVENTS, SAMPLE
+            kb.append([b("📋 "+EVENTS,f"ad:{cid}:events:0")])
             title = _ui('🔍 防护记录 · 保留30天/每群最多1000条\n仅保存消息ID、目标ID、原因和结果，不保存原文/图片。\n标记已复核不会恢复已删除消息，也不自动放宽规则。')
+            title += "\n📋 " + EVENTS + " · " + SAMPLE + " 24h"
         else:
             raise ValueError(_ui('未知列表'))
         if page != "audit":
@@ -501,6 +504,10 @@ class AdminUI:
                     raise ValueError(_ui('确认已失效，请重新打开操作。'))
                 self.cancel(uid)  # One attempt; never retry an uncertain Telegram side effect.
                 result = self.commit(uid, draft)
+                if draft["op"]=="campaign":
+                    bot.answer(qid,result,alert=True)
+                    bot.log(cid,result+f" #{draft['values']['eid']}",actor=uid)
+                    return bot.flood_ui.event_page(uid,cid,"event",str(draft["values"]["eid"]),mid)
                 if draft["op"] == "flood_config" and (draft["page"] == "crossflood"
                         or "flood_cleanup" in draft["values"]["changes"]):
                     bot.answer(qid, _ui('✅ 操作完成'))
@@ -534,7 +541,11 @@ class AdminUI:
                 return self._prompt(uid, draft)
             if action in ("pack", "packmode", "packpreset", "packpage", "pexclude", "wordexport", "variantmode", "variantpreset"):
                 return bot.word_ui.callback(uid, cid, action, arg, mid, qid)
-            if action in ("fpenalty", "fcleanup", "crossmode", "crossmatch", "crossscope", "fmutetime", "fbantime"):
+            if action in ("events","event","participants","sample","ereview"):
+                result = bot.flood_ui.event_page(uid,cid,action,arg,mid)
+                bot.answer(qid)
+                return result
+            if action in ("fpenalty", "fcleanup", "crossmode", "crossmatch", "crossscope", "fmutetime", "fbantime", "preset", "xsafe", "xpolicy"):
                 return bot.flood_ui.callback(uid, cid, action, arg, mid, qid)
             if action == "word":
                 self.word_choice(uid, cid, arg)
@@ -637,6 +648,8 @@ class AdminUI:
     def commit(self, uid, draft):
         bot, store, cid = self.bot, self.bot.store, draft["cid"]
         op, v = draft["op"], draft["values"]
+        if op=="campaign":
+            return bot.flood_ui.review(uid,cid,v)
         if op == "promotion":
             if store.settings(cid)["promotion_mode"] != v["previous"]:
                 raise ValueError(_ui('设置已被其他管理员修改，请重新操作。'))

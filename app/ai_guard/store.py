@@ -218,7 +218,7 @@ class Repository:
         with self.transaction():
             self.db.execute("INSERT INTO ai_feedback(chat_id,case_id,actor,label,created_at) VALUES(?,?,?,?,?)",(cid,case_id,actor,label,int(time.time())))
             if label=='ad':
-                self.db.execute("INSERT INTO ai_memory(chat_id,case_id,fingerprint,text,domains,image_hash,perceptual,actor,created_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,fingerprint) DO UPDATE SET active=1,actor=excluded.actor",
+                self.db.execute("INSERT INTO ai_memory(chat_id,case_id,fingerprint,text,domains,image_hash,perceptual,actor,created_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,fingerprint) DO UPDATE SET active=1,actor=excluded.actor,case_id=excluded.case_id",
                     (cid,case_id,case['fingerprint'],case['text'],case['domains'],case['image_hash'],case['perceptual'],actor,int(time.time())))
                 self.db.execute('UPDATE ai_memory SET urls=?,image_id_hash=? WHERE chat_id=? AND fingerprint=?',
                                 (case['urls'],case['image_id_hash'],cid,case['fingerprint']))

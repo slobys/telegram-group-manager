@@ -2,7 +2,7 @@
 from urllib.parse import quote
 
 from .i18n import msg as _ui
-from .flood_ui import cleanup_label, CLEANUP_HINT, match_hint, scope_details
+from .flood_ui import cleanup_label, CLEANUP_HINT, match_hint, scope_details, safety_summary
 from . import promotion
 
 
@@ -497,7 +497,7 @@ class FeatureHelp:
         if topic in ("crossflood", "penalties", "flood"):
             text += "\n\n" + scope_details(values)
         if topic == "crossflood":
-            text += "\n\n" + match_hint(values)
+            text += "\n\n" + safety_summary(values) + "\n\n" + match_hint(values)
             if values["cross_match"] == "exact":
                 text += "\n✅ " + _ui("仅精确匹配")
         if topic in ("flood", "floodmedia", "floodrepeat", "photo", "penalties"):

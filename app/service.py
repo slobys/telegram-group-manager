@@ -26,7 +26,8 @@ from .word_library import describe_hit
 from .variants import context_matches
 from .membership import is_current_member
 from .cross_flood import CrossAccountGuard, REASON as CROSS_REASON
-from .flood_penalty import penalty_label, apply_penalty, mute_covers, punish_all_participants
+from .flood_penalty import penalty_label, apply_penalty, mute_covers, cross_settings
+from .campaigns import Campaigns
 from .flood_ui import FloodUI, cleanup_label, CLEANUP_HINT, scope_label
 from .flood_cleanup import FloodCleanup
 from .feature_help import FeatureHelp, ADMIN_PAGES
@@ -178,6 +179,7 @@ class GroupBot:
         # Rate-limit ALL public moderation reminders per group across modules.
         self._last_moderation_notice = {}
         self.ai = AIController(self)
+        self.campaigns = Campaigns(self)
         self.ai_ui = GuardUI(self)
 
     def send(self, chat_id, text, **kwargs):
@@ -1369,17 +1371,19 @@ class GroupBot:
                 try:
                     person = self.api.call("getChatMember", chat_id=cid, user_id=uid)
                 except TelegramAPIError:
-                    return None
+                    person = None
                 if not isinstance(person, dict) or person.get("status") not in ADMIN_STATUSES | {"member", "restricted", "left", "kicked"}:
-                    return None
+                    person = None
                 people[uid] = person
+            if people[uid] is None:
+                continue
             if admin_status(people[uid]) or uid == self.bot_id or (people[uid].get("user") or {}).get("is_bot"):
                 self.cross_guard.invalidate(cid, row["mid"])
             else:
                 valid.append(row)
         if not any(r["mid"] == current["message_id"] for r in valid):
             return None
-        if not event["active"] and (len(valid) < settings["cross_flood_limit"]
+        if not event["established"] and (len(valid) < settings["cross_flood_limit"]
                 or len({r["uid"] for r in valid}) < settings["cross_flood_users"]):
             return None
         event["rows"], event["people"] = valid, people
@@ -1403,76 +1407,10 @@ class GroupBot:
         if not by_ai and self.ai.repo.config(cid)["enabled"]:
             self.ai.removed(cid, ids)
 
-    def _cleanup_cross_flood(self, event, current, settings):
-        cid, mid = current["chat"]["id"], current["message_id"]
-        trigger = current["from"]["id"]
-        everyone = punish_all_participants(settings)
-        confirmed = {trigger: mid}
-        if everyone:
-            for row in event["rows"]:
-                # A link/word rule may already have deleted the evidence. Do
-                # not stack a second member action or rely on a bulk response.
-                if row.get("handled"):
-                    self.cross_guard.claim_author(event, row["uid"])
-                elif row.get("confirmed"):
-                    confirmed.setdefault(row["uid"], row["mid"])
-        people, rows = {}, []
-        for row in event["rows"]:
-            if row["processed"] or row["mid"] == mid:
-                continue
-            uid = row["uid"]
-            if uid not in people:
-                try:
-                    people[uid] = self.api.call("getChatMember", chat_id=cid, user_id=uid)
-                except TelegramAPIError:
-                    people[uid] = None
-            person = people[uid]
-            if (not isinstance(person, dict) or person.get("status") not in {"member", "restricted", "left", "kicked"}
-                    or (person.get("user") or {}).get("is_bot")):
-                continue
-            if (everyone and uid not in confirmed and uid not in event["handled"]
-                    and person["status"] in ("member", "restricted") and person.get("is_member") is not False):
-                # deleteMessages can silently skip IDs. Require one confirmed
-                # deletion per eligible author, then batch only the copies.
-                if not self.bot_can(cid, "can_delete_messages"):
-                    break
-                removed = self.api.safe("deleteMessage", chat_id=cid, message_id=row["mid"]) is True
-                self.store.audit(cid, row["mid"], uid, CROSS_REASON, "deleted" if removed else "failed",
-                                 match_kind=event["match_kind"])
-                if removed:
-                    confirmed[uid] = row["mid"]
-                    self.mark_removed(cid, [row["mid"]])
-                    self.store.stat(cid, "deleted")
-                continue
-            rows.append(row)
-        for start in range(0, len(rows), 100):
-            if not self.bot_can(cid, "can_delete_messages"):
-                break
-            self._submit_cross_batch(cid, rows[start:start+100], event["match_kind"])
-        if everyone:
-            for uid, evidence in confirmed.items():
-                if not self.cross_guard.claim_author(event, uid):
-                    continue
-                self._flood_action(cid, uid, evidence, settings)
-                self.cross_guard.note_deletion(cid, evidence, handled=True)
-        return everyone
-
     def _flood_action(self, cid, uid, mid, settings, *, is_edit=False):
         result = apply_penalty(self, cid, uid, mid, settings, is_edit=is_edit)
         if result is not None:
             self.store.audit_penalty(cid, mid, uid, settings["flood_penalty"], result)
-
-    def _submit_cross_batch(self, cid, rows, match_kind):
-        success = self.api.safe("deleteMessages", chat_id=cid, message_ids=[r["mid"] for r in rows]) is True
-        for row in rows:
-            # Telegram skips absent IDs in bulk deletion; distinguish request
-            # success from a confirmed individual deletion and don't punish.
-            self.store.audit(cid, row["mid"], row["uid"], CROSS_REASON,
-                             "cleared" if success else "failed", match_kind=match_kind)
-        if success:
-            self.mark_removed(cid, [r["mid"] for r in rows])
-            self.store.stat(cid, "cross_cleanup_requested", len(rows))
-        self.log(cid, _ui('跨账号重复：批量清理{p0}，{p1}条', p0=_ui('已提交') if success else _ui('失败'), p1=len(rows)))
 
     def _moderate(self, message, *, is_edit=False):
         chat = message["chat"]
@@ -1517,7 +1455,11 @@ class GroupBot:
             return
         settings = self.store.settings(chat_id)
         received = time.monotonic(), int(time.time())
-        cross = self._prepare_cross_flood(self.cross_guard.check(message, settings, is_edit=is_edit), settings, message)
+        cross_conf = cross_settings(settings)
+        cross = self._prepare_cross_flood(self.cross_guard.check(message, cross_conf, is_edit=is_edit), cross_conf, message)
+        if cross and not self.campaigns.start(cross, message, cross_conf,
+                settings["observe_only"] or settings["cross_flood_mode"] == "observe"):
+            cross = None
         policy = self.store.word_policy(chat_id)
         reason = evaluate(message, settings,
                           policy.custom,
@@ -1533,6 +1475,7 @@ class GroupBot:
                     self.cross_guard.mark_processed(chat_id, row["mid"])
             else:
                 reason = CROSS_REASON
+                settings = cross_conf
         if not reason and not is_edit and settings["repeat_photo_enabled"]:
             reason = self.photo_guard.check(
                 message, limit=settings["repeat_photo_limit"],
@@ -1579,18 +1522,19 @@ class GroupBot:
             if not self.bot_can(chat_id, "can_delete_messages"):
                 self.store.audit(chat_id, message["message_id"], user_id, reason, "failed", **details)
                 return False
-            deleted = self.api.safe("deleteMessage", chat_id=chat_id,
-                                    message_id=message["message_id"])
-            self.store.audit(chat_id, message["message_id"], user_id, reason,
-                             "deleted" if deleted is True else "failed", **details)
+            if reason == CROSS_REASON:
+                deleted = self.campaigns.process(cross, message, settings)
+            else:
+                deleted = self.api.safe("deleteMessage", chat_id=chat_id,
+                                        message_id=message["message_id"])
+                self.store.audit(chat_id, message["message_id"], user_id, reason,
+                                 "deleted" if deleted is True else "failed", **details)
             if deleted is True:
-                self.mark_removed(chat_id, [message["message_id"]])
-                wave_handled = False
-                if reason == CROSS_REASON:
-                    wave_handled = self._cleanup_cross_flood(cross, message, settings)
-                elif reason in FLOOD_REASONS or reason == _ui('重复图片刷屏'):
-                    self.cleanup.submit(self, message, settings, reason, received)
-                self.store.stat(chat_id, "deleted")
+                if reason != CROSS_REASON:
+                    self.mark_removed(chat_id, [message["message_id"]])
+                    if reason in FLOOD_REASONS or reason == _ui('重复图片刷屏'):
+                        self.cleanup.submit(self, message, settings, reason, received)
+                    self.store.stat(chat_id, "deleted")
                 self.log(chat_id, _ui('自动删除（{p0}）', p0=reason), target=user_id)
                 flood_reason = reason in FLOOD_REASONS
                 keyword_reason = reason == _ui('违禁词')
@@ -1600,7 +1544,7 @@ class GroupBot:
                     else None)
                 specific_muted = False
                 specific_handled = flood_reason and settings["flood_penalty"] != "delete"
-                if flood_reason and not wave_handled:
+                if flood_reason and reason != CROSS_REASON:
                     self._flood_action(chat_id, user_id, message["message_id"], settings, is_edit=is_edit)
                 if (specific_minutes is not None and not is_edit
                         and fresh.get("status") in ("member", "restricted")
@@ -1625,7 +1569,8 @@ class GroupBot:
                         chat_id, _ui('防刷屏'), settings["flood_notice_seconds"])
                 muted = False
                 if (settings["auto_mute_enabled"] and not is_edit
-                        and not specific_muted and not specific_handled):
+                        and not specific_muted and not specific_handled
+                        and (reason != CROSS_REASON or self.cross_guard.claim_author(cross, user_id))):
                     history = self.store.record_moderation(
                         chat_id, user_id, message["message_id"], reason)
                     threshold = settings["auto_mute_after"]
@@ -1831,8 +1776,8 @@ class GroupBot:
             return
         chat_id = chat["id"]
         self.store.ensure_chat(chat_id, chat.get("title"))
-        if ("message" in update and self.store.already_removed(
-                chat_id, message.get("message_id"), (message.get("from") or {}).get("id"))):
+        if self.store.already_removed(
+                chat_id, message.get("message_id"), (message.get("from") or {}).get("id")):
             return
         if "edited_message" in update and message.get("message_id"):
             self._invalidate_ocr(chat_id, message["message_id"])

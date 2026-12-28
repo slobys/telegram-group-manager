@@ -7,7 +7,7 @@ from itertools import islice
 
 from . import similar_ads
 from .flood_penalty import CROSS_KEYS, punish_all_participants
-from .moderation import normalize
+from .moderation import normalize, delivery_age
 from .points import MEMBER_COMMANDS as POINT_COMMANDS
 from .economy_commands import MEMBER_COMMANDS as ECONOMY_COMMANDS
 
@@ -99,24 +99,23 @@ class CrossAccountGuard:
         group.setdefault(digest, sketch)
         return (*prefix, digest)
 
-    def _add(self, row, name, key, window):
+    def _add(self, row, name, key, window, now):
         row[name] = key
         bucket = self.buckets.setdefault(key, OrderedDict())
         bucket[row["mid"]] = row
-        now = row["time"]
         while len(bucket) > 100 or now - next(iter(bucket.values()))["time"] > window:
             self._detach(next(iter(bucket.values())), name)
 
-    def _event(self, row, name, window, settings):
+    def _event(self, row, name, window, settings, now):
         key = row.get(name)
         if key is None:
             return None
-        bucket = self.buckets[key]
-        active = key in self.active and self.active[key][0] > row["time"]
-        if active or (len(bucket) >= settings["cross_flood_limit"]
-                      and len({r["uid"] for r in bucket.values()}) >= settings["cross_flood_users"]):
-            rows = list(bucket.values())
-            if active:
+        rows = [r for r in self.buckets[key].values() if now-r["time"] <= window]
+        active = key in self.active and self.active[key][0] > now
+        established = active and not self.active[key][2].get("requires_threshold")
+        if established or (len(rows) >= settings["cross_flood_limit"]
+                      and len({r["uid"] for r in rows}) >= settings["cross_flood_users"]):
+            if established:
                 # A failed trigger can leave earlier, individually deleted
                 # evidence waiting for the first successful cleanup.
                 handled = self.active[key][1]
@@ -124,7 +123,7 @@ class CrossAccountGuard:
                 rows = [r for r in rows if not r["processed"] or (
                     punish_all and r["uid"] not in handled
                     and (r.get("confirmed") or r.get("handled")))]
-            return {"key": key, "rows": rows, "active": active,
+            return {"key": key, "rows": rows, "active": active, "established": established,
                     "window": window, "match_kind": SIMILAR if name == "similar" else ""}
 
     def clear(self, cid):
@@ -148,21 +147,25 @@ class CrossAccountGuard:
             row["handled"] = handled
 
     def activate(self, event, window, now=None):
-        until = (time.monotonic() if now is None else now) + window
+        until = (event["rows"][-1]["time"] if now is None else now) + window
         key = event["key"]
-        handled = self.active[key][1] if event["active"] else set()
-        event["handled"] = handled
-        self.active[key] = (until, handled)
+        handled, state = self.active[key][1:] if event["active"] else (set(), {})
+        event.update(handled=handled, state=state)
+        self.active[key] = (until, handled, state)
 
     def merge_penalties(self, primary, secondary):
         """Overlapping exact and similar detections share one action per author."""
+        if not primary["state"] and secondary["state"]:
+            primary["handled"], primary["state"] = secondary["handled"], secondary["state"]
+            key = primary["key"]
+            self.active[key] = (self.active[key][0], primary["handled"], primary["state"])
         handled = primary["handled"]
         if handled is secondary["handled"]:
             return
         for uid in secondary["handled"]:
             self.claim_author(primary, uid)
         key = secondary["key"]
-        self.active[key] = (self.active[key][0], handled)
+        self.active[key] = (self.active[key][0], handled, primary["state"])
 
     @staticmethod
     def claim_author(event, uid):
@@ -177,7 +180,7 @@ class CrossAccountGuard:
     def check(self, message, settings, *, is_edit=False, now=None):
         now = time.monotonic() if now is None else now
         cid, mid = message["chat"]["id"], message.get("message_id")
-        signature = tuple(settings[k] for k in CROSS_KEYS) + (settings.get("cleanup_epoch", 0),)
+        signature = tuple(settings[k] for k in CROSS_KEYS) + (settings.get("cleanup_epoch", 0), settings.get("cross_epoch", 0))
         if self.signatures.get(cid) != signature:
             self.clear(cid)
             self.signatures[cid] = signature
@@ -187,36 +190,49 @@ class CrossAccountGuard:
             self.clear(old_cid)
         if is_edit:
             self.invalidate(cid, mid)
-            return None
+            self.seen.pop((cid,mid),None)
+            self.seen[cid,mid] = now
         while self.records and now-next(iter(self.records.values()))["time"] > 300:
             old_cid, old_mid = next(iter(self.records))
             self.invalidate(old_cid, old_mid)
         while self.seen and (len(self.seen) > self.max_records or now-next(iter(self.seen.values())) > 300):
             self.seen.popitem(last=False)
-        if not settings["anti_flood"] or settings["cross_flood_mode"] == "off" or not mid or (cid, mid) in self.seen:
+        if (not settings["anti_flood"] or settings["cross_flood_mode"] == "off"
+                or is_edit and not settings["cross_edits"]
+                or not mid or (not is_edit and (cid, mid) in self.seen)):
             return None
         self.seen[cid, mid] = now
         text = normalize(message.get("text") or message.get("caption") or "")
+        if similar_ads.protected(message, text, settings):
+            return None
+        age = delivery_age(message, is_edit)
         metadata = _metadata(message)
-        digest = _exact(text, settings["cross_flood_min_chars"], metadata)
+        digest = _exact(text, settings["cross_flood_min_chars"], metadata) if age <= settings["cross_flood_window"] else None
         candidate = (similar_ads.candidate(message, text, settings["cross_sim_min_chars"], metadata)
-                     if settings["cross_match"] == "similar" else None)
+                     if (settings["cross_match"] == "similar" or is_edit)
+                     and age <= settings["cross_sim_window"] else None)
+        if is_edit and not candidate:
+            return None
+        if settings["cross_match"] != "similar":
+            candidate = None
         if digest is None and candidate is None:
             return None
         scope = (cid, message.get("message_thread_id", 0))
-        row = {"cid": cid, "mid": mid, "uid": message["from"]["id"], "time": now, "processed": False}
+        row = {"cid": cid, "mid": mid, "uid": message["from"]["id"], "time": now-age, "processed": False}
+        if is_edit:
+            row["edited"] = True
         self.records[cid, mid] = row
         if digest is not None:
-            self._add(row, "key", (*scope, digest), settings["cross_flood_window"])
+            self._add(row, "key", (*scope, digest), settings["cross_flood_window"], now)
         if candidate:
             window = settings["cross_sim_window"]
             key = self._similar_key(scope, candidate, settings["cross_similarity"], now, window)
-            self._add(row, "similar", key, window)
+            self._add(row, "similar", key, window, now)
         while len(self.records) > self.max_records or len(self.buckets) > self.max_buckets:
             old_cid, old_mid = next(iter(self.records))
             self.invalidate(old_cid, old_mid)
-        exact = self._event(row, "key", settings["cross_flood_window"], settings)
-        similar = self._event(row, "similar", settings["cross_sim_window"], settings)
+        exact = self._event(row, "key", settings["cross_flood_window"], settings, now)
+        similar = self._event(row, "similar", settings["cross_sim_window"], settings, now)
         if similar and exact:
             # Custom windows can overlap without either set containing the other.
             similar["exact"] = exact

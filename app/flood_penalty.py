@@ -1,5 +1,5 @@
 """Automatic flood penalties run only after a confirmed trigger deletion."""
-from .i18n import msg as _ui, join_text
+from .i18n import msg as _ui
 import time
 import re
 
@@ -9,9 +9,19 @@ CLEANUP = {"trigger": _ui("仅触发消息"), "same": _ui("相同内容"), "wave
 MEMBER_PENALTIES = ("warn", "mute", "kick", "ban")
 CROSS_KEYS = ("anti_flood", "cross_flood_mode", "cross_penalty_scope", "cross_flood_limit", "cross_flood_users",
               "cross_flood_window", "cross_flood_min_chars", "observe_only", "cross_match",
-              "cross_sim_window", "cross_sim_min_chars", "cross_similarity")
+              "cross_sim_window", "cross_sim_min_chars", "cross_similarity", "cross_policy",
+              "cross_first", "cross_strong", "cross_tech", "cross_code", "cross_stickers", "cross_edits")
 FLOOD_SETTINGS = ("flood_penalty", "flood_cleanup", "flood_mute_minutes", "flood_ban_minutes",
                   "warn_limit", "auto_mute_enabled", *CROSS_KEYS)
+
+
+def cross_settings(settings):
+    policy = settings["cross_policy"]
+    if policy == "inherit":
+        return settings
+    if policy == "none":
+        return {**settings, "flood_penalty": "none"}
+    return {**settings, "flood_penalty": "mute", "flood_mute_minutes": 1440 if policy == "day" else 10080}
 
 
 def punish_all_participants(settings):
@@ -60,16 +70,18 @@ def mute_covers(person, minutes):
     return not until or until >= int(time.time()) + minutes * 60
 
 
-def apply_penalty(bot, cid, uid, mid, settings, *, is_edit=False):
+def apply_penalty(bot, cid, uid, mid, settings, *, is_edit=False, wave=None):
     mode = settings["flood_penalty"]
     if mode in ("none", "delete"):
         return _ui('不追加处罚') if mode == "none" else _ui('沿用全局累计规则')
     if is_edit:
         return _ui('编辑消息不追加成员处罚')
-    if not bot.store.claim_flood_penalty(cid, uid, mid, mode):
+    retrying = wave is not None and wave.get("retrying")
+    if not retrying and not bot.store.claim_flood_penalty(cid, uid, mid, mode):
         return None  # Preserve the first audit outcome on replay.
-    if (not bot.is_supergroup(cid) or not bot.bot_can(cid, "can_restrict_members")
-            or not bot.can_target(cid, uid)):
+    allowed = (wave["allowed"] if wave is not None else
+               bot.is_supergroup(cid) and bot.bot_can(cid, "can_restrict_members") and bot.can_target(cid, uid))
+    if not allowed or uid == bot.bot_id:
         return _ui('处罚失败：群类型、权限或目标身份不满足条件')
     # Refresh identity after claiming, including left/restricted membership state.
     from .api import TelegramAPIError
@@ -77,21 +89,30 @@ def apply_penalty(bot, cid, uid, mid, settings, *, is_edit=False):
         person = bot.api.call("getChatMember", chat_id=cid, user_id=uid)
     except TelegramAPIError:
         return _ui('处罚失败：无法核验目标身份')
+    if wave is not None and isinstance(person, dict) and person.get("status") in ("creator", "administrator"):
+        return _ui('处罚失败：群类型、权限或目标身份不满足条件')
     if (not isinstance(person, dict) or person.get("status") not in ("member", "restricted")
             or person.get("is_member") is False or (person.get("user") or {}).get("is_bot")):
         return _ui('跳过处罚：目标不是可管理的在群普通成员')
-    if mode == "warn":
+    if mode == "warn" and not retrying:
         count = bot.store.warning(cid, uid)
         bot.store.stat(cid, "actions")
         bot.log(cid, _ui('防刷屏警告 {p0}/{p1}', p0=count, p1=settings['warn_limit']), target=uid)
         if count < settings["warn_limit"]:
+            if wave is not None:
+                wave["action"] = "warn"
             return _ui('已警告 {p0}/{p1}', p0=count, p1=settings['warn_limit'])
     if mode in ("warn", "mute"):
         if mute_covers(person, settings["flood_mute_minutes"]):
+            if wave is not None:
+                wave["action"] = "existing"
             return _ui('不追加处罚')
         from .service import RESTRICTED
+        until = int(time.time())+settings["flood_mute_minutes"]*60
         ok = bot.api.safe("restrictChatMember", chat_id=cid, user_id=uid, permissions=RESTRICTED,
-                          until_date=int(time.time())+settings["flood_mute_minutes"]*60)
+                          until_date=until)
+        if wave is not None and ok is True and person["status"] == "member":
+            wave["owned_until"] = until
         label = _ui('禁言 {p0} 分钟', p0=settings['flood_mute_minutes'])
         if ok is True and mode == "warn":
             bot.store.clear_warning(cid, uid)
@@ -105,6 +126,11 @@ def apply_penalty(bot, cid, uid, mid, settings, *, is_edit=False):
         options = {"until_date": int(time.time())+duration*60} if duration else {}
         ok = bot.api.safe("banChatMember", chat_id=cid, user_id=uid, **options)
         label = _ui('踢出并封禁 ')+(_ui('{p0} 分钟', p0=duration) if duration else _ui('永久'))
+    if wave is not None:
+        if ok is True:
+            wave["action"] = "mute" if mode=="warn" else mode
+        if ok is not True:
+            wave["error"] = getattr(bot.api, "last_error", None)
     if ok is True:
         bot.store.stat(cid, "actions")
         bot.log(cid, _ui('防刷屏：')+label, target=uid)

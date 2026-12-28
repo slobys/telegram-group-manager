@@ -2,18 +2,21 @@
 from array import array
 from difflib import SequenceMatcher
 from hashlib import sha256
+from functools import lru_cache
 import re
 
 from .ai_guard.rules import _CTA, _SELL, _QUESTION, _WARNING
 from .moderation import _LINK, _MENTION, _entities, _entity_text, compact
 from .promotion import detect
+from .variants import aliases, simplify, join_short_gaps
+from .mixed_pinyin import readings
 
 
 _DISCUSSION = re.compile(
-    r"别信|勿信|诈骗|骗子|避雷|举报|辟谣|不要|切勿|样本|示例|测试|截图|转述|有人发|"
+    r"别信|勿信|请勿|诈骗|骗子|避雷|举报|辟谣|不要|切勿|样本|示例|测试|截图|转述|有人发|"
     r"教程|求助|求推荐|谁知道|能否|有没有|是不是|靠谱吗|是真的吗|问问|吗[啊呀呢]?(?:$|[?？\s])|"
     r"开源|源码|固件|报错|故障|配置文件|说明文档|使用说明|复现|求教|不建议|别买|别点|别加|"
-    r"仓库|技术交流|安装包|参数设置|讨论群|交流群|互助群|[?？](?:\s|$)|"
+    r"仓库|技术交流|安装包|参数设置|讨论群|互助群|[?？](?:\s|$)|"
     r"\b(?:scam|warning|spam report|example|is this|can anyone|open source|firmware)\b")
 _OFFER = re.compile(r"福利|红包|免费|返利|包赚|日入|推广|特惠|限时|招募|代理招商|\b(?:bonus|promo|free)\b")
 _INVITE = re.compile(r"联系客服|立即加入|点击加入|点击链接|马上加入|联系我|欢迎加入")
@@ -28,6 +31,71 @@ _PROTECTED = re.compile(
     r"[零一二三四五六七八九十百千万亿两]{1,12}(?:元|块|折|天|月|年)")
 
 
+_CODE = re.compile(r"^(?:[$#>]\s+|(?:sudo\s+)?(?:docker(?:-compose)?|git|ssh|curl|wget|opkg|apt(?:-get)?|npm|systemctl|pip3?|uci|ip|ping|lsblk|df|python3?)\s+|/[\w_]+(?:@\w+)?$|"+chr(96)*3+r")")
+_TECH = re.compile(r"(?<![a-z0-9_])(?:openwrt|github|vps|vpn|linux|debian|ollama|docker|ai)(?![a-z0-9_])|软路由|节点|机场|固件|路由器|交流群", re.I)
+_ERROR = re.compile(r"connection (?:timed out|refused)|failed to connect|permission denied|traceback|no such file|command not found|fatal:|error:|超时|连接失败")
+_GAIN = re.compile(r"(?:日赚|日入|月入|每天赚|每日赚)\d{1,7}[千万亿]?([^\w/.:%$¥€£]+)(\d{1,8})$")
+
+
+def protected(message, text, settings):
+    if settings["cross_stickers"] and message.get("sticker") and not text:
+        return True
+    if settings["cross_code"] and (_CODE.search(text) or any(
+            e.get("type") in ("code", "pre") and e.get("length", 0) >= len(text) * .75
+            for _, e in _entities(message))):
+        return True
+    if not settings["cross_tech"]:
+        return False
+    folded = simplify(text)
+    return bool(_WARNING.search(folded) or _QUESTION.search(folded) or _ERROR.search(folded)
+                or _DISCUSSION.search(folded) or _TECH.search(folded)
+                and not _commercial(_fold(folded)))
+
+
+@lru_cache(maxsize=1)
+def _phrases():
+    # Only fold known solicitation phrases. Never rewrite arbitrary identifiers.
+    table = readings()
+    values = {}
+    for phrase in ("限时", "优惠", "领取", "进群", "加群", "福利", "联系", "私聊", "私信",
+                   "包赢", "稳赚", "日赚", "博彩", "加我", "低价", "促销", "返佣", "兼职"):
+        a,b = phrase
+        for match in (table[a]+b, a+table[b], table[a]+table[b]):
+            values[match] = phrase
+    return re.compile(r"(?<![a-z0-9_@])(?:"+"|".join(values)+r")(?![a-z0-9_])"), values
+
+
+def _fold(text):
+    if not text.strip():
+        return text
+    prefix = " " if text[0].isspace() else ""
+    suffix = " " if text[-1].isspace() else ""
+    folded = aliases().rewrite(join_short_gaps(simplify(text)))
+    pattern, values = _phrases()
+    folded = pattern.sub(lambda m: values[m[0]], folded)
+    # Ambiguous substitutions require another independent promotion signal below.
+    for alias, word in (("进裙","进群"), ("加裙","加群"), ("私撩","私聊"), ("优蕙","优惠"),
+                        ("包嬴","包赢"), ("领娶","领取"), ("返拥","返佣")):
+        folded = folded.replace(alias,word)
+    return prefix+folded+suffix
+
+
+def _commercial(text):
+    invite = _CTA.search(text) or _INVITE.search(text)
+    rest = text[:invite.start()] + " " + text[invite.end():] if invite else text
+    sales = _SELL.search(rest)
+    contact = _MENTION.search(text) or _LINK.search(text)
+    return bool(sales and (invite or contact)
+                or invite and contact and _OFFER.search(rest))
+
+
+def strong(message):
+    text = message.get("text") or message.get("caption") or ""
+    folded = _fold(text)
+    return bool(detect(message) or _commercial(folded)
+                or _CTA.search(folded) and ("广告" in folded or "推广" in folded))
+
+
 def _strip_tail(text):
     # Trim decoration first. Never interpret a handle, a URL path, a decimal
     # or an arbitrary amount as a counter. Only drop one bounded digit run.
@@ -35,6 +103,9 @@ def _strip_tail(text):
     while end and not text[end-1].isalnum() and text[end-1] not in "%$¥€£_":
         end -= 1
     body = text[:end]
+    gain = _GAIN.search(body)
+    if gain and not _BILLING.search(body[:gain.start()]) and ("包赢" in body or "稳赚" in body):
+        return body[:gain.start(1)]
     tail = _TAIL.search(body)
     if tail:
         prefix = body[:tail.start()]
@@ -52,14 +123,28 @@ def _strip_tail(text):
 def candidate(message, text, minimum, metadata):
     """Return hard constraints, a canonical digest and a short comparison sketch."""
     reply = message.get("reply_to_message") or {}
-    if (len(text) < minimum or text.startswith("/") or message.get("quote")
+    if (text.startswith("/") or message.get("quote")
             or reply and reply.get("message_id") != message.get("message_thread_id")):
         return None
-    body = _strip_tail(text)
+    # Keep URL paths, handles, versions and prices literal even when their
+    # characters look like pinyin. Only fold prose between those spans.
+    spans = sorted([m.span() for regex in (_LINK, _MENTION) for m in regex.finditer(text)])
+    pos, parts = 0, []
+    for a,b in spans:
+        if a >= pos:
+            parts.extend((_fold(text[pos:a]), text[a:b]))
+            pos = b
+    parts.append(_fold(text[pos:]))
+    folded = "".join(parts)
+    body = _strip_tail(folded)
     core = compact(body)
-    if (len(core) < minimum or _QUESTION.search(text) or _WARNING.search(text)
+    known = detect(message) if "能量" in body or "包赢" in body or "稳赚" in body else None
+    if (len(core) < minimum
+            or _QUESTION.search(text) or _WARNING.search(text)
             or _QUESTION.search(core) or _WARNING.search(core)
             or _DISCUSSION.search(text) or _DISCUSSION.search(core)):
+        return None
+    if "交流群" in core and not _commercial(body):
         return None
     contacts = _MENTION.findall(body)
     links = [match[0] for match in _LINK.finditer(body)]
@@ -71,7 +156,7 @@ def candidate(message, text, minimum, metadata):
     rest = body[:invite.start()] + " " + body[invite.end():] if invite else body
     offer = _SELL.search(rest) or _OFFER.search(rest)
     if not ((offer and invite) or (contact and (invite or _SELL.search(body)))
-            or ("能量" in body or "包赢" in body or "稳赚" in body) and detect(message)):
+            or known):
         return None
     # Match destinations, ASCII identifiers, monetary amounts and version
     # numbers separately. Long ads can match a cleaned suffix, never a prefix.

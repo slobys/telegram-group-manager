@@ -194,6 +194,14 @@ def allowed(domain, whitelist):
     return any(domain == allow or domain.endswith("." + allow) for allow in whitelist)
 
 
+def delivery_age(message, edited=False):
+    stamp = (message.get("edit_date") if edited else None) or message.get("date")
+    if not isinstance(stamp, int):
+        return 0
+    age = int(time.time()) - stamp
+    return max(0, age) if age >= -30 else float("inf")
+
+
 class FloodGuard:
     def __init__(self, limit=7, window=10, repeat_limit=3, repeat_window=45):
         self.limit = limit
@@ -207,7 +215,7 @@ class FloodGuard:
     def check(self, chat_id, user_id, text, now=None, *,
               limit=None, window=None, repeat_limit=None, repeat_window=None,
               media=None, media_limit=5, media_window=20, loose=False,
-              message_id=None, album_id=None, epoch=0):
+              message_id=None, album_id=None, epoch=0, age=0):
         now = time.monotonic() if now is None else now
         key = (chat_id, user_id, epoch) if epoch else (chat_id, user_id)
         # Retain the longest configurable window, not just 60 seconds.
@@ -224,6 +232,10 @@ class FloodGuard:
         window = self.window if window is None else window
         repeat_limit = self.repeat_limit if repeat_limit is None else repeat_limit
         repeat_window = self.repeat_window if repeat_window is None else repeat_window
+        if age > max(window, repeat_window, media_window):
+            if not recent:
+                self.records.pop(key, None)
+            return None
         while recent and now - recent[0][0] > max(window, repeat_window, media_window):
             recent.popleft()
         if message_id is not None and any(row[3] == message_id for row in recent):
@@ -231,7 +243,7 @@ class FloodGuard:
         normalized = compact(text) if loose else normalize(text)
         # Compare complete content without keeping thousands of long messages.
         fingerprint = sha256(normalized.encode("utf-8")).digest() if normalized else None
-        recent.append((now, fingerprint, media, message_id, album_id))
+        recent.append((now-age, fingerprint, media, message_id, album_id))
         # Bound a single very active member's history as well as the number
         # of tracked members; configured thresholds never exceed 30/300 sec.
         while len(recent) > 512:
@@ -240,11 +252,11 @@ class FloodGuard:
             return len({("album", row[4]) if row[4] else ("message", index)
                         for index, row in enumerate(recent)
                         if now-row[0] <= seconds and (not only_media or row[2] is not None)})
-        too_many = count_events(window) > limit
-        repeated = fingerprint is not None and sum(
+        too_many = age <= window and count_events(window) > limit
+        repeated = age <= repeat_window and fingerprint is not None and sum(
             now - tick <= repeat_window and value == fingerprint
             for tick, value, _, _, _ in recent) >= repeat_limit
-        media_burst = bool(media) and count_events(media_window, True) > media_limit
+        media_burst = age <= media_window and bool(media) and count_events(media_window, True) > media_limit
         return (_ui('短时刷屏') if too_many else _ui('媒体刷屏') if media_burst
                 else _ui('重复刷屏') if repeated else None)
 
@@ -271,6 +283,9 @@ class PhotoRepeatGuard:
         if not isinstance(file_key, str) or not file_key:
             return None
         moment = time.monotonic() if now is None else now
+        age = delivery_age(message)
+        if age > window:
+            return None
         if moment - self.last_cleanup >= 60:
             self.last_cleanup = moment
             for old_key in list(self.records):
@@ -288,10 +303,10 @@ class PhotoRepeatGuard:
         message_id = message.get("message_id")
         if message_id is not None and any(mid == message_id for _, mid in recent):
             return None
-        recent.append((moment, message_id))
+        recent.append((moment-age, message_id))
         while len(recent) > 512:
             recent.popleft()
-        if len(recent) >= limit:
+        if sum(moment-tick <= window for tick, _ in recent) >= limit:
             return _ui('重复图片刷屏')
         return None
 
@@ -345,5 +360,6 @@ def evaluate(message, settings, banned_words, allowed_domains, flood=None,
                 loose=settings.get("word_loose_match", False),
                 epoch=settings.get("cleanup_epoch", 0),
                 message_id=message.get("message_id"),
+                age=delivery_age(message),
                 album_id=message.get("media_group_id") if settings.get("album_single_enabled") else None)
     return None

@@ -52,6 +52,13 @@ DEFAULTS = {
     "flood_ban_minutes": 1440,
     "cross_flood_mode": "off",
     "cross_penalty_scope": "trigger",
+    "cross_policy": "inherit",
+    "cross_first": True,
+    "cross_strong": True,
+    "cross_tech": True,
+    "cross_code": True,
+    "cross_stickers": True,
+    "cross_edits": True,
     "cross_flood_limit": 5,
     "cross_flood_users": 3,
     "cross_flood_window": 60,
@@ -89,7 +96,8 @@ TOGGLES = {"block_links", "block_forward", "anti_flood", "welcome_enabled",
            "word_loose_match", "word_filter_enabled",
            "auto_mute_enabled", "media_flood_enabled",
            "name_guard_enabled", "observe_only", "block_external_channels",
-           "album_single_enabled", "raid_enabled"}
+           "album_single_enabled", "raid_enabled", "cross_first", "cross_strong",
+           "cross_tech", "cross_code", "cross_stickers", "cross_edits"}
 
 NUMBER_LIMITS = {
     "flood_limit": (3, 30),
@@ -378,13 +386,15 @@ class Store:
 
     def ensure_chat(self, chat_id, title):
         chat_id = int(chat_id)
+        has_title = bool(title)
         title = str(title or _ui('未命名群组'))[:150]
         now = int(time.time())
         self.db.execute(
             "INSERT OR IGNORE INTO chats VALUES(?,?,?,?)",
             (chat_id, title, json.dumps(DEFAULTS, ensure_ascii=False), now))
-        self.db.execute("UPDATE chats SET title=?,updated_at=? WHERE chat_id=? AND title<>?",
-                        (title, now, chat_id, title))
+        if has_title:
+            self.db.execute("UPDATE chats SET title=?,updated_at=? WHERE chat_id=? AND title<>?",
+                            (title, now, chat_id, title))
 
     def chat(self, chat_id):
         row = self.db.execute("SELECT * FROM chats WHERE chat_id=?", (int(chat_id),)).fetchone()
@@ -467,6 +477,8 @@ class Store:
             raise ValueError(_ui('未知跨账号检测模式。'))
         if name == "cross_penalty_scope" and value not in ("trigger", "all"):
             raise ValueError(_ui('未知防刷屏设置。'))
+        if name == "cross_policy" and value not in ("inherit", "none", "day", "week"):
+            raise ValueError(_ui('未知防刷屏设置。'))
         if name == "promotion_mode" and value not in ("off", "observe", "enforce"):
             raise ValueError(_ui('未知设置'))
         if name == "word_notice_seconds" and (
@@ -485,6 +497,8 @@ class Store:
                 "flood_window", "media_flood_limit", "media_flood_window",
                 "repeat_photo_limit", "repeat_photo_window", "word_loose_match", "album_single_enabled"):
             settings["cleanup_epoch"] = settings.get("cleanup_epoch", 0) + 1
+        if settings[name] != value and name in FLOOD_SETTINGS:
+            settings["cross_epoch"] = settings.get("cross_epoch", 0) + 1
         settings[name] = value
         if name in ("welcome_text", "rules_text"):
             settings[name+"_customized"] = True

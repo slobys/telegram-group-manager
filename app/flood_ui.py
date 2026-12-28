@@ -1,12 +1,57 @@
 """Preview-confirmed flood policies using the existing private admin controls."""
+import json
+import time
+from datetime import datetime
+from collections import Counter
+
 from .i18n import msg as _ui, join_text
 from .cross_flood import SIMILAR
-from .flood_penalty import CLEANUP, FLOOD_SETTINGS, MEMBER_PENALTIES, PENALTIES, penalty_label
+from .flood_penalty import CLEANUP, FLOOD_SETTINGS, MEMBER_PENALTIES, PENALTIES, penalty_label, cross_settings
 
 MODES = {"off": _ui('关闭'), "observe": _ui('仅观察'), "enforce": _ui('自动清理')}
 MATCHES = {"exact": _ui("仅精确匹配"), "similar": "＋ " + SIMILAR}
 SCOPES = {"trigger": _ui("只处罚当前触发者"), "all": _ui("处罚所有参与账号")}
 SCOPE_HINT = _ui("两种方式都清理命中的消息。选全部时，每轮每个账号最多处罚一次，原作者也可能被误罚。")
+FAILED = _ui("跨账号处理失败，请查看刷屏事件")
+EVENTS = _ui("刷屏事件")
+SAFE = {
+    "cross_first": _ui("保护首发"),
+    "cross_strong": _ui("明确广告除外"),
+    "cross_tech": _ui("技术讨论"),
+    "cross_code": _ui("命令与代码"),
+    "cross_stickers": _ui("保护贴纸"),
+    "cross_edits": _ui("检测广告编辑"),
+}
+PRESETS = {
+    "relaxed": (_ui("宽松"), 60, 4, 6, 95, "trigger", "none"),
+    "balanced": (_ui("均衡"), 120, 3, 5, 90, "all", "day"),
+    "strict": (_ui("严格"), 180, 2, 3, 90, "all", "week"),
+}
+POLICY = {
+    "inherit": _ui("跟随防刷屏惩罚"),
+    "none": PENALTIES["none"],
+    "day": PENALTIES["mute"] + " 24h",
+    "week": PENALTIES["mute"] + " 7d",
+}
+EVENT_ACTIONS = {"release": _ui("解除本轮禁言"), "normal": _ui("标记误判"), "ad": _ui("加入广告记忆")}
+HINT = _ui("保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。")
+SAMPLE = _ui("脱敏样本")
+PARTICIPANTS = _ui("参与账号")
+RETRY = _ui("等待重试")
+PROTECTED = _ui("已保护")
+RELEASED = _ui("已解禁")
+REVIEW = _ui("需复核")
+CHANGED = _ui("记录已变化，请刷新。")
+OUTCOME = {
+    "failed": _ui("删除失败"),
+    "deleted": _ui("已删"),
+    "cleared": _ui("批量清理已提交"),
+    "observed": _ui("观察"),
+    "protected": PROTECTED,
+    "pending": RETRY,
+    "external": _ui("已处理"),
+    "cancelled": REVIEW,
+}
 
 
 def scope_label(settings):
@@ -14,26 +59,53 @@ def scope_label(settings):
 
 
 def scope_details(settings):
+    settings = cross_settings(settings)
     mode = settings["flood_penalty"]
     action = penalty_label(settings) if mode != "delete" else _ui("沿用全局累计规则")
     text = scope_label(settings) + "\n" + _ui("⚖️ 惩罚") + " · " + action + "\n" + SCOPE_HINT
-    if mode in ("none", "delete"):
+    if mode in ("none", "delete") and settings["cross_policy"] == "inherit":
         text += "\n" + _ui("要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。")
     return text
 
 
+def safety_summary(settings):
+    return (
+        HINT
+        + "\n"
+        + join_text(" · ", [("✅ " if settings[k] else "⭕ ") + label for k, label in SAFE.items()])
+        + "\n"
+        + _ui("跨账号重复 → ")
+        + POLICY[settings["cross_policy"]]
+    )
+
+
 def match_hint(settings):
-    hint = _ui("仅合并有推广特征的近似文案，忽略末尾装饰符号和部分数字尾号。保留价格、账号和链接差异。建议先观察。")
+    hint = _ui(
+        "仅合并有推广特征的近似文案，忽略末尾装饰符号和部分数字尾号。保留价格、账号和链接差异。建议先观察。"
+    )
     mode = settings["cross_flood_mode"] if settings["cross_match"] == "similar" else "off"
-    return (SIMILAR + " · " + MODES[mode] + "\n"
-            + _ui("不同账号数") + f" ≥ {settings['cross_flood_users']} · "
-            + _ui("触发条数") + f" ≥ {settings['cross_flood_limit']}\n"
-            + _ui("广告窗口（秒）") + f" {settings['cross_sim_window']} · "
-            + _ui("广告正文最短长度") + f" {settings['cross_sim_min_chars']}\n"
-            + _ui("相似度（%）") + f" ≥ {settings['cross_similarity']}%\n" + hint)
+    return (
+        SIMILAR
+        + " · "
+        + MODES[mode]
+        + "\n"
+        + _ui("不同账号数")
+        + f" ≥ {settings['cross_flood_users']} · "
+        + _ui("触发条数")
+        + f" ≥ {settings['cross_flood_limit']}\n"
+        + _ui("广告窗口（秒）")
+        + f" {settings['cross_sim_window']} · "
+        + _ui("广告正文最短长度")
+        + f" {settings['cross_sim_min_chars']}\n"
+        + _ui("相似度（%）")
+        + f" ≥ {settings['cross_similarity']}%\n"
+        + hint
+    )
 
 
-CLEANUP_HINT = _ui("只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。")
+CLEANUP_HINT = _ui(
+    "只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。"
+)
 
 
 def cleanup_label(settings):
@@ -48,20 +120,219 @@ class FloodUI:
         settings = self.bot.store.settings(cid)
         return {key: settings[key] for key in FLOOD_SETTINGS}
 
+    def event_page(self, uid, cid, action, arg, mid):
+        bot, events = self.bot, self.bot.campaigns
+
+        def button(label, name, value):
+            return bot._button(label, f"ad:{cid}:{name}:{value}")
+
+        def stamp(row):
+            return datetime.fromtimestamp(row["started"], bot.store.tz).strftime("%m-%d %H:%M")
+
+        def kind(row):
+            return (SIMILAR if row["kind"] else MATCHES["exact"]) + f" ≥ {row['minimum']}%"
+
+        lines, kb = [EVENTS], []
+        if action == "events":
+            page = min(12, max(0, int(arg)))
+            records = events.db.execute(
+                "SELECT * FROM flood_events WHERE chat_id=? ORDER BY id DESC LIMIT 9 OFFSET ?",
+                (cid, page * 8),
+            ).fetchall()
+            for row in records[:8]:
+                kb.append([button(f"#{row['id']} · " + stamp(row) + " · " + kind(row), "event", row["id"])])
+            if not records:
+                lines.append(_ui("暂无记录"))
+            nav = []
+            if page:
+                nav.append(button(_ui("⬅️ 上页"), "events", page - 1))
+            if len(records) > 8:
+                nav.append(button(_ui("下页 ➡️"), "events", page + 1))
+            if nav:
+                kb.append(nav)
+            kb.append([button(_ui("🔄 刷新"), "events", page)])
+            kb.append([bot._button(_ui("👥 跨账号重复"), f"v:{cid}:crossflood")])
+            return bot._edit_or_send(uid, mid, join_text("\n", lines), kb)
+        raw, _, option = arg.partition(".")
+        eid = int(raw)
+        event = events.get(cid, eid)
+        if not event:
+            raise ValueError(CHANGED)
+        entries = events.entries(eid)
+        sample = json.loads(event["sample"] or "{}") if int(time.time()) - event["started"] < 86400 else {}
+        lines += [f"#{eid} · " + stamp(event) + " · " + kind(event)]
+        if event["observing"]:
+            lines.append(MODES["observe"])
+        if event["decision"]:
+            lines.append("✅ " + EVENT_ACTIONS[event["decision"]] + f" · {event['actor']}")
+        if action == "ereview":
+            if option not in EVENT_ACTIONS or (option == "ad" and not sample.get("text")):
+                raise ValueError(CHANGED)
+            draft = bot.admin_ui._draft(
+                uid,
+                cid,
+                "campaign",
+                "crossflood",
+                {"eid": eid, "choice": option, "expected": events.snapshot(cid, eid)},
+            )
+            lines.append(EVENT_ACTIONS[option])
+            if option == "release":
+                lines.append(_ui("只解除本轮可核实的禁言，跳过已有或变化的限制。"))
+                lines.append(PENALTIES["mute"] + f" · {sum(r['action'] == 'mute' for r in entries)}")
+            else:
+                lines.append(
+                    _ui("标记误判会停止本轮重试，已删消息无法恢复。解禁请单独操作。")
+                    if option == "normal"
+                    else _ui("仅记住本条广告指纹，不补罚。")
+                )
+                lines.append(sample.get("text", ""))
+            return bot.admin_ui._preview(uid, draft, join_text("\n", lines), mid)
+        people = {}
+        for row in entries:
+            people.setdefault(row["uid"], []).append(row)
+        if action == "participants":
+            page = min(max(0, int(option or 0)), (len(people) - 1) // 10)
+            labels = {
+                **PENALTIES,
+                "existing": PROTECTED,
+                "pending": RETRY,
+                "failed": REVIEW,
+                "released": RELEASED,
+                "cancelled": REVIEW,
+            }
+            for user, rows in list(people.items())[page * 10 : page * 10 + 10]:
+                actions = [labels[r["action"]] for r in rows if r["action"]]
+                outcomes = list(dict.fromkeys(r["outcome"] for r in rows))
+                lines.append(
+                    f"{user} × {len(rows)} · " + join_text(" · ", [OUTCOME[k] for k in outcomes] + actions)
+                )
+            nav = []
+            if page:
+                nav.append(button(_ui("⬅️ 上页"), "participants", f"{eid}.{page - 1}"))
+            if (page + 1) * 10 < len(people):
+                nav.append(button(_ui("下页 ➡️"), "participants", f"{eid}.{page + 1}"))
+            if nav:
+                kb.append(nav)
+        elif action == "sample":
+            lines.extend([SAMPLE + " · 24h", sample.get("text") or _ui("暂无记录")])
+        else:
+            counts = Counter(r["outcome"] for r in entries)
+            actions = Counter(r["action"] for r in entries)
+            lines.append(PARTICIPANTS + f" · {len(people)}  |  " + _ui("同内容总条数") + f" · {len(entries)}")
+            lines.extend(OUTCOME[k] + f" · {n}" for k, n in counts.items())
+            labels = {
+                **PENALTIES,
+                "pending": RETRY,
+                "failed": REVIEW,
+                "released": RELEASED,
+                "cancelled": REVIEW,
+                "existing": PROTECTED,
+            }
+            lines += [_ui("⚖️ 惩罚") + " · " + labels[k] + f" × {n}" for k, n in actions.items() if k]
+            kb.append([button(PARTICIPANTS, "participants", eid), button(SAMPLE, "sample", eid)])
+            for choice, label in EVENT_ACTIONS.items():
+                if choice == "release" and (not actions["mute"] or actions["pending"] or counts["pending"]):
+                    continue
+                if choice == "normal" and event["decision"] == "normal":
+                    continue
+                if choice == "ad" and (not sample.get("text") or event["decision"]):
+                    continue
+                kb.append([button(label, "ereview", f"{eid}.{choice}")])
+        kb.append(
+            [
+                button(_ui("🔄 刷新") if action == "event" else f"⬅️ #{eid}", "event", eid),
+                button("📋 " + EVENTS, "events", 0),
+            ]
+        )
+        return bot._edit_or_send(uid, mid, join_text("\n", lines), kb)
+
+    def review(self, uid, cid, values):
+        events, eid, choice = self.bot.campaigns, values["eid"], values["choice"]
+        if events.snapshot(cid, eid) != values["expected"]:
+            raise ValueError(CHANGED)
+        if choice == "release":
+            actor = self.bot.api.safe("getChatMember", chat_id=cid, user_id=uid)
+            if not isinstance(actor, dict) or not (
+                actor.get("status") == "creator"
+                or actor.get("status") == "administrator"
+                and actor.get("can_restrict_members") is True
+            ):
+                raise ValueError(_ui("成员处罚需要超级群和限制成员权限。"))
+            done, total = events.release(cid, eid)
+            if not total:
+                raise ValueError(REVIEW)
+            return RELEASED + f" · {done}/{total}"
+        if not events.decide(cid, eid, uid, choice):
+            raise ValueError(CHANGED)
+        return EVENT_ACTIONS[choice] + " ✅"
+
     def cross(self, cid):
         s, b = self.bot.store.settings(cid), self.bot._button
-        text = (_ui('👥 跨账号重复消息\n模式：{p0} · 主防刷屏{p1}\n规则：同一群/话题 {p2} 秒内，至少{p3}个账号，累计{p4}条相同内容。文字至少{p5}个非空白字符。\n比较完整正文/说明、媒体标识、按钮与隐藏链接，统一大小写/全半角/零宽；不做谐音或语义相似合并。相同媒体也可检测，普通短回复默认不计。无参数成员命令（如/checkin）不计入本项，仍受其他防护。\n命中后清理窗口内缓存的同内容消息，之后继续发送也拦截，安静一个窗口后解除。\n管理员/机器人豁免，清理前核验身份；每个内容最多缓存100条，仅保存摘要和ID，重启清空。无法读取群历史、无法撤销此前已经执行的签到/兑换。\n默认关闭，先观察；全局观察优先。处罚见「防刷屏 → 惩罚」。', p0=MODES[s['cross_flood_mode']], p1=_ui('开') if s['anti_flood'] else _ui('关'), p2=s['cross_flood_window'], p3=s['cross_flood_users'], p4=s['cross_flood_limit'], p5=s['cross_flood_min_chars']))
+        text = (
+            _ui("👥 跨账号重复")
+            + " · "
+            + MODES[s["cross_flood_mode"]]
+            + "\n"
+            + _ui("防刷屏")
+            + (" ✅" if s["anti_flood"] else " ⭕")
+            + (" · " + _ui("仅观察内容过滤") if s["observe_only"] else "")
+            + "\n"
+            + MATCHES["exact"]
+            + f" · {s['cross_flood_window']}s · "
+            + _ui("至少{p0}个账号", p0=s["cross_flood_users"])
+            + " · "
+            + _ui("触发条数")
+            + f" ≥ {s['cross_flood_limit']}\n"
+            + _ui("文字最小长度")
+            + f" ≥ {s['cross_flood_min_chars']}"
+        )
         if s["cross_match"] == "similar":
             text = match_hint(s) + "\n\n" + _ui("相同内容") + "\n" + text
-        text += "\n\n" + scope_details(s)
-        kb = [[b(("✅ " if s["cross_flood_mode"] == mode else "")+label, _ui('ad:{p0}:crossmode:{p1}', p0=cid, p1=mode))
-               for mode, label in MODES.items()]]
-        kb.append([b(("✅ " if s["cross_match"] == mode else "") + label, f"ad:{cid}:crossmatch:{mode}")
-                   for mode, label in MATCHES.items()])
-        kb.append([b(("✅ " if s["cross_penalty_scope"] == mode else "") + label, f"ad:{cid}:crossscope:{mode}")
-                   for mode, label in SCOPES.items()])
-        kb += [[b(_ui('⚖️ 惩罚'), _ui('v:{p0}:floodpenalty', p0=cid)), b(_ui('🔍 防护记录'), _ui('v:{p0}:audit', p0=cid))],
-               [b(_ui('⬅️ 返回防刷屏'), _ui('v:{p0}:flood', p0=cid))]]
+        text += "\n\n" + scope_details(s) + "\n" + safety_summary(s)
+        kb = [
+            [
+                b(
+                    ("✅ " if s["cross_flood_mode"] == mode else "") + label,
+                    _ui("ad:{p0}:crossmode:{p1}", p0=cid, p1=mode),
+                )
+                for mode, label in MODES.items()
+            ]
+        ]
+        kb.append(
+            [
+                b(("✅ " if s["cross_match"] == mode else "") + label, f"ad:{cid}:crossmatch:{mode}")
+                for mode, label in MATCHES.items()
+            ]
+        )
+        kb.append(
+            [
+                b(("✅ " if s["cross_penalty_scope"] == mode else "") + label, f"ad:{cid}:crossscope:{mode}")
+                for mode, label in SCOPES.items()
+            ]
+        )
+        kb.append([b(data[0], f"ad:{cid}:preset:{name}") for name, data in PRESETS.items()])
+        for keys in (
+            ("cross_first", "cross_strong"),
+            ("cross_tech", "cross_code"),
+            ("cross_stickers", "cross_edits"),
+        ):
+            kb.append([b(("✅ " if s[key] else "⭕ ") + SAFE[key], f"ad:{cid}:xsafe:{key}") for key in keys])
+        kb.append(
+            [
+                b(
+                    ("✅ " if s["cross_policy"] == "inherit" else "") + POLICY["inherit"],
+                    f"ad:{cid}:xpolicy:inherit",
+                ),
+                b("📋 " + EVENTS, f"ad:{cid}:events:0"),
+            ]
+        )
+        kb += [
+            [
+                b(_ui("⚖️ 惩罚"), _ui("v:{p0}:floodpenalty", p0=cid)),
+                b(_ui("🔍 防护记录"), _ui("v:{p0}:audit", p0=cid)),
+            ],
+            [b(_ui("⬅️ 返回防刷屏"), _ui("v:{p0}:flood", p0=cid))],
+        ]
         return text, kb
 
     def penalties(self, cid):
@@ -77,7 +348,7 @@ class FloodUI:
               [b(_ui('⏱️ 设置禁言时长'), _ui('v:{p0}:floodmutetime', p0=cid)), b(_ui('⏱️ 设置封禁时长'), _ui('v:{p0}:floodbantime', p0=cid))],
               [b(_ui('⬅️ 返回防刷屏'), _ui('v:{p0}:flood', p0=cid))]]
         text += "\n\n🧹 " + cleanup_label(s) + "\n" + CLEANUP_HINT
-        text += "\n\n" + scope_label(s) + "\n" + SCOPE_HINT
+        text += "\n\n" + scope_details(s)+"\n"+POLICY[s["cross_policy"]]
         kb.insert(-1, [b(_ui("👥 跨账号重复"), f"v:{cid}:crossflood")])
         kb.insert(-1, [b(("✅ " if s["flood_cleanup"] == mode else "")+label, f"ad:{cid}:fcleanup:{mode}")
                        for mode, label in CLEANUP.items()])
@@ -103,7 +374,11 @@ class FloodUI:
         draft["op"] = "flood_config"
         draft["values"]["changes"] = changes
         summaries = []
-        for key, value in changes.items():
+        effective = {**draft["values"]["expected"], **changes}
+        if "cross_policy" in changes or SAFE.keys() & changes.keys():
+            summaries += [_ui("跨账号重复 → ")+MODES[effective["cross_flood_mode"]],
+                          safety_summary(effective), match_hint(effective),scope_details(effective)]
+        for key, value in (() if summaries else changes.items()):
             if key == "flood_penalty":
                 summaries.append(_ui('防刷屏惩罚 → ')+PENALTIES[value])
             elif key == "flood_cleanup":
@@ -116,18 +391,31 @@ class FloodUI:
                 summaries.append(_ui('跨账号重复 → ') + MODES[draft["values"]["expected"]["cross_flood_mode"]])
             else:
                 summaries.append((_ui('封禁时长') if key == "flood_ban_minutes" else _ui('禁言时长'))+_ui(' → {p0}分钟', p0=value)+(_ui('（永久）') if value == 0 else ""))
-        effective = {**draft["values"]["expected"], **changes}
-        if "cross_penalty_scope" in changes or effective["cross_penalty_scope"] == "all":
+        if ("cross_penalty_scope" in changes or effective["cross_penalty_scope"] == "all") and "cross_policy" not in changes and not SAFE.keys() & changes.keys():
             summaries.append(scope_details(effective))
-        if effective.get("cross_match") == "similar" and ("cross_match" in changes or "cross_flood_mode" in changes):
+        if effective.get("cross_match") == "similar" and ("cross_match" in changes or "cross_flood_mode" in changes) and "cross_policy" not in changes:
             summaries.append(match_hint(effective))
         summaries.append(_ui('确认后持续保存；十分钟只限制本次确认。已存在的禁言/封禁期限不会自动更改。'))
-        if effective["flood_penalty"] == "ban" and ("flood_penalty" in changes or effective["cross_penalty_scope"] == "all"):
+        if (effective["flood_penalty"] == "ban" and ("flood_penalty" in changes
+                or effective["cross_policy"] == "inherit" and effective["cross_penalty_scope"] == "all")):
             summaries.append(_ui('⚠️ Telegram封禁会同时撤销该成员的其他历史消息。'))
         return admin._preview(uid, draft, join_text('\n', summaries), mid)
 
     def callback(self, uid, cid, action, arg, mid, qid):
-        if action == "fpenalty":
+        if action=="preset" and arg in PRESETS:
+            _,window,users,total,ratio,scope,policy = PRESETS[arg]
+            changes = dict(cross_flood_window=window,cross_sim_window=window,cross_flood_limit=total,
+                           cross_flood_users=users,cross_match="similar",cross_similarity=ratio,
+                           cross_penalty_scope=scope,cross_policy=policy,cross_first=True,
+                           cross_strong=arg=="strict",cross_edits=True,cross_tech=True,
+                           cross_stickers=True,cross_code=True)
+        elif action=="xsafe" and arg in SAFE:
+            changes = {arg:not self.bot.store.settings(cid)[arg]}
+        elif action=="xpolicy" and arg=="inherit":
+            changes = {"cross_policy":arg}
+        elif action in ("preset","xsafe","xpolicy"):
+            raise ValueError(_ui("未知防刷屏设置。"))
+        elif action == "fpenalty":
             if arg not in PENALTIES:
                 raise ValueError(_ui('未知处罚方式。'))
             changes = {"flood_penalty": arg}
@@ -159,16 +447,16 @@ class FloodUI:
         cid, values = draft["cid"], draft["values"]
         changes = values["changes"]
         effective = {**values["expected"], **changes}
-        enable_all = (effective["cross_penalty_scope"] == "all"
-                      and effective["cross_flood_mode"] == "enforce"
-                      and ("cross_penalty_scope" in changes or "cross_flood_mode" in changes))
-        if (changes.get("cross_flood_mode") == "enforce" or "flood_penalty" in changes
-                or enable_all
+        enforce = (effective["cross_flood_mode"] == "enforce"
+                   and ("cross_policy" in changes or "cross_flood_mode" in changes
+                        or changes.get("cross_penalty_scope") == "all"))
+        if (enforce or "flood_penalty" in changes
                 or changes.get("cross_match") == "similar" and values["expected"]["cross_flood_mode"] == "enforce"
                 or changes.get("flood_cleanup") in ("same", "wave")):
             if not self.bot.bot_can(cid, "can_delete_messages"):
                 raise ValueError(_ui('机器人缺少删除消息权限。'))
-        if (enable_all or "flood_penalty" in changes) and effective["flood_penalty"] in MEMBER_PENALTIES:
+        if ("flood_penalty" in changes and effective["flood_penalty"] in MEMBER_PENALTIES
+                or enforce and cross_settings(effective)["flood_penalty"] in MEMBER_PENALTIES):
             if not self.bot.is_supergroup(cid) or not self.bot.bot_can(cid, "can_restrict_members"):
                 raise ValueError(_ui('成员处罚需要超级群和限制成员权限。'))
         self.bot.store.set_flood_settings(cid, changes, expected=values["expected"])
