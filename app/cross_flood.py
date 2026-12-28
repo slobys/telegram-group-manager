@@ -5,9 +5,9 @@ from collections import OrderedDict
 from hashlib import sha256
 from itertools import islice
 
-from . import ad_templates, posters, similar_ads
+from . import ad_copy, ad_templates, posters, similar_ads
 from .ai_guard.rules import prepare
-from .flood_penalty import CROSS_KEYS, punish_all_participants
+from .flood_penalty import COPY_RULES, CROSS_KEYS, punish_all_participants
 from .moderation import normalize, delivery_age
 from .points import MEMBER_COMMANDS as POINT_COMMANDS
 from .economy_commands import MEMBER_COMMANDS as ECONOMY_COMMANDS
@@ -19,8 +19,12 @@ SIMILAR = _ui("相似广告")
 COORDINATED = _ui("协同广告")
 TEMPLATE = _ui("广告模板识别")
 POSTER = _ui("图片广告模板识别")
-AD_KINDS = (COORDINATED, TEMPLATE, POSTER)
-MATCH_KINDS = {"similar": SIMILAR, "ad": COORDINATED, "tpl": TEMPLATE, "img": POSTER, "key": ""}
+IMAGE_COPY = _ui("图片广告文案识别")
+MIXED = _ui("跨媒体广告识别")
+MEDIA_RULES = {"img": POSTER, "copy": IMAGE_COPY, "mixed": MIXED}
+MEDIA_KINDS = tuple(MEDIA_RULES.values())
+AD_KINDS = (COORDINATED, TEMPLATE, *MEDIA_KINDS)
+MATCH_KINDS = {"similar": SIMILAR, "ad": COORDINATED, "tpl": TEMPLATE, **MEDIA_RULES, "key": ""}
 KIND_LABELS = {value: value for value in MATCH_KINDS.values() if value}
 MEMBER_COMMANDS = POINT_COMMANDS | ECONOMY_COMMANDS | {"help", "rules", "menu", "start"}
 
@@ -47,9 +51,10 @@ def _digest(value):
 
 
 def qualifies(rows, limits):
-    users, total, rotating = limits
+    users, total, condition = limits
     return (len(rows) >= total and len({r["uid"] for r in rows}) >= users
-            and (not rotating or len({r["destination"] for r in rows}) >= 2))
+            and (condition != "mixed" or len({r["is_image"] for r in rows}) == 2)
+            and (condition != "tpl" or len({r["destination"] for r in rows}) >= 2))
 
 
 def fingerprint(message, minimum):
@@ -99,7 +104,7 @@ class CrossAccountGuard:
         if not any(k in row for k in MATCH_KINDS):
             self.records.pop((row["cid"], row["mid"]), None)
 
-    def _similar_key(self, scope, candidate, threshold, now, window):
+    def _similar_key(self, scope, candidate, threshold, now, window, compare=similar_ads.close_enough):
         hard, digest, sketch, _ = candidate
         prefix = (*scope, _digest(hard))
         group = self.anchors.setdefault(prefix, OrderedDict())
@@ -108,7 +113,7 @@ class CrossAccountGuard:
         if digest not in group and sketch is not None:
             for other in reversed(list(islice(reversed(group), 8))):
                 newest = next(reversed(self.buckets[(*prefix, other)].values()))
-                if now - newest["time"] <= window and similar_ads.close_enough(group[other], sketch, threshold):
+                if now - newest["time"] <= window and compare(group[other], sketch, threshold):
                     digest = other
                     break
         group.setdefault(digest, sketch)
@@ -128,10 +133,11 @@ class CrossAccountGuard:
         rows = [r for r in self.buckets[key].values() if now-r["time"] <= window]
         active = key in self.active and self.active[key][0] > now
         established = active and not self.active[key][2].get("requires_threshold")
-        prefix = {"ad": "cross_ad", "tpl": "cross_tpl", "img": "cross_img"}.get(name, "cross_flood")
-        limits = settings[prefix + "_users"], settings[prefix + "_limit"], name == "tpl"
-        if established or qualifies(rows, limits):
-            if established:
+        prefix = "cross_" + name if name in ("ad", "tpl", *MEDIA_RULES) else "cross_flood"
+        limits = settings[prefix + "_users"], settings[prefix + "_limit"], name
+        # Keep the original evidence for text/image balance and revalidate on retries.
+        if (established and name not in COPY_RULES) or qualifies(rows, limits):
+            if established and name not in COPY_RULES:
                 # A failed trigger can leave earlier, individually deleted
                 # evidence waiting for the first successful cleanup.
                 handled = self.active[key][1]
@@ -197,15 +203,48 @@ class CrossAccountGuard:
         handled.add(uid)
         return True
 
-    def poster_live(self, item, s):
+    def poster_live(self, item, s, rule=None):
         job = item.get("poster_job")
         return bool(job and self.poster_jobs.get((item["cid"], item["mid"])) is job
-                    and job["epoch"] == s.get("cross_epoch", 0) and posters.enabled(s)
-                    and time.monotonic()-job["time"] <= s["cross_img_window"])
+                    and job["epoch"] == s.get("cross_epoch", 0)
+                    and any((rule is None or name == rule)
+                            and time.monotonic()-job["time"] <= s[f"cross_{name}_window"]
+                            for name in job["rules"]))
+
+    def _add_copy(self, row, thread, name, candidate, s, now):
+        window = s[f"cross_{name}_window"]
+        key = self._similar_key((row["cid"], thread, name.encode()), candidate,
+                                s[f"cross_{name}_similarity"], now, window, ad_copy.similar_copy)
+        self._add(row, name, key, window, now)
+        event = self._event(row, name, window, s, now)
+        if event:
+            event["rule"] = name
+        return event
+
+    def copy_events(self, item, settings):
+        cid, mid = item["cid"], item["mid"]
+        now = time.monotonic()
+        events = []
+        for name, candidate in item.get("copy_candidates", {}).items():
+            if not self.poster_live(item, settings, name):
+                continue
+            job = item["poster_job"]
+            row = self.records.setdefault((cid, mid), {
+                "cid":cid, "mid":mid, "uid":item["uid"], "time":job["time"],
+                "edited":job["edited"], "processed":False})
+            if name in row or row["processed"]:
+                continue
+            row.update(poster_fp=item["fingerprint"], poster_original=item["version"], is_image=True)
+            event = self._add_copy(row, item["thread"], name, candidate, settings, now)
+            if event:
+                events.append(event)
+        while len(self.records)>self.max_records or len(self.buckets)>self.max_buckets:
+            self.invalidate(*next(iter(self.records)))
+        return events
 
     def poster_event(self, item, candidate, s):
         """Enrol once, by original arrival time, never by download or model completion time."""
-        if not self.poster_live(item, s):
+        if not self.poster_live(item, s, "img"):
             return None
         cid, mid = item["cid"], item["mid"]
         job = self.poster_jobs.pop((cid, mid))
@@ -233,13 +272,14 @@ class CrossAccountGuard:
             row = {"cid":cid, "mid":mid, "uid":item["uid"], "time":job["time"],
                    "edited":job["edited"], "processed":False}
             self.records[cid, mid] = row
-        row.update(poster_fp=item["fingerprint"], poster_original=item["version"])
+        row.update(poster_fp=item["fingerprint"], poster_original=item["version"], is_image=True)
         key=(*prefix,digest)
         self._add(row,"img",key,window,now)
         while len(self.records)>self.max_records or len(self.buckets)>self.max_buckets:
             self.invalidate(*next(iter(self.records)))
         event = self._event(row, "img", window, s, now)
         if event:
+            event["rule"] = "img"
             event["rows"] = sorted((r for r in event["rows"] if not r.get("poster_seen")),
                                    key=lambda r: (r["time"], r["mid"]))
             # An administrator's correction should also cover fresh QR variants of the same copy.
@@ -247,7 +287,7 @@ class CrossAccountGuard:
             event["poster_info"] = {k:candidate[k] for k in ("ocr","qr","strong")}
         return event
 
-    def check(self, message, settings, *, is_edit=False, now=None):
+    def check(self, message, settings, *, is_edit=False, now=None, media_events=None):
         now = time.monotonic() if now is None else now
         cid, mid = message["chat"]["id"], message.get("message_id")
         signature = tuple(settings[k] for k in CROSS_KEYS) + (settings.get("cleanup_epoch", 0), settings.get("cross_epoch", 0))
@@ -276,7 +316,10 @@ class CrossAccountGuard:
         text = normalize(message.get("text") or message.get("caption") or "")
         age = delivery_age(message, is_edit)
         metadata = _metadata(message)
-        if (posters.enabled(settings) and age <= settings["cross_img_window"]
+        rules = tuple(name for name in MEDIA_RULES if settings["cross_ad_enabled"]
+                      and settings[f"cross_{name}_enabled"] and age <= settings[f"cross_{name}_window"]
+                      and (name != "img" or posters.enabled(settings)))
+        if (rules
                 and (message.get("photo") or (message.get("document") or {}).get("mime_type")
                      in ("image/jpeg", "image/png", "image/webp"))
                 and not message.get("quote") and not message.get("sender_chat")
@@ -285,9 +328,13 @@ class CrossAccountGuard:
                 and not any(e.get("type") in ("code", "pre", "blockquote", "expandable_blockquote")
                             for e in message.get("caption_entities", []))):
             self.poster_jobs[cid, mid] = {"time": now-age, "epoch": settings.get("cross_epoch", 0),
-                                          "edited": is_edit}
+                                          "edited": is_edit, "rules": rules}
             while len(self.poster_jobs) > min(256, self.max_records):
                 self.poster_jobs.popitem(last=False)
+        mixed = None
+        if ("mixed" in rules and media_events is not None and message.get("text")
+                and not metadata[0] and not message.get("document") and not message.get("photo")):
+            mixed = ad_copy.candidate(message, settings, "mixed", buttons=metadata[1])
         template = None
         if (settings["cross_ad_enabled"] and settings["cross_tpl_enabled"]
                 and age <= settings["cross_tpl_window"] and len(text) >= settings["cross_tpl_min_chars"]):
@@ -295,7 +342,7 @@ class CrossAccountGuard:
         # The legacy filters also inspect URL text. A word in a URL must not
         # override the template's separate, stricter check of visible prose.
         protected = similar_ads.protected(message, text, settings)
-        if protected and not template:
+        if protected and not (template or mixed):
             return None
         regular = settings["cross_regular_enabled"] and not protected
         digest = (_exact(text, settings["cross_flood_min_chars"], metadata)
@@ -316,7 +363,7 @@ class CrossAccountGuard:
             digest = None
         similar = similar and settings["cross_match"] == "similar"
         ad = ad and length >= settings["cross_ad_min_chars"]
-        if not (digest or similar or ad or template):
+        if not (digest or similar or ad or template or mixed):
             return None
         evidence = similar_ads.first_signals(message) if ad or settings["cross_first_mode"] == "smart" else None
         # All contributors, including later copies, need their own strong signals.
@@ -324,7 +371,7 @@ class CrossAccountGuard:
                 not (settings["cross_code"] and settings["cross_tech"])
                 and similar_ads.protected(message, text, settings, strict=True))):
             ad = False
-            if not (digest or similar or template):
+            if not (digest or similar or template or mixed):
                 return None
         scope = (cid, message.get("message_thread_id", 0))
         row = {"cid": cid, "mid": mid, "uid": message["from"]["id"], "time": now-age, "processed": False}
@@ -339,6 +386,11 @@ class CrossAccountGuard:
         if is_edit:
             row["edited"] = True
         self.records[cid, mid] = row
+        if mixed:
+            row.update(is_image=False, poster_original=prepare(message, fingerprint_only=True))
+            event = self._add_copy(row, scope[1], "mixed", mixed, settings, now)
+            if event:
+                media_events.append(event)
         if digest is not None:
             self._add(row, "key", (*scope, digest), settings["cross_flood_window"], now)
         if similar:

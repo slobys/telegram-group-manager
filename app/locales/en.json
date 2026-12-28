@@ -1208,5 +1208,10 @@
   "忽略不同联系方式": "Ignore contact differences",
   "缺少图片工具。在服务器运行 gg images on。": "Image tools missing. Run the command gg images on from your server.",
   "请至少保留一种图片比对方式。": "Keep at least one image comparison method enabled.",
-  "需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。": "Enable coordinated ads. Each image needs evidence of promotion. Observe first, then turn off observation here and enable cross-account cleanup. AI assistance uses only an already enabled vision model."
+  "需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。": "Enable coordinated ads. Each image needs evidence of promotion. Observe first, then turn off observation here and enable cross-account cleanup. AI assistance uses only an already enabled vision model.",
+  "图片广告文案识别": "Image ad text",
+  "跨媒体广告识别": "Cross-media ads",
+  "只比较图片中的广告文案，忽略背景和排版。图片说明不计入正文。": "Compares ad text inside images regardless of background or layout. Captions are excluded.",
+  "合并纯文字与图片中的广告文案。至少要有一条纯文字和一张图片。": "Groups plain text and text in images. Requires at least one text post and one image.",
+  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Enable coordinated ads. Each post must show promotional intent. Length excludes contacts and punctuation. Observe and check the log before enabling cleanup."
 }

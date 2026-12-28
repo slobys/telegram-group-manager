@@ -68,5 +68,6 @@ def inspect(data, *, poster=False):
         if confidence<50: ocr=''
     return {'image_hash':hashlib.sha256(data).hexdigest(),'perceptual':f'{bits:016x}',
             'jpeg':output.getvalue(),'qr':qr,'ocr':ocr[:1200],'ocr_confidence':confidence,'visual':visual,
+            'ocr_truncated':len(ocr)>1200,
             'sensitive_qr':any(value.lower().startswith(('wifi:','otpauth:','bitcoin:','ethereum:',
                 'wxp:','weixin:','upi:','https://qr.alipay.com/','https://payapp.weixin.qq.com/')) for value in qr)}

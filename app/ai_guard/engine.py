@@ -9,7 +9,8 @@ from concurrent.futures import ThreadPoolExecutor, Future
 from queue import Queue, Empty, Full
 
 from ..api import TelegramAPIError
-from .. import posters
+from .. import ad_copy, posters
+from ..flood_penalty import COPY_RULES
 from ..i18n import msg as _ui
 from .config import AIConfig
 from .store import Repository
@@ -250,12 +251,20 @@ class Controller:
                     if item.get('poster_job'):
                         try:
                             settings=self.bot.store.settings(item['cid'])
-                            if self.bot.cross_guard.poster_live(item,settings):
-                                candidate=posters.candidate(item,result,settings)
-                                if candidate and candidate['strong']:
-                                    self.bot.poster_result(enriched,candidate)
-                                elif candidate and not item.get('poster_only') and enriched.get('jpeg'):
+                            live=self.bot.cross_guard.poster_live
+                            copies={}
+                            for name in COPY_RULES:
+                                if live(item,settings,name):
+                                    copy=ad_copy.candidate(item['message'],settings,name,result=result)
+                                    if copy:
+                                        copies[name]=copy
+                            candidate=posters.candidate(item,result,settings) if live(item,settings,"img") else None
+                            if candidate and not candidate['strong']:
+                                if not item.get('poster_only') and enriched.get('jpeg'):
                                     enriched['poster_candidate']=candidate
+                                candidate=None
+                            if copies or candidate:
+                                self.bot.poster_result({**enriched,'copy_candidates':copies},candidate)
                         except Exception:
                             LOG.warning("Poster inspection skipped")
                     if not item.get('poster_only') and self._valid(enriched):

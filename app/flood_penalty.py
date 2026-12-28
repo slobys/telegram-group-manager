@@ -7,6 +7,13 @@ PENALTIES = {"none": _ui('仅撤回消息，不处罚'), "warn": _ui('警告'), 
              "kick": _ui('踢出（允许重新加入）'), "ban": _ui('踢出并封禁'), "delete": _ui('仅删除触发消息（沿用累计规则）')}
 CLEANUP = {"trigger": _ui("仅触发消息"), "same": _ui("相同内容"), "wave": _ui("整轮刷屏")}
 MEMBER_PENALTIES = ("warn", "mute", "kick", "ban")
+COPY_RULES = ("copy", "mixed")
+COPY_SWITCHES = {"enabled": False, "observe": True, "contacts": True, "links": True,
+                 "tails": True, "prices": False, "protect": True}
+# Default, minimum and maximum for each rule's independent controls.
+COPY_NUMBERS = {"users": (3, 3, 30), "limit": (3, 3, 30), "window": (120, 5, 300),
+                "min_chars": (15, 12, 200), "similarity": (90, 90, 100), "confidence": (80, 70, 100)}
+COPY_KEYS = tuple(f"cross_{rule}_{name}" for rule in COPY_RULES for name in (*COPY_SWITCHES, *COPY_NUMBERS))
 CROSS_KEYS = ("anti_flood", "cross_flood_mode", "cross_penalty_scope", "cross_flood_limit", "cross_flood_users",
               "cross_flood_window", "cross_flood_min_chars", "observe_only", "cross_match",
               "cross_sim_window", "cross_sim_min_chars", "cross_similarity", "cross_policy",
@@ -19,7 +26,7 @@ CROSS_KEYS = ("anti_flood", "cross_flood_mode", "cross_penalty_scope", "cross_fl
               "cross_img_ocr", "cross_img_contacts", "cross_img_qr", "cross_img_resize",
               "cross_img_prices", "cross_img_protect", "cross_img_ai", "cross_img_window",
               "cross_img_users", "cross_img_limit", "cross_img_similarity",
-              "cross_first_mode", "cross_tech", "cross_code", "cross_stickers", "cross_edits")
+              "cross_first_mode", "cross_tech", "cross_code", "cross_stickers", "cross_edits", *COPY_KEYS)
 FLOOD_SETTINGS = ("flood_penalty", "flood_cleanup", "flood_mute_minutes", "flood_ban_minutes",
                   "warn_limit", "auto_mute_enabled", *CROSS_KEYS)
 

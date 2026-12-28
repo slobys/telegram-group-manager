@@ -1199,5 +1199,10 @@
   "忽略不同联系方式": "Eltérő elérhetőségek kihagyása",
   "缺少图片工具。在服务器运行 gg images on。": "Hiányzó eszközök. Futtasd a szerveren a gg images on parancsot.",
   "请至少保留一种图片比对方式。": "Legalább egy módszer maradjon aktív.",
-  "需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。": "Kapcsold be az összehangolt reklámokat. Minden képnél kell reklámjel. Először figyelj, majd itt kapcsold ki a megfigyelést és engedélyezd a fiókok közötti tisztítást. Az AI csak már aktív képi modellt használ."
+  "需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。": "Kapcsold be az összehangolt reklámokat. Minden képnél kell reklámjel. Először figyelj, majd itt kapcsold ki a megfigyelést és engedélyezd a fiókok közötti tisztítást. Az AI csak már aktív képi modellt használ.",
+  "图片广告文案识别": "Reklámszöveg képeken",
+  "跨媒体广告识别": "Többféle formátumú reklámok",
+  "只比较图片中的广告文案，忽略背景和排版。图片说明不计入正文。": "A képeken lévő reklámszöveget hasonlítja össze a háttér, az elrendezés és a képaláírás nélkül.",
+  "合并纯文字与图片中的广告文案。至少要有一条纯文字和一张图片。": "A szöveges üzeneteket és a képek szövegét együtt vizsgálja. Legalább egy szöveges üzenet és egy kép kell.",
+  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Kapcsold be az összehangolt reklámok észlelését. Minden üzenetnek reklámcélúnak kell lennie. Az elérhetőségek és írásjelek nem számítanak bele a hosszba. Automatikus törlés előtt ellenőrizd a naplót megfigyelési módban."
 }

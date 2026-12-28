@@ -1199,5 +1199,10 @@
   "忽略不同联系方式": "Ignora contatti diversi",
   "缺少图片工具。在服务器运行 gg images on。": "Strumenti mancanti. Esegui gg images on sul server.",
   "请至少保留一种图片比对方式。": "Lascia almeno un metodo di confronto attivo.",
-  "需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。": "Attiva gli annunci coordinati. Ogni immagine richiede indizi di promozione. Osserva, poi disattiva qui l’osservazione e attiva la pulizia tra account. L’IA usa solo un modello visivo già attivo."
+  "需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。": "Attiva gli annunci coordinati. Ogni immagine richiede indizi di promozione. Osserva, poi disattiva qui l’osservazione e attiva la pulizia tra account. L’IA usa solo un modello visivo già attivo.",
+  "图片广告文案识别": "Testo pubblicitario nelle immagini",
+  "跨媒体广告识别": "Pubblicità multiformato",
+  "只比较图片中的广告文案，忽略背景和排版。图片说明不计入正文。": "Confronta il testo nelle immagini ignorando sfondo, impaginazione e didascalie.",
+  "合并纯文字与图片中的广告文案。至少要有一条纯文字和一张图片。": "Raggruppa i messaggi di testo e il testo nelle immagini. Servono almeno un messaggio di testo e un'immagine.",
+  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Attiva gli annunci coordinati. Ogni messaggio deve avere uno scopo promozionale. Contatti e punteggiatura sono esclusi dal conteggio. Controlla il registro in modalità osservazione prima di attivare la pulizia."
 }

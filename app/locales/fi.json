@@ -1199,5 +1199,10 @@
   "忽略不同联系方式": "Ohita eri yhteystiedot",
   "缺少图片工具。在服务器运行 gg images on。": "Työkalut puuttuvat. Aja gg images on palvelimella.",
   "请至少保留一种图片比对方式。": "Pidä yksi vertailutapa käytössä.",
-  "需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。": "Ota koordinoidut mainokset käyttöön. Jokaisesta kuvasta on löydyttävä mainonnan merkkejä. Seuraa ensin, poista seuranta tästä ja ota tilien välinen siivous käyttöön. Tekoäly käyttää vain jo käytössä olevaa kuvamallia."
+  "需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。": "Ota koordinoidut mainokset käyttöön. Jokaisesta kuvasta on löydyttävä mainonnan merkkejä. Seuraa ensin, poista seuranta tästä ja ota tilien välinen siivous käyttöön. Tekoäly käyttää vain jo käytössä olevaa kuvamallia.",
+  "图片广告文案识别": "Kuvien mainostekstit",
+  "跨媒体广告识别": "Mainokset eri muodoissa",
+  "只比较图片中的广告文案，忽略背景和排版。图片说明不计入正文。": "Vertaa kuvien mainostekstejä taustasta, asettelusta ja kuvatekstistä riippumatta.",
+  "合并纯文字与图片中的广告文案。至少要有一条纯文字和一张图片。": "Yhdistää tekstiviestit ja kuvissa olevan tekstin. Vaatii vähintään yhden tekstiviestin ja yhden kuvan.",
+  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Ota koordinoitujen mainosten tunnistus käyttöön. Jokaisessa viestissä pitää olla mainonnan merkkejä. Yhteystiedot ja välimerkit ohitetaan pituutta laskettaessa. Tarkista loki seurantatilassa ennen automaattista poistoa."
 }

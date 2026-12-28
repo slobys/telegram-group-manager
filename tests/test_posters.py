@@ -35,7 +35,7 @@ def features(i, **changes):
     return {**result, **changes}
 
 
-class PosterTests(AIGuardFixture):
+class PosterFixture(AIGuardFixture):
     click = cross.CrossFlowTests.click
     confirm = cross.CrossFlowTests.confirm
     page = cross.CrossFlowTests.page
@@ -88,6 +88,8 @@ class PosterTests(AIGuardFixture):
     def muted(self):
         return [p["user_id"] for p in self.actions("restrictChatMember")]
 
+
+class PosterTests(PosterFixture):
     def test_three_changed_contacts_and_qr_with_no_ai(self):
         self.send(1)
         self.send(2)

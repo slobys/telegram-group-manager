@@ -1199,5 +1199,10 @@
   "忽略不同联系方式": "Ignorer forskellige kontakter",
   "缺少图片工具。在服务器运行 gg images on。": "Værktøjer mangler. Kør gg images on på serveren.",
   "请至少保留一种图片比对方式。": "Behold mindst én aktiv metode.",
-  "需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。": "Aktivér samordnede reklamer. Hvert billede kræver tegn på reklame. Observér først, slå derefter observation fra her og aktivér oprydning på tværs af konti. AI bruger kun en allerede aktiv billedmodel."
+  "需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。": "Aktivér samordnede reklamer. Hvert billede kræver tegn på reklame. Observér først, slå derefter observation fra her og aktivér oprydning på tværs af konti. AI bruger kun en allerede aktiv billedmodel.",
+  "图片广告文案识别": "Annoncetekst i billeder",
+  "跨媒体广告识别": "Annoncer på tværs af medier",
+  "只比较图片中的广告文案，忽略背景和排版。图片说明不计入正文。": "Sammenligner annoncetekst i billeder uden hensyn til baggrund, layout eller billedtekst.",
+  "合并纯文字与图片中的广告文案。至少要有一条纯文字和一张图片。": "Samler tekstbeskeder og tekst i billeder. Kræver mindst én tekstbesked og ét billede.",
+  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Slå koordinerede annoncer til. Hver besked skal indeholde reklame. Kontaktoplysninger og tegnsætning tæller ikke med i længden. Tjek loggen i observationstilstand før automatisk oprydning."
 }

@@ -5,7 +5,8 @@ from datetime import datetime
 from collections import Counter
 
 from .i18n import msg as _ui, join_text
-from .cross_flood import COORDINATED, KIND_LABELS, POSTER, SIMILAR, TEMPLATE
+from .cross_flood import COORDINATED, KIND_LABELS, MEDIA_KINDS, MEDIA_RULES, POSTER, SIMILAR, TEMPLATE
+from .flood_penalty import COPY_RULES
 from .ai_guard.images import capabilities
 from .flood_penalty import CLEANUP, FLOOD_SETTINGS, MEMBER_PENALTIES, PENALTIES, penalty_label, cross_settings
 
@@ -41,6 +42,23 @@ IMG_OPTIONS = {
 IMG_HINT = _ui("需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。")
 IMG_SETUP = _ui("缺少图片工具。在服务器运行 gg images on。")
 IMG_REQUIRED = _ui("请至少保留一种图片比对方式。")
+COPY_HINTS = {
+    "crosscopy": _ui("只比较图片中的广告文案，忽略背景和排版。图片说明不计入正文。"),
+    "crossmixed": _ui("合并纯文字与图片中的广告文案。至少要有一条纯文字和一张图片。"),
+}
+COPY_HINT = _ui("需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。")
+COPY_OPTIONS = {
+    "cross"+name: {
+        f"cross_{name}_enabled": MEDIA_RULES[name],
+        f"cross_{name}_observe": _ui("仅观察"),
+        f"cross_{name}_contacts": IMG_OPTIONS["cross_img_contacts"],
+        f"cross_{name}_links": TPL_OPTIONS["cross_tpl_links"],
+        f"cross_{name}_tails": TPL_OPTIONS["cross_tpl_tails"],
+        f"cross_{name}_prices": TPL_OPTIONS["cross_tpl_prices"],
+        f"cross_{name}_protect": IMG_OPTIONS["cross_img_protect"],
+    } for name in COPY_RULES
+}
+TEMPLATE_PAGES = {"crosstpl": TPL_OPTIONS, "crossimg": IMG_OPTIONS, **COPY_OPTIONS}
 SCOPES = {"trigger": _ui("只处罚当前触发者"), "all": _ui("处罚所有参与账号")}
 SCOPE_HINT = _ui("两种方式都清理命中的消息。选全部时，每轮每个账号最多处罚一次，原作者也可能被误罚。")
 FAILED = _ui("跨账号处理失败，请查看刷屏事件")
@@ -125,8 +143,9 @@ def safety_summary(settings):
 
 
 def trigger_line(s, page):
-    if page == "crossimg":
-        key, label, prefix = "cross_img_enabled", POSTER, "cross_img"
+    if page == "crossimg" or page in COPY_OPTIONS:
+        name = page.removeprefix("cross")
+        key, label, prefix = f"cross_{name}_enabled", MEDIA_RULES[name], f"cross_{name}"
     elif page == "crosstpl":
         key, label, prefix = "cross_tpl_enabled", TEMPLATE, "cross_tpl"
     else:
@@ -139,6 +158,9 @@ def trigger_line(s, page):
     )
     if page == "crossimg":
         return text + f" · ≥ {s['cross_img_similarity']}%" + (" · " + MODES["observe"] if s["cross_img_observe"] else "")
+    if page in COPY_OPTIONS:
+        return (text + "\n" + _ui("相似度（%）") + f" ≥ {s[prefix+'_similarity']}% · OCR ≥ {s[prefix+'_confidence']}%"
+                + (" · " + MODES["observe"] if s[prefix+"_observe"] else ""))
     if page in ("crossad", "crosstpl"):
         text += ("\n" + _ui("相似度（%）") + f" ≥ {s[prefix + '_similarity']}% · "
                  + _ui("广告正文最短长度") + f" ≥ {s[prefix + '_min_chars']}")
@@ -146,6 +168,10 @@ def trigger_line(s, page):
             text += "\n" + trigger_line(s, "crosstpl")
         if page == "crossad" and s["cross_img_enabled"]:
             text += "\n" + trigger_line(s, "crossimg")
+        if page == "crossad":
+            for rule in COPY_RULES:
+                if s[f"cross_{rule}_enabled"]:
+                    text += "\n" + trigger_line(s, "cross"+rule)
         return text
     text += "\n" + _ui("文字最小长度") + f" ≥ {s['cross_flood_min_chars']} · " + MATCHES[s["cross_match"]]
     if s["cross_match"] == "similar":
@@ -159,8 +185,11 @@ def trigger_summary(s):
 
 def template_summary(s, page="crosstpl"):
     hint = TPL_HINT
-    if page == "crossimg":
-        hint = IMG_HINT
+    if page == "crossimg" or page in COPY_OPTIONS:
+        hint = IMG_HINT if page == "crossimg" else COPY_HINTS[page] + "\n" + COPY_HINT
+        if page in COPY_OPTIONS:
+            prefix = "cross_" + page.removeprefix("cross")
+            hint += "\n" + _ui("广告正文最短长度") + f" ≥ {s[prefix+'_min_chars']}"
         if not all(capabilities().values()):
             hint += "\n⚠️ " + IMG_SETUP
     return (trigger_line(s, page) + "\n\n" + hint + "\n\n"
@@ -256,6 +285,9 @@ class FloodUI:
         if sample.get("poster"):
             info = sample["poster"]
             lines.append(" · ".join(k for k, flag in (("OCR",info["ocr"]),("QR",info["qr"]),("AI",not info["strong"])) if flag))
+        if sample.get("media"):
+            lines.append(join_text(" · ", [MEDIA_RULES[k] for k in sample["media"] if k in MEDIA_RULES]))
+            lines.append(f"🖼 OCR × {sample['images']} · 📝 × {sample['texts']}")
         if sample.get("mode") in FIRST_MODES:
             label = FIRST_MODES[sample["mode"]]
             if sample.get("decision") in FIRST_REASONS:
@@ -330,7 +362,7 @@ class FloodUI:
             }
             lines += [_ui("⚖️ 惩罚") + " · " + labels[k] + f" × {n}" for k, n in actions.items() if k]
             kb.append([button(PARTICIPANTS, "participants", eid)])
-            if event["kind"] != POSTER:
+            if event["kind"] not in MEDIA_KINDS:
                 kb[-1].append(button(SAMPLE, "sample", eid))
             for choice, label in EVENT_ACTIONS.items():
                 if choice == "release" and (not actions["mute"] or actions["pending"] or counts["pending"]):
@@ -384,17 +416,18 @@ class FloodUI:
                 text += "\n\n" + match_hint(s)
         else:
             kb.append([b(("✅ " if s["cross_tpl_enabled"] else "⭕ ") + TEMPLATE, f"v:{cid}:crosstpl")])
-            kb.append([b(("✅ " if s["cross_img_enabled"] else "⭕ ") + POSTER, f"v:{cid}:crossimg")])
+            for name,label in MEDIA_RULES.items():
+                kb.append([b(("✅ " if s[f"cross_{name}_enabled"] else "⭕ ") + label, f"v:{cid}:cross{name}")])
         kb.extend(numbers)
         kb.append([b(_ui("👥 跨账号重复"), f"v:{cid}:crossflood")])
         return text, kb
 
     def template_page(self, cid, numbers, page="crosstpl"):
         s, b = self.bot.store.settings(cid), self.bot._button
-        options, action = (IMG_OPTIONS, "ximg") if page == "crossimg" else (TPL_OPTIONS,"xtpl")
+        options, action = TEMPLATE_PAGES[page], "x" + page.removeprefix("cross")
         buttons = [b(("✅ " if s[key] else "⭕ ") + label, f"ad:{cid}:{action}:{key}")
                    for key, label in options.items()]
-        if page == "crossimg":
+        if page == "crossimg" or page in COPY_OPTIONS:
             kb = [[buttons[0]]] + [buttons[i:i+2] for i in range(1,len(buttons),2)]
         else:
             kb = [[button] for button in buttons]
@@ -505,10 +538,9 @@ class FloodUI:
     def preview(self, uid, cid, changes, mid=None, draft=None):
         admin = self.bot.admin_ui
         page = "crossflood" if any(k.startswith("cross_") for k in changes) else "floodpenalty"
-        if changes.keys() & IMG_OPTIONS.keys():
-            page = "crossimg"
-        elif changes.keys() & TPL_OPTIONS.keys():
-            page = "crosstpl"
+        template_page = next((p for p,opts in TEMPLATE_PAGES.items() if changes.keys() & opts.keys()), None)
+        if template_page:
+            page = template_page
         elif "cross_ad_enabled" in changes:
             page = "crossad"
         elif "cross_regular_enabled" in changes or set(changes) == {"cross_match"}:
@@ -518,9 +550,9 @@ class FloodUI:
         draft["values"]["changes"] = changes
         summaries = []
         effective = {**draft["values"]["expected"], **changes}
-        show_cross_summary = page in TRIGGERS or page in ("crosstpl","crossimg") or bool(({"cross_policy","cross_first_mode"} | SAFE.keys()) & changes.keys())
-        if page in ("crosstpl","crossimg"):
-            options = IMG_OPTIONS if page=="crossimg" else TPL_OPTIONS
+        show_cross_summary = page in TRIGGERS or page in TEMPLATE_PAGES or bool(({"cross_policy","cross_first_mode"} | SAFE.keys()) & changes.keys())
+        if page in TEMPLATE_PAGES:
+            options = TEMPLATE_PAGES[page]
             summaries += [options[key] + " → " + (_ui("开启") if value else _ui("关闭"))
                           for key, value in changes.items()]
             summaries += [template_summary(effective,page), safety_summary(effective), scope_details(effective)]
@@ -572,7 +604,9 @@ class FloodUI:
             changes = {arg:not s[arg]}
             if not any(changes.get(key,s[key]) for key in ("cross_img_regions","cross_img_hash")):
                 raise ValueError(IMG_REQUIRED)
-        elif action in ("preset","xsafe","xpolicy","xfirst","xtrigger","xtpl","ximg"):
+        elif action in ("xcopy","xmixed") and arg in COPY_OPTIONS["cross"+action[1:]]:
+            changes = {arg: not self.bot.store.settings(cid)[arg]}
+        elif action in ("preset","xsafe","xpolicy","xfirst","xtrigger","xtpl","ximg","xcopy","xmixed"):
             raise ValueError(_ui("未知防刷屏设置。"))
         elif action == "fpenalty":
             if arg not in PENALTIES:
@@ -608,13 +642,15 @@ class FloodUI:
         effective = {**values["expected"], **changes}
         if not (effective["cross_img_hash"] or effective["cross_img_regions"]):
             raise ValueError(IMG_REQUIRED)
-        if (changes.get("cross_img_enabled") or changes.get("cross_img_observe") is False) and not all(capabilities().values()):
+        if (any(changes.get(f"cross_{name}_enabled") or changes.get(f"cross_{name}_observe") is False
+                for name in MEDIA_RULES) and not all(capabilities().values())):
             raise ValueError(IMG_SETUP)
         enforce = (effective["cross_flood_mode"] == "enforce"
                    and ("cross_policy" in changes or "cross_flood_mode" in changes
                         or changes.get("cross_ad_enabled") or changes.get("cross_regular_enabled")
-                        or effective["cross_ad_enabled"] and effective["cross_img_enabled"]
-                        and not effective["cross_img_observe"] and bool(changes.keys() & IMG_OPTIONS.keys())
+                        or effective["cross_ad_enabled"] and any(
+                            effective[f"cross_{name}_enabled"] and not effective[f"cross_{name}_observe"]
+                            and changes.keys() & TEMPLATE_PAGES["cross"+name].keys() for name in MEDIA_RULES)
                         or effective["cross_ad_enabled"] and effective["cross_tpl_enabled"]
                         and any(changes.get(k) for k in TPL_OPTIONS)
                         or changes.get("cross_first_mode") in ("smart","off")

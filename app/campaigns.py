@@ -7,7 +7,8 @@ from collections import OrderedDict
 
 from .ai_guard.rules import prepare, project_text
 from .api import TelegramAPIError
-from .cross_flood import COORDINATED, MATCH_KINDS, POSTER, REASON, SIMILAR, TEMPLATE, _metadata, qualifies
+from .cross_flood import COORDINATED, MATCH_KINDS, MEDIA_KINDS, MEDIA_RULES, REASON, SIMILAR, TEMPLATE, _metadata, qualifies
+from .flood_penalty import COPY_RULES
 from .flood_penalty import MEMBER_PENALTIES, apply_penalty, cross_settings, punish_all_participants
 from . import ad_templates, similar_ads
 
@@ -31,6 +32,9 @@ def _signature(key):
     # Keep the same topic, targets, media and content digest when switching
     # between ordinary similar matching and the stricter coordinated rule.
     parts = key[3:] if key[2] == b"ad" else key[2:]
+    if key[2] in (b"mixed", b"copy"):
+        # A corrected ad copy cannot re-enter through the other OCR rule.
+        parts = (b"copy", *key[3:])
     return ":".join([str(key[1]), *(part.hex() for part in parts)])
 
 
@@ -77,7 +81,7 @@ class Campaigns:
         cid, fingerprint = first["cid"], first.get("fingerprint")
         if self.ad_exempt(first):
             return "uncertain"
-        if first.get("promotion") or poster and first.get("img"):
+        if first.get("promotion") or poster and any(k in first for k in MEDIA_RULES):
             return "promotion"
         if (
             fingerprint
@@ -118,42 +122,54 @@ class Campaigns:
         if first is None or first.get("edited"):
             return
         live = [r for r in event["rows"] if records.get((cid, r["mid"])) is r]
-        if self.first_decision(first, live, "smart",poster=event["match_kind"]==POSTER) == "uncertain":
+        if self.first_decision(first, live, "smart",poster=event["match_kind"] in MEDIA_KINDS) == "uncertain":
             self._set_first_decision(state, "uncertain")
             if not first["processed"]:
                 self.status(state["id"], [first], "protected")
 
+    def _corrected(self, cid, digests):
+        now = int(time.time())
+        return any(self.db.execute(
+            "SELECT 1 FROM flood_corrections WHERE chat_id=? AND digest=? AND expires>?",
+            (cid, digest, now),
+        ).fetchone() for digest in digests)
+
     def start(self, event, message, settings, observing):
         cid = message["chat"]["id"]
         state = event["state"]
+        # A related rule may have been corrected while this window was active.
+        # Revalidate even an established campaign before deleting another post.
+        if state.get("corrected"):
+            return False
+        if "media_rules" in event:
+            digests = {_signature(key) for key in event.get("media_keys", (event["key"],))}
+            if "poster_copy" in event:
+                digests.add(_signature(event["poster_copy"]))
+            if self._corrected(cid, digests):
+                return False
         if not state:
             now = int(time.time())
             # Include media, hidden targets, and the topic. The AI fingerprint alone
             # cannot distinguish textless stickers or different hidden URL paths.
             trigger = next(r for r in event["rows"] if r["mid"] == message["message_id"])
-            keys = ("img",) if event["match_kind"] == POSTER else (k for k in MATCH_KINDS if k != "img")
-            digests = {_signature(trigger[k]) for k in keys if k in trigger}
-            if "poster_copy" in event:
-                digests.add(_signature(event["poster_copy"]))
-            if any(self.db.execute(
-                "SELECT 1 FROM flood_corrections WHERE chat_id=? AND digest=? AND expires>?",
-                (cid, digest, now),
-            ).fetchone() for digest in digests):
-                state["corrected"] = True
-                return False
+            if "media_rules" not in event:
+                digests = {_signature(trigger[k]) for k in MATCH_KINDS if k not in MEDIA_RULES and k in trigger}
+                if self._corrected(cid, digests):
+                    state["corrected"] = True
+                    return False
             # Only a previously received post can be the one copied by others.
             first = min(
                 event["rows"],
                 key=lambda r: (r["mid"] == message["message_id"], r.get("edited", False), r["mid"]),
             )
             mode = settings["cross_first_mode"]
-            decision = self.first_decision(first, event["rows"], mode,poster=event["match_kind"]==POSTER)
+            decision = self.first_decision(first, event["rows"], mode,poster=event["match_kind"] in MEDIA_KINDS)
             state.update(cid=cid, first=first["mid"], decision=decision)
             if decision in ("always", "uncertain"):
                 state["protected"] = first["mid"]
             strong = trigger.get("promotion") if mode == "smart" else similar_ads.first_signals(message)
             # Keep only a digest for ordinary copies. Sample promotional text only.
-            if event["match_kind"] == POSTER:
+            if event["match_kind"] in MEDIA_KINDS:
                 item = {}  # No raw image, OCR, QR or untrusted URLs in flood history.
             elif "tpl" in trigger:
                 item = {"fingerprint": prepare(message, fingerprint_only=True),
@@ -180,7 +196,7 @@ class Campaigns:
                 ensure_ascii=False,
             )
             minimum = {SIMILAR: settings["cross_similarity"],
-                       POSTER: settings["cross_img_similarity"],
+                       **{label: settings[f"cross_{name}_similarity"] for name,label in MEDIA_RULES.items()},
                        TEMPLATE: settings["cross_tpl_similarity"],
                        COORDINATED: settings["cross_ad_similarity"]}.get(event["match_kind"], 100)
             cur = self.db.execute(
@@ -197,13 +213,24 @@ class Campaigns:
                 "(SELECT id FROM flood_events WHERE chat_id=? ORDER BY id DESC LIMIT 100)",
                 (cid, cid),
             )
-        if state.get("corrected"):
-            return False
         eid = state["id"]
         saved = self.get(cid, eid)
         if not saved or saved["decision"] == "normal":
             return False
-        if event["match_kind"] == POSTER:
+        if event["match_kind"] in MEDIA_KINDS:
+            data = json.loads(saved["sample"])
+            previous = data["digests"]
+            if self._corrected(cid, set(previous) - digests):
+                return False
+            # Keep the original aliases bounded even for a continuously active campaign.
+            data["digests"] = (previous + sorted(digests.difference(previous)))[:16]
+            rules = set(data.get("media", ())).union(event["media_rules"])
+            if rules.intersection(COPY_RULES):
+                # Only store counts, not OCR content, names, images, or QR data.
+                images = sum(bool(r.get("is_image")) for r in event["rows"])
+                data.update(media=sorted(rules), images=images, texts=len(event["rows"])-images)
+            self.db.execute("UPDATE flood_events SET sample=? WHERE id=?",
+                            (json.dumps(data, ensure_ascii=False), eid))
             # Results from a shared download or a vision worker may arrive after
             # a later photo already triggered the cleanup. Never promote these
             # older copies into fresh triggers. Edits have their own ordering.
@@ -220,7 +247,7 @@ class Campaigns:
             first = min(event["rows"], key=lambda r: r["mid"])
             if (first["mid"] < state["first"] and (first["mid"] != message["message_id"] or event.get("late_poster"))
                     and not first["processed"] and not first.get("edited")):
-                decision = self.first_decision(first, event["rows"], settings["cross_first_mode"],poster=event["match_kind"]==POSTER)
+                decision = self.first_decision(first, event["rows"], settings["cross_first_mode"],poster=event["match_kind"] in MEDIA_KINDS)
                 if decision in ("uncertain", "always") or event.get("late_poster"):
                     state["first"] = first["mid"]
                     self._set_first_decision(state, decision)
@@ -481,6 +508,7 @@ class Campaigns:
         if (trigger and not trigger.get("edited") and settings["flood_penalty"] == "delete"
                 and settings["auto_mute_enabled"] and self.bot.cross_guard.claim_author(event, trigger["uid"])):
             uid = trigger["uid"]
+            trigger["handled"] = True
             self.bot._cumulative_mute(cid, uid, trigger["mid"], REASON, settings, event["people"][uid])
         rights = {}
         for index, row in enumerate(confirmed.values()):
@@ -508,6 +536,7 @@ class Campaigns:
             if (
                 not saved
                 or saved["decision"] == "normal"
+                or ("media_rules" in event and self._corrected(cid, json.loads(saved["sample"])["digests"]))
                 or epoch != settings.get("cross_epoch", 0)
                 or settings["observe_only"]
                 or not settings["anti_flood"]
@@ -562,7 +591,8 @@ class Campaigns:
                             people[uid] = self.member(cid, uid)
                         if people[uid]:
                             current.append(row)
-                    if (established or qualifies(current, limits)) and any(r is valid[0] for r in current):
+                    if ((established and limits[2] not in COPY_RULES or qualifies(current, limits))
+                            and any(r is valid[0] for r in current)):
                         eligible.update(r["mid"] for r in current)
                         if not coordinated:
                             ordinary_ids.update(r["mid"] for r in current)

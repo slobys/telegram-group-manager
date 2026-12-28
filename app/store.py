@@ -10,9 +10,11 @@ from zoneinfo import ZoneInfo
 from .moderation import WORD_MODES, normalize
 from .word_library import WordPolicy, catalog, PACK_MODES
 from .variants import VARIANT_SETTINGS
-from .flood_penalty import CLEANUP, FLOOD_SETTINGS, PENALTIES
+from .flood_penalty import CLEANUP, COPY_NUMBERS, COPY_RULES, COPY_SWITCHES, FLOOD_SETTINGS, PENALTIES
 
 DEFAULTS = {
+    **{f"cross_{rule}_{name}": value for rule in COPY_RULES for name, value in COPY_SWITCHES.items()},
+    **{f"cross_{rule}_{name}": limits[0] for rule in COPY_RULES for name, limits in COPY_NUMBERS.items()},
     "block_links": True,
     "block_forward": False,
     "anti_flood": True,
@@ -135,9 +137,11 @@ TOGGLES = {"block_links", "block_forward", "anti_flood", "welcome_enabled",
            "cross_tpl_tails", "cross_tpl_prices",
            "cross_img_enabled", "cross_img_observe", "cross_img_hash", "cross_img_regions",
            "cross_img_ocr", "cross_img_contacts", "cross_img_qr", "cross_img_resize",
-           "cross_img_prices", "cross_img_protect", "cross_img_ai"}
+           "cross_img_prices", "cross_img_protect", "cross_img_ai",
+           *(f"cross_{rule}_{name}" for rule in COPY_RULES for name in COPY_SWITCHES)}
 
 NUMBER_LIMITS = {
+    **{f"cross_{rule}_{name}": limits[1:] for rule in COPY_RULES for name, limits in COPY_NUMBERS.items()},
     "flood_limit": (3, 30),
     "flood_window": (3, 120),
     "repeat_limit": (2, 10),

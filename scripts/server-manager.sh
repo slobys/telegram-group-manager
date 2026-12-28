@@ -475,9 +475,9 @@ images_action() {
   dc up -d --build groupbot
   if [[ "$flag" == 1 ]]; then
     dc exec -T groupbot python -c 'from app.ai_guard.images import capabilities; assert all(capabilities().values())'
-    info "本地图片工具已就绪。请在防刷屏 → 跨账号重复 → 协同广告中设置图片广告模板识别"
+    info "本地图片工具已就绪。请在防刷屏 → 跨账号重复 → 协同广告中按需开启图片广告模板识别、图片广告文案识别或跨媒体广告识别"
   else
-    info "已关闭可选图片工具。各群的图片模板检测和 AI 图片识别将暂停，群设置保留"
+    info "已关闭可选图片工具。各群的图片模板、图片文案、跨媒体和 AI 图片识别将暂停，群设置保留"
   fi
 }
 
@@ -524,7 +524,7 @@ GroupGuard 服务器一键管理
 
   gg / GG                                               中文交互菜单
   gg update                                             先备份再更新 main 并重建容器
-  gg images on / off                                    安装或停用图片模板和 AI 群管共用的图片工具
+  gg images on / off                                    安装或停用图片模板、图片文案、跨媒体和 AI 群管共用的图片工具
   gg shortcuts                                          安装 / 修复 gg 和 GG 快捷命令
   gg migrate                                            服务器迁移交互菜单
   gg migrate export [文件路径]                           A导出加密包，成功后保持停止

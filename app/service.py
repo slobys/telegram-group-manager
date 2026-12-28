@@ -26,9 +26,10 @@ from .word_library import describe_hit
 from .variants import context_matches
 from .membership import is_current_member
 from .cross_flood import AD_KINDS, CrossAccountGuard, REASON as CROSS_REASON, qualifies
+from .flood_penalty import COPY_RULES
 from .flood_penalty import penalty_label, apply_penalty, mute_covers, cross_settings
 from .campaigns import Campaigns
-from .flood_ui import FloodUI, cleanup_label, CLEANUP_HINT, scope_label
+from .flood_ui import FloodUI, TEMPLATE_PAGES, cleanup_label, CLEANUP_HINT, scope_label
 from .flood_cleanup import FloodCleanup
 from .feature_help import FeatureHelp, ADMIN_PAGES
 from . import promotion
@@ -91,6 +92,14 @@ PAGE_SWITCHES = {
     "raid": ((_ui('🚨 自动检测集中入群'), "raid_enabled"),),
 }
 PAGE_NUMBERS = {
+    **{"cross"+name: (
+        (f"cross_{name}_users", _ui("不同账号数"), 1),
+        (f"cross_{name}_limit", _ui("触发条数"), 1),
+        (f"cross_{name}_window", _ui("检测窗口（秒）"), 5),
+        (f"cross_{name}_min_chars", _ui("广告正文最短长度"), 1),
+        (f"cross_{name}_similarity", _ui("相似度（%）"), 1),
+        (f"cross_{name}_confidence", "OCR " + _ui("最低可信度"), 5),
+    ) for name in COPY_RULES},
     "spam": (("mention_limit", _ui('批量提及次数'), 1),
              ("auto_mute_after", _ui('连续违规次数'), 1),
              ("auto_mute_minutes", _ui('自动禁言分钟'), 5)),
@@ -468,7 +477,7 @@ class GroupBot:
             keyboard.extend(controls)
         elif what in ("crossnormal", "crossad"):
             text, keyboard = self.flood_ui.trigger_page(chat_id, what, keyboard)
-        elif what in ("crosstpl","crossimg"):
+        elif what in TEMPLATE_PAGES:
             text, keyboard = self.flood_ui.template_page(chat_id, keyboard, what)
         elif what in ("floodmutetime", "floodbantime"):
             text, controls = self.flood_ui.duration(chat_id, ban=what == "floodbantime")
@@ -1062,7 +1071,7 @@ class GroupBot:
             if not low <= proposed <= high:
                 return self.answer(qid, _ui('范围必须在 {p0}–{p1} 之间', p0=low, p1=high), alert=True)
             self.store.set(chat_id, key, proposed)
-            if origin in ("crossflood", "crossnormal", "crossad", "crosstpl", "crossimg"):
+            if origin in ("crossflood", "crossnormal", "crossad", *TEMPLATE_PAGES):
                 self.cross_guard.clear(chat_id)
             label = next(label for name, label, _ in controls if name == key)
             self.answer(qid, _ui('✅ {p0} = {p1}', p0=label, p1=proposed))
@@ -1398,9 +1407,34 @@ class GroupBot:
                 or self.ai.repo.has(cid,"user_white",item["uid"])):
             return
         message = {"chat":{"id":cid},"from":{"id":item["uid"]},"message_id":mid}
-        event = self._prepare_cross_flood(self.cross_guard.poster_event(item,candidate,s),message)
-        if not event:
-            return
+        events = self.cross_guard.copy_events(item, s)
+        if candidate:
+            visual = self.cross_guard.poster_event(item,candidate,s)
+            if visual:
+                events.append(visual)
+        self._media_events(events, message, s)
+
+    def _media_events(self, events, current, settings):
+        # Keep observation isolated. Only independently qualified enforcement
+        # rules may share a deletion and one set of penalties.
+        enforce = []
+        people = {}
+        for wave in events:
+            observe = (settings["observe_only"] or settings["cross_flood_mode"] == "observe"
+                       or settings[f"cross_{wave['rule']}_observe"])
+            if not self._validate_wave(wave, current, people):
+                continue
+            if observe:
+                self._run_media_wave(wave, current, settings, True)
+            else:
+                enforce.append(wave)
+        if enforce:
+            return self._run_media_wave(self._combine_waves(enforce), current, settings, False)
+        return False
+
+    def _run_media_wave(self, event, current, s, observe):
+        cid,mid = current["chat"]["id"],current["message_id"]
+        event.setdefault("media_rules", (event["rule"],))
         # An earlier photo may finish last. Use Telegram order for the initial trigger
         # so that first-post protection cannot move to a later copy.
         trigger = next(row for row in event["rows"] if row["mid"] == mid)
@@ -1408,20 +1442,21 @@ class GroupBot:
             trigger = max((r for r in event["rows"] if not r["processed"] and not r.get("edited")),
                           key=lambda r: r["mid"])
         uid,mid = trigger["uid"],trigger["mid"]
-        message["from"]["id"],message["message_id"] = uid,mid
-        observe = s["observe_only"] or s["cross_img_observe"] or s["cross_flood_mode"]=="observe"
+        message = {"chat":{"id":cid},"from":{"id":uid},"message_id":mid}
         if not self.campaigns.start(event,message,s,observe):
-            return
+            return False
         if observe:
             self.store.audit(cid,mid,uid,CROSS_REASON,"observed",match_kind=event["match_kind"])
-            for row in event["rows"]:
-                row["poster_seen"]=True
-            return
+            if event["rule"] == "img":
+                for row in event["rows"]:
+                    row["poster_seen"]=True
+            return False
         if not self.bot_can(cid,"can_delete_messages"):
             self.campaigns.failed(event,"trigger",[self.cross_guard.records[cid,mid]])
-            return
+            return False
         if self.campaigns.process(event,message,s):
             self._post_moderation_notice(cid,_ui('防刷屏'),s["flood_notice_seconds"])
+        return True
 
     def _prepare_cross_flood(self, event, current):
         if event is None:
@@ -1433,6 +1468,9 @@ class GroupBot:
         waves = [w for w in candidates if w and self._validate_wave(w, current, people)]
         if not waves:
             return None
+        return self._combine_waves(waves)
+
+    def _combine_waves(self, waves):
         primary = next((w for w in waves if w["established"]), None)
         primary = primary or next((w for w in waves if w["state"]), waves[0])
         primary["evidence"] = [
@@ -1440,6 +1478,12 @@ class GroupBot:
             for w in waves
         ]
         primary["ordinary_ids"] = {r["mid"] for w in waves if w["match_kind"] not in AD_KINDS for r in w["rows"]}
+        if "rule" in primary:
+            primary["media_rules"] = tuple(w["rule"] for w in waves)
+            primary["media_keys"] = tuple(w["key"] for w in waves)
+            for wave in waves:
+                if "poster_copy" in wave:
+                    primary.update(poster_copy=wave["poster_copy"], poster_info=wave["poster_info"])
         if len(waves) > 1:
             merged = {r["mid"]: r for w in waves for r in w["rows"]}
             primary["rows"] = sorted(merged.values(), key=lambda r: (r["time"], r["mid"]))
@@ -1471,8 +1515,11 @@ class GroupBot:
                 valid.append(row)
         if not any(r["mid"] == current["message_id"] for r in valid):
             return None
-        if not event["established"] and not qualifies(valid, event["limits"]):
+        if ((not event["established"] or event.get("rule") in COPY_RULES)
+                and not qualifies(valid, event["limits"])):
             return None
+        if "rule" in event:
+            valid.sort(key=lambda r: (r["time"], r["mid"]))
         event["rows"], event["people"] = valid, people
         self.cross_guard.activate(event, event["window"])
         return event
@@ -1543,7 +1590,11 @@ class GroupBot:
         settings = self.store.settings(chat_id)
         received = time.monotonic(), int(time.time())
         cross_conf = cross_settings(settings)
-        cross = self._prepare_cross_flood(self.cross_guard.check(message, cross_conf, is_edit=is_edit), message)
+        media = []
+        raw = self.cross_guard.check(message, cross_conf, is_edit=is_edit, media_events=media)
+        if media and self._media_events(media, message, cross_conf):
+            return False
+        cross = self._prepare_cross_flood(raw, message)
         if cross and not self.campaigns.start(cross, message, cross_conf,
                 settings["observe_only"] or settings["cross_flood_mode"] == "observe"):
             cross = None
@@ -1846,6 +1897,10 @@ class GroupBot:
         self.store.ensure_chat(chat_id, chat.get("title"))
         if self.store.already_removed(
                 chat_id, message.get("message_id"), (message.get("from") or {}).get("id")):
+            if "edited_message" in update:
+                # An out-of-order edit cannot re-enter moderation. Discard its
+                # old copy as evidence for subsequent cross-media decisions.
+                self.cross_guard.invalidate(chat_id, message.get("message_id"))
             return
         if "edited_message" in update and message.get("message_id"):
             self._invalidate_ocr(chat_id, message["message_id"])
