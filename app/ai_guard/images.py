@@ -33,7 +33,7 @@ def inspect(data, *, poster=False):
                 size=image.size
                 image.thumbnail((1024,1024))
                 local=io.BytesIO(); image.save(local,format='PNG')
-                gray=list(image.convert('L').resize((9,8)).getdata())
+                gray=image.convert('L').resize((9,8)).tobytes()
                 bits=0
                 for row in range(8):
                     for col in range(8):

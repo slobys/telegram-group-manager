@@ -203,15 +203,25 @@ class Campaigns:
         saved = self.get(cid, eid)
         if not saved or saved["decision"] == "normal":
             return False
+        if event["match_kind"] == POSTER:
+            # Results from a shared download or a vision worker may arrive after
+            # a later photo already triggered the cleanup. Never promote these
+            # older copies into fresh triggers. Edits have their own ordering.
+            mid = message["message_id"]
+            trigger = next(r for r in event["rows"] if r["mid"] == mid)
+            if not trigger.get("edited"):
+                last = state.get("last_trigger", 0)
+                event["late_poster"] = event["established"] and mid < last
+                state["last_trigger"] = max(mid, last)
         # A wider rule may qualify later and expose the original, innocent
         # message that preceded the promotional copies. Reassess that author
         # before merging the backfill, never transfer the ad's verdict.
         if event["active"] and settings["cross_first_mode"] != "off":
             first = min(event["rows"], key=lambda r: r["mid"])
-            if (first["mid"] < state["first"] and first["mid"] != message["message_id"]
+            if (first["mid"] < state["first"] and (first["mid"] != message["message_id"] or event.get("late_poster"))
                     and not first["processed"] and not first.get("edited")):
                 decision = self.first_decision(first, event["rows"], settings["cross_first_mode"],poster=event["match_kind"]==POSTER)
-                if decision in ("uncertain", "always"):
+                if decision in ("uncertain", "always") or event.get("late_poster"):
                     state["first"] = first["mid"]
                     self._set_first_decision(state, decision)
         if (
@@ -384,6 +394,9 @@ class Campaigns:
 
     def process(self, event, current, settings):
         """The trigger must have a confirmed deletion before any backfill."""
+        if event.get("late_poster"):
+            self.finish(event, None, settings)
+            return False
         trigger = next(r for r in event["rows"] if r["mid"] == current["message_id"])
         if event["state"].get("protected") == trigger["mid"]:
             return False
@@ -463,6 +476,12 @@ class Campaigns:
             self._delete(event, "batch", batch[i : i + 100], settings)
         if deferred:
             self._schedule(event, "rest", deferred, settings, defer=True)
+        # Both the first attempt and a successful trigger retry pass here.
+        # A row shared with the ordinary guard omits 'edited' for new messages.
+        if (trigger and not trigger.get("edited") and settings["flood_penalty"] == "delete"
+                and settings["auto_mute_enabled"] and self.bot.cross_guard.claim_author(event, trigger["uid"])):
+            uid = trigger["uid"]
+            self.bot._cumulative_mute(cid, uid, trigger["mid"], REASON, settings, event["people"][uid])
         rights = {}
         for index, row in enumerate(confirmed.values()):
             if index >= 6:
@@ -553,7 +572,7 @@ class Campaigns:
                 if valid[0]["mid"] not in eligible:
                     self.cancel(eid, job, valid)
                     continue
-                event = {**event, "ordinary_ids": ordinary_ids,
+                event = {**event, "ordinary_ids": ordinary_ids, "people": people,
                          "rows": [r for r in event["rows"] if r["mid"] in eligible]}
                 self._recheck_first(event)
             if self._delete(event, job, valid, settings, attempt):

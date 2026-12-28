@@ -424,12 +424,12 @@
   ],
   "违禁词": [
     "app/admin_ui.py:199",
-    "app/service.py:1574",
-    "app/service.py:1580",
+    "app/service.py:1572",
+    "app/service.py:1578",
     "app/service.py:1351",
-    "app/service.py:1629",
-    "app/service.py:1655",
-    "app/service.py:1651",
+    "app/service.py:1627",
+    "app/service.py:1653",
+    "app/service.py:1649",
     "app/moderation.py:324"
   ],
   "\n不包含图片、隐藏实体、频率或成员身份检查。": [
@@ -1553,10 +1553,10 @@
     "app/flood_ui.py:379",
     "app/flood_ui.py:412",
     "app/flood_ui.py:167",
-    "app/service.py:1423",
+    "app/service.py:1424",
     "app/service.py:1351",
-    "app/service.py:1658",
-    "app/service.py:1651"
+    "app/service.py:1656",
+    "app/service.py:1649"
   ],
   "🚪 踢出": [
     "app/flood_ui.py:478"
@@ -2217,7 +2217,7 @@
     "app/service.py:1357"
   ],
   "外部频道发言": [
-    "app/service.py:1523"
+    "app/service.py:1521"
   ],
   "暂未发现你有权管理的群组。\n请先将机器人加入群、授予管理权限，并在群里发送 /panel。": [
     "app/service.py:312"
@@ -2369,9 +2369,9 @@
     "app/service.py:1307"
   ],
   "OCR违禁词": [
-    "app/service.py:1798",
-    "app/service.py:1788",
-    "app/service.py:1794"
+    "app/service.py:1795",
+    "app/service.py:1785",
+    "app/service.py:1791"
   ],
   "无法读取管理员名单（跳过本次自动过滤）: %s": [
     "app/service.py:235"
@@ -2455,19 +2455,19 @@
     "app/service.py:1387"
   ],
   "自动删除外部频道发言": [
-    "app/service.py:1533"
+    "app/service.py:1531"
   ],
   "自动删除（{p0}）": [
-    "app/service.py:1627"
+    "app/service.py:1625"
   ],
   "🔎 OCR待审核 消息 {p0}：命中 {p1} / 可信度 {p2:.0f}": [
-    "app/service.py:1790"
+    "app/service.py:1787"
   ],
   "🔎 OCR自动删除消息 {p0}：命中 {p1} / 可信度 {p2:.0f}": [
-    "app/service.py:1804"
+    "app/service.py:1801"
   ],
   "🆔 频道 ID：{p0}": [
-    "app/service.py:1827"
+    "app/service.py:1824"
   ],
   "⚙️ 返回群组设置": [
     "app/service.py:366"
@@ -2588,11 +2588,11 @@
     "app/service.py:1328"
   ],
   "重复图片刷屏": [
-    "app/service.py:1624",
+    "app/service.py:1622",
     "app/moderation.py:310"
   ],
   "{p0}违规，禁言 {p1} 分钟": [
-    "app/service.py:1651"
+    "app/service.py:1649"
   ],
   "💭 触发条数": [
     "app/service.py:435",

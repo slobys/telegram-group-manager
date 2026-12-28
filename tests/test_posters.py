@@ -320,6 +320,57 @@ class PosterTests(AIGuardFixture):
         self.assertCountEqual(self.deleted(), [1, 2, 3])
         self.assertCountEqual(self.muted(), [2, 3, 4])
 
+    def test_cumulative_with_regular_guard_counts_only_confirmed_trigger_once(self):
+        self.settings(
+            cross_regular_enabled=True, flood_penalty="delete", auto_mute_enabled=True, auto_mute_after=2
+        )
+        self.store.record_moderation(-1001, 4, 100, "previous")
+        self.wave()
+        self.send(4, uid=4)
+        self.drain()
+        self.assertCountEqual(self.deleted(), [1, 2, 3, 4])
+        self.assertEqual(self.muted(), [4])
+        rows = self.store.db.execute("SELECT message_id FROM moderation_events ORDER BY message_id")
+        self.assertEqual([row[0] for row in rows], [3, 100])
+
+    def test_cumulative_after_rate_limit_only_on_success(self):
+        self.settings(flood_penalty="delete", auto_mute_enabled=True, auto_mute_after=2)
+        self.store.record_moderation(-1001, 4, 100, "previous")
+        self.api.failures["deleteMessage"] = [
+            TelegramAPIError("deleteMessage", "limited", error_code=429, retry_after=2)
+        ]
+        self.wave()
+        self.assertFalse(self.deleted() or self.muted())
+        self.retry_all()
+        self.assertCountEqual(self.deleted(), [1, 2, 3])
+        self.assertEqual(self.muted(), [4])
+
+    def test_older_edited_photo_is_trigger_without_punishing_earlier_senders(self):
+        self.settings(cross_edits=True)
+        self.group("普通消息", 1, 2)
+        self.send(2)
+        self.send(3)
+        self.drain()
+        self.send(1, edit=True, edit_date=int(time.time()))
+        self.drain()
+        self.assertCountEqual(self.deleted(), [1, 2, 3])
+        self.assertFalse(self.muted())
+
+    def test_first_arriving_after_cleanup_moves_protection_without_another_trigger_penalty(self):
+        self.settings(cross_first_mode="always", cross_penalty_scope="trigger")
+        real = self.bot.poster_result
+        with patch.object(self.bot, "poster_result") as pending:
+            for i in range(1, 5):
+                self.send(i)
+            self.drain()
+        results = sorted((call.args for call in pending.call_args_list), key=lambda pair: pair[0]["mid"])
+        for item, candidate in reversed(results):
+            real(item, candidate)
+        self.assertCountEqual(self.deleted(), [2, 3, 4])
+        self.assertEqual(self.muted(), [5])
+        sample = json.loads(self.bot.campaigns.get(-1001, 1)["sample"])
+        self.assertEqual(sample["first"], 1)
+
     def test_image_inspection_failure_and_duplicate_delivery(self):
         self.api.fetch_photo = lambda *a, **kw: (_ for _ in ()).throw(ValueError("bad image"))
         self.wave()
@@ -408,7 +459,7 @@ class PosterTests(AIGuardFixture):
         all(images.capabilities().values()) and shutil.which("qrencode"),
         "optional Linux QR and OCR tools",
     )
-    def test_real_poster_ocr_and_different_decoded_qr(self):
+    def test_real_poster_ocr_and_different_phone_and_decoded_qr(self):
         from PIL import Image, ImageDraw, ImageFont
 
         self.bot.ai.image_reader = images.inspect
@@ -425,10 +476,13 @@ class PosterTests(AIGuardFixture):
             ).stdout
             im = Image.new("RGB", (800, 500), "white")
             draw = ImageDraw.Draw(im)
-            for y, label in enumerate(("SPECIAL OFFER", "50% OFF", "ORDER NOW", "LIMITED SALE")):
+            phone = ("2025550101", "2025550148", "2025550199")[i - 1]
+            for y, label in enumerate(
+                ("SPECIAL OFFER", "50% OFF", "ORDER NOW", "LIMITED SALE", "Phone: " + phone)
+            ):
                 draw.text((35, 55 + 90 * y), label, font=font, fill="black")
             with Image.open(BytesIO(qr)) as code:
-                im.paste(code.convert("RGB"), (560, 260))
+                im.paste(code.convert("RGBA"), (560, 260))
             out = BytesIO()
             im.save(out, format="PNG")
             files[str(i)] = out.getvalue()
@@ -438,6 +492,7 @@ class PosterTests(AIGuardFixture):
             self.assertEqual(result["qr"], [target])
             self.assertIsNotNone(result["visual"]["box"])
             self.assertIn("ORDER NOW", result["ocr"].upper())
+            self.assertIn(phone, result["ocr"].replace(" ", ""))
             self.assertIsNotNone(posters.candidate({"local_text": ""}, result, DEFAULTS), result["ocr"])
             self.drain()
         self.assertCountEqual(self.deleted(), [1, 2, 3])

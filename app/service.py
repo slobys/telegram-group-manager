@@ -1404,8 +1404,9 @@ class GroupBot:
         # An earlier photo may finish last. Use Telegram order for the initial trigger
         # so that first-post protection cannot move to a later copy.
         trigger = next(row for row in event["rows"] if row["mid"] == mid)
-        if not event["established"]:
-            trigger = max((r for r in event["rows"] if not r["processed"]), key=lambda r: r["mid"])
+        if not event["established"] and not trigger.get("edited"):
+            trigger = max((r for r in event["rows"] if not r["processed"] and not r.get("edited")),
+                          key=lambda r: r["mid"])
         uid,mid = trigger["uid"],trigger["mid"]
         message["from"]["id"],message["message_id"] = uid,mid
         observe = s["observe_only"] or s["cross_img_observe"] or s["cross_flood_mode"]=="observe"
@@ -1421,9 +1422,6 @@ class GroupBot:
             return
         if self.campaigns.process(event,message,s):
             self._post_moderation_notice(cid,_ui('防刷屏'),s["flood_notice_seconds"])
-            if (s["flood_penalty"]=="delete" and s["auto_mute_enabled"] and not trigger["edited"]
-                    and self.cross_guard.claim_author(event,uid)):
-                self._cumulative_mute(cid,uid,mid,CROSS_REASON,s,event["people"][uid])
 
     def _prepare_cross_flood(self, event, current):
         if event is None:
@@ -1657,9 +1655,8 @@ class GroupBot:
                     self._post_moderation_notice(
                         chat_id, _ui('防刷屏'), settings["flood_notice_seconds"])
                 muted = False
-                if (settings["auto_mute_enabled"] and not is_edit
-                        and not specific_muted and not specific_handled
-                        and (reason != CROSS_REASON or self.cross_guard.claim_author(cross, user_id))):
+                if (reason != CROSS_REASON and settings["auto_mute_enabled"] and not is_edit
+                        and not specific_muted and not specific_handled):
                     muted = self._cumulative_mute(chat_id,user_id,message["message_id"],reason,settings,fresh)
                 if reason != CROSS_REASON:
                     self.cross_guard.note_deletion(chat_id, message["message_id"],
