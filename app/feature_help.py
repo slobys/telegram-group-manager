@@ -447,9 +447,10 @@ ADMIN_PAGES = {key: key for key in (
     "manage", "welcome", "replies", "schedules", "stats", "activity", "overview",
     "audit", "logs", "permissions", "points", "shop", "orders", "raffle", "language", "help",
 )}
+GUIDES["crossimg"] = (GUIDES["crossflood"][0], "cross-account-flood.html#图片广告模板识别")
 GUIDES["crosstpl"] = (GUIDES["crossflood"][0], "cross-account-flood.html#广告模板识别")
 ADMIN_PAGES.update({
-    "crossnormal": "crossflood", "crossad": "crossflood", "crosstpl": "crosstpl",
+    "crossnormal": "crossflood", "crossad": "crossflood", "crosstpl": "crosstpl", "crossimg": "crossimg",
     "floodcount": "flood", "floodinterval": "flood", "floodpenalty": "penalties",
     "floodmutetime": "durations", "floodbantime": "durations", "floodnotice": "notices",
     "wordnotice": "notices", "wordvariants": "variants", "wordlist": "wordmodes",
@@ -487,9 +488,9 @@ class FeatureHelp:
                           flood_trigger=values["flood_limit"]+1,
                           media_trigger=values["media_flood_limit"]+1)
         text = template.format(**values)
-        if topic == "crosstpl":
-            text = _ui("📖 功能说明") + "\n\n" + template_summary(values) + "\n\n" + text
-        if topic in ("crossflood", "crosstpl", "penalties", "flood"):
+        if topic in ("crosstpl","crossimg"):
+            text = _ui("📖 功能说明") + "\n\n" + template_summary(values,topic) + "\n\n" + text
+        if topic in ("crossflood", "crosstpl", "crossimg", "penalties", "flood"):
             text += "\n\n" + scope_details(values)
         if topic == "crossflood":
             text = (_ui("📖 功能说明") + " · " + _ui("👥 跨账号重复") + "\n\n"

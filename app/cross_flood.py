@@ -5,7 +5,7 @@ from collections import OrderedDict
 from hashlib import sha256
 from itertools import islice
 
-from . import ad_templates, similar_ads
+from . import ad_templates, posters, similar_ads
 from .ai_guard.rules import prepare
 from .flood_penalty import CROSS_KEYS, punish_all_participants
 from .moderation import normalize, delivery_age
@@ -18,8 +18,9 @@ REASON = _ui("跨账号重复刷屏")
 SIMILAR = _ui("相似广告")
 COORDINATED = _ui("协同广告")
 TEMPLATE = _ui("广告模板识别")
-AD_KINDS = (COORDINATED, TEMPLATE)
-MATCH_KINDS = {"similar": SIMILAR, "ad": COORDINATED, "tpl": TEMPLATE, "key": ""}
+POSTER = _ui("图片广告模板识别")
+AD_KINDS = (COORDINATED, TEMPLATE, POSTER)
+MATCH_KINDS = {"similar": SIMILAR, "ad": COORDINATED, "tpl": TEMPLATE, "img": POSTER, "key": ""}
 KIND_LABELS = {value: value for value in MATCH_KINDS.values() if value}
 MEMBER_COMMANDS = POINT_COMMANDS | ECONOMY_COMMANDS | {"help", "rules", "menu", "start"}
 
@@ -71,10 +72,12 @@ class CrossAccountGuard:
     def __init__(self, max_records=20000, max_buckets=5000):
         self.records, self.buckets, self.seen = OrderedDict(), {}, OrderedDict()
         self.signatures, self.active = OrderedDict(), {}
+        self.poster_jobs = OrderedDict()
         self.anchors = {}
         self.max_records, self.max_buckets = max_records, max_buckets
 
     def invalidate(self, cid, mid):
+        self.poster_jobs.pop((cid, mid), None)
         row = self.records.pop((cid, mid), None)
         if row:
             for name in MATCH_KINDS:
@@ -125,7 +128,7 @@ class CrossAccountGuard:
         rows = [r for r in self.buckets[key].values() if now-r["time"] <= window]
         active = key in self.active and self.active[key][0] > now
         established = active and not self.active[key][2].get("requires_threshold")
-        prefix = {"ad": "cross_ad", "tpl": "cross_tpl"}.get(name, "cross_flood")
+        prefix = {"ad": "cross_ad", "tpl": "cross_tpl", "img": "cross_img"}.get(name, "cross_flood")
         limits = settings[prefix + "_users"], settings[prefix + "_limit"], name == "tpl"
         if established or qualifies(rows, limits):
             if established:
@@ -140,12 +143,16 @@ class CrossAccountGuard:
                     "window": window, "match_kind": MATCH_KINDS[name], "limits": limits}
 
     def clear(self, cid):
+        for chat, mid in list(self.poster_jobs):
+            if chat == cid:
+                self.poster_jobs.pop((chat, mid))
         for chat, mid in list(self.records):
             if chat == cid:
                 self.invalidate(chat, mid)
         # Seen IDs remain to reject replayed messages after changing settings.
 
     def mark_processed(self, cid, mid, *, handled=False):
+        self.poster_jobs.pop((cid, mid), None)
         row = self.records.get((cid, mid))
         if row:
             row["processed"] = True
@@ -190,6 +197,56 @@ class CrossAccountGuard:
         handled.add(uid)
         return True
 
+    def poster_live(self, item, s):
+        job = item.get("poster_job")
+        return bool(job and self.poster_jobs.get((item["cid"], item["mid"])) is job
+                    and job["epoch"] == s.get("cross_epoch", 0) and posters.enabled(s)
+                    and time.monotonic()-job["time"] <= s["cross_img_window"])
+
+    def poster_event(self, item, candidate, s):
+        """Enrol once, by original arrival time, never by download or model completion time."""
+        if not self.poster_live(item, s):
+            return None
+        cid, mid = item["cid"], item["mid"]
+        job = self.poster_jobs.pop((cid, mid))
+        row = self.records.get((cid, mid))
+        if row is not None and (row["processed"] or "img" in row):
+            return None
+        now = time.monotonic()
+        window = s["cross_img_window"]
+        prefix = (cid, item["thread"], b"img", candidate["hard"])
+        group = self.anchors.setdefault(prefix, OrderedDict())
+        # A stable representative avoids chaining many tiny changes into an unrelated image.
+        for digest in islice(reversed(group), 16):
+            other = group[digest]
+            bucket = self.buckets[(*prefix, digest)]
+            if not any(now-r["time"] <= window for r in bucket.values()):
+                continue
+            if (candidate["digest"] == other["digest"] or similar_ads.close_enough(
+                    candidate["sketch"], other["sketch"], 90)) and posters.matches(
+                        candidate["visual"], other["visual"], s):
+                break
+        else:
+            digest = _digest([candidate["digest"].hex(), item["image_hash"]])
+            group[digest] = candidate
+        if row is None:
+            row = {"cid":cid, "mid":mid, "uid":item["uid"], "time":job["time"],
+                   "edited":job["edited"], "processed":False}
+            self.records[cid, mid] = row
+        row.update(poster_fp=item["fingerprint"], poster_original=item["version"])
+        key=(*prefix,digest)
+        self._add(row,"img",key,window,now)
+        while len(self.records)>self.max_records or len(self.buckets)>self.max_buckets:
+            self.invalidate(*next(iter(self.records)))
+        event = self._event(row, "img", window, s, now)
+        if event:
+            event["rows"] = sorted((r for r in event["rows"] if not r.get("poster_seen")),
+                                   key=lambda r: (r["time"], r["mid"]))
+            # An administrator's correction should also cover fresh QR variants of the same copy.
+            event["poster_copy"] = (*prefix, candidate["digest"])
+            event["poster_info"] = {k:candidate[k] for k in ("ocr","qr","strong")}
+        return event
+
     def check(self, message, settings, *, is_edit=False, now=None):
         now = time.monotonic() if now is None else now
         cid, mid = message["chat"]["id"], message.get("message_id")
@@ -219,6 +276,18 @@ class CrossAccountGuard:
         text = normalize(message.get("text") or message.get("caption") or "")
         age = delivery_age(message, is_edit)
         metadata = _metadata(message)
+        if (posters.enabled(settings) and age <= settings["cross_img_window"]
+                and (message.get("photo") or (message.get("document") or {}).get("mime_type")
+                     in ("image/jpeg", "image/png", "image/webp"))
+                and not message.get("quote") and not message.get("sender_chat")
+                and (not message.get("reply_to_message") or
+                     message["reply_to_message"].get("message_id") == message.get("message_thread_id"))
+                and not any(e.get("type") in ("code", "pre", "blockquote", "expandable_blockquote")
+                            for e in message.get("caption_entities", []))):
+            self.poster_jobs[cid, mid] = {"time": now-age, "epoch": settings.get("cross_epoch", 0),
+                                          "edited": is_edit}
+            while len(self.poster_jobs) > min(256, self.max_records):
+                self.poster_jobs.popitem(last=False)
         template = None
         if (settings["cross_ad_enabled"] and settings["cross_tpl_enabled"]
                 and age <= settings["cross_tpl_window"] and len(text) >= settings["cross_tpl_min_chars"]):

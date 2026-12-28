@@ -456,11 +456,29 @@ ocr_menu() {
       env_put OCR_ENABLED 0
       env_put WITH_OCR 0
       dc up -d --build groupbot
-      info "OCR 已关闭；机器人改用不含 Tesseract 的普通镜像"
+      info "独立 OCR 已关闭。若保留图片工具，镜像仍包含 Tesseract"
       ;;
     0) return ;;
     *) warn "未知选项" ;;
   esac
+}
+
+images_action() {
+  local flag
+  case "${1:-}" in
+    on) flag=1 ;;
+    off) flag=0 ;;
+    *) die "用法：gg images on 或 gg images off" ;;
+  esac
+  check_config
+  env_put WITH_AI_IMAGES "$flag"
+  dc up -d --build groupbot
+  if [[ "$flag" == 1 ]]; then
+    dc exec -T groupbot python -c 'from app.ai_guard.images import capabilities; assert all(capabilities().values())'
+    info "本地图片工具已就绪。请在防刷屏 → 跨账号重复 → 协同广告中设置图片广告模板识别"
+  else
+    info "已关闭可选图片工具。各群的图片模板检测和 AI 图片识别将暂停，群设置保留"
+  fi
 }
 
 stop_start_menu() {
@@ -506,6 +524,7 @@ GroupGuard 服务器一键管理
 
   gg / GG                                               中文交互菜单
   gg update                                             先备份再更新 main 并重建容器
+  gg images on / off                                    安装或停用图片模板和 AI 群管共用的图片工具
   gg shortcuts                                          安装 / 修复 gg 和 GG 快捷命令
   gg migrate                                            服务器迁移交互菜单
   gg migrate export [文件路径]                           A导出加密包，成功后保持停止
@@ -582,6 +601,7 @@ case "${1:-menu}" in
   migrate) shift; migrate_action "$@" ;;
   dashboard) dashboard_menu ;;
   ocr) ocr_menu ;;
+  images) images_action "${2:-}" ;;
   service) stop_start_menu ;;
   uninstall) uninstall_menu ;;
   help|-h|--help) help_menu ;;

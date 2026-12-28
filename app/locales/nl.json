@@ -1188,5 +1188,16 @@
   "忽略不同链接": "Verschillende links negeren",
   "忽略电话、邮箱和社交账号": "Telefoon, e-mail en profielen negeren",
   "忽略随机尾号和符号": "Willekeurige eindcijfers en symbolen negeren",
-  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Schakel gecoördineerde advertenties in. Minstens twee verschillende sets contacten of links en een duidelijke wervende oproep in elk bericht zijn vereist. Begin met observeren en houd prijzen apart."
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Schakel gecoördineerde advertenties in. Minstens twee verschillende sets contacten of links en een duidelijke wervende oproep in elk bericht zijn vereist. Begin met observeren en houd prijzen apart.",
+  "AI 辅助判断": "AI-hulp",
+  "保护技术截图": "Technische screenshots beschermen",
+  "图片分区域比对": "Beeldgebieden vergelijken",
+  "图片广告模板识别": "Advertentiesjablonen in beeld",
+  "图片感知哈希": "Perceptuele hash",
+  "容忍压缩和缩放": "Compressie en schalen toestaan",
+  "忽略不同二维码": "Andere QR-codes negeren",
+  "忽略不同联系方式": "Andere contacten negeren",
+  "缺少图片工具。在服务器运行 gg images on。": "Hulpmiddelen ontbreken. Voer gg images on uit op de server.",
+  "请至少保留一种图片比对方式。": "Laat minstens één methode ingeschakeld.",
+  "需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。": "Schakel gecoördineerde advertenties in. Elke afbeelding moet wervende signalen bevatten. Observeer eerst, schakel observatie hier uit en activeer opschoning tussen accounts. AI gebruikt alleen een al actief beeldmodel."
 }

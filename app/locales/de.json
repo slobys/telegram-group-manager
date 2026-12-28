@@ -1188,5 +1188,16 @@
   "忽略不同链接": "Verschiedene Links ignorieren",
   "忽略电话、邮箱和社交账号": "Telefon, E-Mail und soziale Konten ignorieren",
   "忽略随机尾号和符号": "Zufällige Endziffern und Symbole ignorieren",
-  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Erfordert die Erkennung koordinierter Werbung. Mindestens zwei unterschiedliche Kontakt- oder Linkgruppen und eine klare Werbeabsicht in jedem Beitrag sind nötig. Zunächst beobachten und Preisunterschiede beachten."
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Erfordert die Erkennung koordinierter Werbung. Mindestens zwei unterschiedliche Kontakt- oder Linkgruppen und eine klare Werbeabsicht in jedem Beitrag sind nötig. Zunächst beobachten und Preisunterschiede beachten.",
+  "AI 辅助判断": "KI-Hilfe",
+  "保护技术截图": "Technische Screenshots schützen",
+  "图片分区域比对": "Bildbereiche vergleichen",
+  "图片广告模板识别": "Werbebildvorlagen",
+  "图片感知哈希": "Wahrnehmungshash",
+  "容忍压缩和缩放": "Kompression und Skalierung zulassen",
+  "忽略不同二维码": "QR-Unterschiede ignorieren",
+  "忽略不同联系方式": "Andere Kontakte ignorieren",
+  "缺少图片工具。在服务器运行 gg images on。": "Bildwerkzeuge fehlen. Auf dem Server gg images on ausführen.",
+  "请至少保留一种图片比对方式。": "Mindestens einen Bildvergleich aktiv lassen.",
+  "需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。": "Koordinierte Werbung aktivieren. Jedes Bild braucht Werbeindizien. Erst beobachten, dann hier die Beobachtung ausschalten und kontoübergreifende Bereinigung aktivieren. KI nutzt nur ein bereits aktives Bildmodell."
 }

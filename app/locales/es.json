@@ -1188,5 +1188,16 @@
   "忽略不同链接": "Ignorar enlaces distintos",
   "忽略电话、邮箱和社交账号": "Ignorar teléfonos, correos y redes sociales",
   "忽略随机尾号和符号": "Ignorar cifras y símbolos finales aleatorios",
-  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Activa los anuncios coordinados. Se requieren al menos dos conjuntos distintos de contactos o enlaces y una invitación comercial clara en cada mensaje. Empieza en observación y distingue los precios."
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Activa los anuncios coordinados. Se requieren al menos dos conjuntos distintos de contactos o enlaces y una invitación comercial clara en cada mensaje. Empieza en observación y distingue los precios.",
+  "AI 辅助判断": "Ayuda de IA",
+  "保护技术截图": "Proteger capturas técnicas",
+  "图片分区域比对": "Comparar regiones",
+  "图片广告模板识别": "Plantillas de anuncios en imágenes",
+  "图片感知哈希": "Hash perceptual",
+  "容忍压缩和缩放": "Admitir compresión y escala",
+  "忽略不同二维码": "Ignorar diferencias de QR",
+  "忽略不同联系方式": "Ignorar contactos distintos",
+  "缺少图片工具。在服务器运行 gg images on。": "Faltan herramientas. Ejecuta gg images on en el servidor.",
+  "请至少保留一种图片比对方式。": "Mantén un método de comparación activo.",
+  "需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。": "Activa anuncios coordinados. Cada imagen requiere indicios de promoción. Observa primero, desactiva aquí la observación y activa la limpieza entre cuentas. La IA solo usa un modelo visual ya habilitado."
 }

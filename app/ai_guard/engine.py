@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, Future
 from queue import Queue, Empty, Full
 
 from ..api import TelegramAPIError
+from .. import posters
 from ..i18n import msg as _ui
 from .config import AIConfig
 from .store import Repository
@@ -71,7 +72,10 @@ class Controller:
         if not uid or uid==self.bot.bot_id or not message.get('message_id'):
             return
         config=self.repo.config(cid)
-        if not config['enabled']:
+        job=self.bot.cross_guard.poster_jobs.get((cid,message['message_id']))
+        if job and job.get('claimed'):
+            job=None
+        if not config['enabled'] and not job:
             return
         if not eligible:
             # A blocked edit also invalidates any classification of the old
@@ -79,10 +83,12 @@ class Controller:
             self.repo.db.execute("DELETE FROM ai_seen WHERE chat_id=? AND message_id=?", (cid,message['message_id']))
             return  # The original handler invalidates removed messages.
         item=rules.prepare(message,config['content_chars'])
-        item['observing']=self.bot.store.settings(cid)['observe_only']
+        settings=self.bot.store.settings(cid)
+        item['observing']=settings['observe_only']
         item['thread']=message.get('message_thread_id',0)
         item['received']=int(time.time())
-        self.repo.seen(cid,item['mid'],uid,item['version'])
+        if config['enabled']:
+            self.repo.seen(cid,item['mid'],uid,item['version'])
         if str(uid) in self.repo.listed(cid,'user_white'):
             return
         previous=self.repo.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND message_id=?",(cid,item['mid'])).fetchone()
@@ -101,7 +107,35 @@ class Controller:
             if not self._member(cid,uid): return
         except TelegramAPIError:
             return
+        if job and item.get('photo_id'):
+            job['claimed']=True
+            photo=(message.get('photo') or [message.get('document') or {}])[-1]
+            if ((photo.get('file_size') or 0)<=3_000_000 and
+                    (self.image_reader is not images.inspect or all(images.capabilities().values()))):
+                item['poster_job']=job
+                if self.bot.cross_guard.poster_live(item,settings):
+                    if (config['enabled'] and config['images_enabled'] and
+                            not (config['local_enabled'] and (gate['local_ad'] or
+                                 rules.remembered(item,self.repo.memory(cid))))):
+                        return self._queue_image(item,config)
+                    # Local templates do not opt the chat into AI or external image transfer.
+                    self._queue_image({**item,'poster_only':True},config)
+                    item.pop('poster_job')
+        if not config['enabled']:
+            return
         self._route(item,config,gate)
+
+    def _queue_image(self,item,config):
+        poster=bool(item.get('poster_job'))
+        key=f"image:{item['cid']}:{item['fingerprint']}:{config['revision']}:{poster}"
+        if key in self.flights:
+            if len(self.flights[key]['items'])<100:
+                self.flights[key]['items'].append(item)
+            return
+        if len(self.flights)+len(self.waiting)>=self.config.queue_size:
+            return self._unavailable(item,'queue_full')
+        future=self._image_pool().submit(self._inspect,item['photo_id'],poster)
+        self.flights[key]={'kind':'image','future':future,'items':[item]}
 
     def _route(self,item,config,gate=None):
         gate=gate or rules.signals(item,config,self.repo.listed(item['cid'],'domain_black'),self.repo.listed(item['cid'],'domain_white'))
@@ -115,15 +149,7 @@ class Controller:
             self._verdict(item,verdict,'memory' if memory else 'local')
             return
         if item.get('photo_id') and config['images_enabled'] and not item.get('image_hash'):
-            key=f"image:{item['cid']}:{item['fingerprint']}:{config['revision']}"
-            if key in self.flights:
-                if len(self.flights[key]['items'])<100: self.flights[key]['items'].append(item)
-                return
-            if len(self.flights)+len(self.waiting)>=self.config.queue_size:
-                return self._unavailable(item,'queue_full')
-            future=self._image_pool().submit(self._inspect,item['photo_id'])
-            self.flights[key]={'kind':'image','future':future,'items':[item]}
-            return
+            return self._queue_image(item,config)
         if not gate.get('suspect') or not config['semantic_enabled'] and not (item.get('image_hash') and config['images_enabled'] and item.get('jpeg')):
             return
         profile=self.config.profiles.get(config['profile'])
@@ -153,14 +179,23 @@ class Controller:
             return self._unavailable(item,'queue_full')
         self.waiting.append({'key':key,'kind':'model','profile':profile,'items':[item]})
 
-    def _inspect(self,file_id):
-        return self.image_reader(self.bot.api.fetch_photo(file_id,max_bytes=3_000_000))
+    def _inspect(self,file_id,poster=False):
+        data=self.bot.api.fetch_photo(file_id,max_bytes=3_000_000)
+        if poster and self.image_reader is images.inspect:
+            return images.inspect(data,poster=True)
+        return self.image_reader(data)
 
     def _unavailable(self,item,reason):
+        if item.get('poster_only'):
+            return
         return self.repo.record(item,uncertain(reason),'system','needs_review')
 
     def _valid(self,item):
         config=self.repo.config(item['cid'])
+        if item.get('poster_only'):
+            return (self.bot.cross_guard.poster_live(item,self.bot.store.settings(item['cid']))
+                    and not self.repo.has(item['cid'],'user_white',item['uid'])
+                    and not self.repo.has(item['cid'],'normal_fingerprint',item['version']))
         if item.get('memory_id') and not self.repo.db.execute('SELECT 1 FROM ai_memory WHERE chat_id=? AND id=? AND active=1',(item['cid'],item['memory_id'])).fetchone():
             return False
         return (config['enabled'] and config['revision']==item['revision']
@@ -212,7 +247,19 @@ class Controller:
                     enriched['has_contact']=projected['has_contact'] or item['has_contact']
                     enriched['fingerprint']=hashlib.sha256(json.dumps({'text':item['local_text'],'image':result['image_hash'],
                         'targets':enriched['targets'],'forward':item['forwarded']},sort_keys=True).encode()).hexdigest()
-                    self._route(enriched,self.repo.config(item['cid']))
+                    if item.get('poster_job'):
+                        try:
+                            settings=self.bot.store.settings(item['cid'])
+                            if self.bot.cross_guard.poster_live(item,settings):
+                                candidate=posters.candidate(item,result,settings)
+                                if candidate and candidate['strong']:
+                                    self.bot.poster_result(enriched,candidate)
+                                elif candidate and not item.get('poster_only') and enriched.get('jpeg'):
+                                    enriched['poster_candidate']=candidate
+                        except Exception:
+                            LOG.warning("Poster inspection skipped")
+                    if not item.get('poster_only') and self._valid(enriched):
+                        self._route(enriched,self.repo.config(item['cid']))
             else:
                 try:
                     verdict,consumed=result; verdict=providers.validate(verdict)
@@ -268,6 +315,13 @@ class Controller:
     def _apply_verdict(self,item,verdict,source):
         if not self._valid(item): return
         config=self.repo.config(item['cid'])
+        if (item.get('poster_candidate') and source in ('ai','cache') and item.get('jpeg')
+                and verdict['label']=='ad' and verdict['confidence']>=max(.95,config['threshold'])):
+            settings=self.bot.store.settings(item['cid'])
+            if (not config['observe_only'] or settings['cross_img_observe'] or
+                    settings['observe_only'] or settings['cross_flood_mode']=='observe'):
+                self.bot.poster_result(item,item['poster_candidate'])
+            if not self._valid(item): return
         if verdict['label']=='normal':
             return  # Cache normal outcomes, never persist normal chat text.
         case=self.repo.record(item,verdict,source)

@@ -7,7 +7,7 @@ from collections import OrderedDict
 
 from .ai_guard.rules import prepare, project_text
 from .api import TelegramAPIError
-from .cross_flood import COORDINATED, MATCH_KINDS, REASON, SIMILAR, TEMPLATE, _metadata, qualifies
+from .cross_flood import COORDINATED, MATCH_KINDS, POSTER, REASON, SIMILAR, TEMPLATE, _metadata, qualifies
 from .flood_penalty import MEMBER_PENALTIES, apply_penalty, cross_settings, punish_all_participants
 from . import ad_templates, similar_ads
 
@@ -64,12 +64,12 @@ class Campaigns:
 
     def ad_exempt(self, row):
         repo = self.bot.ai.repo
-        cid, fingerprint = row["cid"], row.get("fingerprint")
-        return repo.has(cid, "user_white", row["uid"]) or (
-            fingerprint is not None and repo.has(cid, "normal_fingerprint", fingerprint)
-        )
+        cid = row["cid"]
+        return repo.has(cid, "user_white", row["uid"]) or any(
+            repo.has(cid,"normal_fingerprint",row[k]) for k in ("fingerprint","poster_fp","poster_original")
+            if row.get(k))
 
-    def first_decision(self, first, rows, mode):
+    def first_decision(self, first, rows, mode, *, poster=False):
         if mode != "smart":
             return mode
         if any(r["uid"] == first["uid"] and r["mid"] != first["mid"] and not r.get("edited") for r in rows):
@@ -77,7 +77,7 @@ class Campaigns:
         cid, fingerprint = first["cid"], first.get("fingerprint")
         if self.ad_exempt(first):
             return "uncertain"
-        if first.get("promotion"):
+        if first.get("promotion") or poster and first.get("img"):
             return "promotion"
         if (
             fingerprint
@@ -118,7 +118,7 @@ class Campaigns:
         if first is None or first.get("edited"):
             return
         live = [r for r in event["rows"] if records.get((cid, r["mid"])) is r]
-        if self.first_decision(first, live, "smart") == "uncertain":
+        if self.first_decision(first, live, "smart",poster=event["match_kind"]==POSTER) == "uncertain":
             self._set_first_decision(state, "uncertain")
             if not first["processed"]:
                 self.status(state["id"], [first], "protected")
@@ -131,7 +131,10 @@ class Campaigns:
             # Include media, hidden targets, and the topic. The AI fingerprint alone
             # cannot distinguish textless stickers or different hidden URL paths.
             trigger = next(r for r in event["rows"] if r["mid"] == message["message_id"])
-            digests = {_signature(trigger[k]) for k in MATCH_KINDS if k in trigger}
+            keys = ("img",) if event["match_kind"] == POSTER else (k for k in MATCH_KINDS if k != "img")
+            digests = {_signature(trigger[k]) for k in keys if k in trigger}
+            if "poster_copy" in event:
+                digests.add(_signature(event["poster_copy"]))
             if any(self.db.execute(
                 "SELECT 1 FROM flood_corrections WHERE chat_id=? AND digest=? AND expires>?",
                 (cid, digest, now),
@@ -144,13 +147,15 @@ class Campaigns:
                 key=lambda r: (r["mid"] == message["message_id"], r.get("edited", False), r["mid"]),
             )
             mode = settings["cross_first_mode"]
-            decision = self.first_decision(first, event["rows"], mode)
+            decision = self.first_decision(first, event["rows"], mode,poster=event["match_kind"]==POSTER)
             state.update(cid=cid, first=first["mid"], decision=decision)
             if decision in ("always", "uncertain"):
                 state["protected"] = first["mid"]
             strong = trigger.get("promotion") if mode == "smart" else similar_ads.first_signals(message)
             # Keep only a digest for ordinary copies. Sample promotional text only.
-            if "tpl" in trigger:
+            if event["match_kind"] == POSTER:
+                item = {}  # No raw image, OCR, QR or untrusted URLs in flood history.
+            elif "tpl" in trigger:
                 item = {"fingerprint": prepare(message, fingerprint_only=True),
                         "text": project_text(ad_templates.sample_body(message, settings, _metadata(message)), 240)}
             else:
@@ -170,10 +175,12 @@ class Campaigns:
                     "first": first["mid"],
                     "mode": mode,
                     "decision": decision,
+                    **({"poster":event["poster_info"]} if "poster_info" in event else {}),
                 },
                 ensure_ascii=False,
             )
             minimum = {SIMILAR: settings["cross_similarity"],
+                       POSTER: settings["cross_img_similarity"],
                        TEMPLATE: settings["cross_tpl_similarity"],
                        COORDINATED: settings["cross_ad_similarity"]}.get(event["match_kind"], 100)
             cur = self.db.execute(
@@ -203,7 +210,7 @@ class Campaigns:
             first = min(event["rows"], key=lambda r: r["mid"])
             if (first["mid"] < state["first"] and first["mid"] != message["message_id"]
                     and not first["processed"] and not first.get("edited")):
-                decision = self.first_decision(first, event["rows"], settings["cross_first_mode"])
+                decision = self.first_decision(first, event["rows"], settings["cross_first_mode"],poster=event["match_kind"]==POSTER)
                 if decision in ("uncertain", "always"):
                     state["first"] = first["mid"]
                     self._set_first_decision(state, decision)

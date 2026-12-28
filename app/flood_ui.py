@@ -5,7 +5,8 @@ from datetime import datetime
 from collections import Counter
 
 from .i18n import msg as _ui, join_text
-from .cross_flood import COORDINATED, KIND_LABELS, SIMILAR, TEMPLATE
+from .cross_flood import COORDINATED, KIND_LABELS, POSTER, SIMILAR, TEMPLATE
+from .ai_guard.images import capabilities
 from .flood_penalty import CLEANUP, FLOOD_SETTINGS, MEMBER_PENALTIES, PENALTIES, penalty_label, cross_settings
 
 MODES = {"off": _ui('关闭'), "observe": _ui('仅观察'), "enforce": _ui('自动清理')}
@@ -24,6 +25,22 @@ TPL_OPTIONS = {
     "cross_tpl_prices": _ui("忽略不同价格"),
 }
 TPL_HINT = _ui("需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。")
+IMG_OPTIONS = {
+    "cross_img_enabled": POSTER,
+    "cross_img_observe": _ui("仅观察"),
+    "cross_img_hash": _ui("图片感知哈希"),
+    "cross_img_regions": _ui("图片分区域比对"),
+    "cross_img_ocr": _ui("🔎 图片 OCR"),
+    "cross_img_contacts": _ui("忽略不同联系方式"),
+    "cross_img_qr": _ui("忽略不同二维码"),
+    "cross_img_resize": _ui("容忍压缩和缩放"),
+    "cross_img_prices": _ui("忽略不同价格"),
+    "cross_img_protect": _ui("保护技术截图"),
+    "cross_img_ai": _ui("AI 辅助判断"),
+}
+IMG_HINT = _ui("需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。")
+IMG_SETUP = _ui("缺少图片工具。在服务器运行 gg images on。")
+IMG_REQUIRED = _ui("请至少保留一种图片比对方式。")
 SCOPES = {"trigger": _ui("只处罚当前触发者"), "all": _ui("处罚所有参与账号")}
 SCOPE_HINT = _ui("两种方式都清理命中的消息。选全部时，每轮每个账号最多处罚一次，原作者也可能被误罚。")
 FAILED = _ui("跨账号处理失败，请查看刷屏事件")
@@ -108,18 +125,27 @@ def safety_summary(settings):
 
 
 def trigger_line(s, page):
-    key, label, prefix = ("cross_tpl_enabled", TEMPLATE, "cross_tpl") if page == "crosstpl" else TRIGGERS[page]
+    if page == "crossimg":
+        key, label, prefix = "cross_img_enabled", POSTER, "cross_img"
+    elif page == "crosstpl":
+        key, label, prefix = "cross_tpl_enabled", TEMPLATE, "cross_tpl"
+    else:
+        key, label, prefix = TRIGGERS[page]
     text = (
         ("✅ " if s[key] else "⭕ ") + label
         + f" · {s[prefix + '_window']}s · "
         + _ui("至少{p0}个账号", p0=s[prefix + "_users"])
         + " · " + _ui("触发条数") + f" ≥ {s[prefix + '_limit']}"
     )
+    if page == "crossimg":
+        return text + f" · ≥ {s['cross_img_similarity']}%" + (" · " + MODES["observe"] if s["cross_img_observe"] else "")
     if page in ("crossad", "crosstpl"):
         text += ("\n" + _ui("相似度（%）") + f" ≥ {s[prefix + '_similarity']}% · "
                  + _ui("广告正文最短长度") + f" ≥ {s[prefix + '_min_chars']}")
         if page == "crossad" and s["cross_tpl_enabled"]:
             text += "\n" + trigger_line(s, "crosstpl")
+        if page == "crossad" and s["cross_img_enabled"]:
+            text += "\n" + trigger_line(s, "crossimg")
         return text
     text += "\n" + _ui("文字最小长度") + f" ≥ {s['cross_flood_min_chars']} · " + MATCHES[s["cross_match"]]
     if s["cross_match"] == "similar":
@@ -131,8 +157,13 @@ def trigger_summary(s):
     return join_text("\n\n", [trigger_line(s, page) for page in TRIGGERS] + [DUAL_HINT])
 
 
-def template_summary(s):
-    return (trigger_line(s, "crosstpl") + "\n\n" + TPL_HINT + "\n\n"
+def template_summary(s, page="crosstpl"):
+    hint = TPL_HINT
+    if page == "crossimg":
+        hint = IMG_HINT
+        if not all(capabilities().values()):
+            hint += "\n⚠️ " + IMG_SETUP
+    return (trigger_line(s, page) + "\n\n" + hint + "\n\n"
             + _ui("防刷屏") + (" ✅" if s["anti_flood"] else " ⭕")
             + " · " + COORDINATED + (" ✅" if s["cross_ad_enabled"] else " ⭕")
             + "\n" + _ui("跨账号重复 → ") + MODES[s["cross_flood_mode"]]
@@ -222,6 +253,9 @@ class FloodUI:
         entries = events.entries(eid)
         sample = json.loads(event["sample"] or "{}") if int(time.time()) - event["started"] < 86400 else {}
         lines += [f"#{eid} · " + stamp(event) + " · " + kind(event)]
+        if sample.get("poster"):
+            info = sample["poster"]
+            lines.append(" · ".join(k for k, flag in (("OCR",info["ocr"]),("QR",info["qr"]),("AI",not info["strong"])) if flag))
         if sample.get("mode") in FIRST_MODES:
             label = FIRST_MODES[sample["mode"]]
             if sample.get("decision") in FIRST_REASONS:
@@ -295,7 +329,9 @@ class FloodUI:
                 "existing": PROTECTED,
             }
             lines += [_ui("⚖️ 惩罚") + " · " + labels[k] + f" × {n}" for k, n in actions.items() if k]
-            kb.append([button(PARTICIPANTS, "participants", eid), button(SAMPLE, "sample", eid)])
+            kb.append([button(PARTICIPANTS, "participants", eid)])
+            if event["kind"] != POSTER:
+                kb[-1].append(button(SAMPLE, "sample", eid))
             for choice, label in EVENT_ACTIONS.items():
                 if choice == "release" and (not actions["mute"] or actions["pending"] or counts["pending"]):
                     continue
@@ -348,17 +384,23 @@ class FloodUI:
                 text += "\n\n" + match_hint(s)
         else:
             kb.append([b(("✅ " if s["cross_tpl_enabled"] else "⭕ ") + TEMPLATE, f"v:{cid}:crosstpl")])
+            kb.append([b(("✅ " if s["cross_img_enabled"] else "⭕ ") + POSTER, f"v:{cid}:crossimg")])
         kb.extend(numbers)
         kb.append([b(_ui("👥 跨账号重复"), f"v:{cid}:crossflood")])
         return text, kb
 
-    def template_page(self, cid, numbers):
+    def template_page(self, cid, numbers, page="crosstpl"):
         s, b = self.bot.store.settings(cid), self.bot._button
-        kb = [[b(("✅ " if s[key] else "⭕ ") + label, f"ad:{cid}:xtpl:{key}")]
-              for key, label in TPL_OPTIONS.items()]
+        options, action = (IMG_OPTIONS, "ximg") if page == "crossimg" else (TPL_OPTIONS,"xtpl")
+        buttons = [b(("✅ " if s[key] else "⭕ ") + label, f"ad:{cid}:{action}:{key}")
+                   for key, label in options.items()]
+        if page == "crossimg":
+            kb = [[buttons[0]]] + [buttons[i:i+2] for i in range(1,len(buttons),2)]
+        else:
+            kb = [[button] for button in buttons]
         kb.extend(numbers)
         kb.append([b("⬅️ " + COORDINATED, f"v:{cid}:crossad")])
-        return template_summary(s), kb
+        return template_summary(s,page), kb
 
     def cross(self, cid):
         s, b = self.bot.store.settings(cid), self.bot._button
@@ -463,7 +505,9 @@ class FloodUI:
     def preview(self, uid, cid, changes, mid=None, draft=None):
         admin = self.bot.admin_ui
         page = "crossflood" if any(k.startswith("cross_") for k in changes) else "floodpenalty"
-        if changes.keys() & TPL_OPTIONS.keys():
+        if changes.keys() & IMG_OPTIONS.keys():
+            page = "crossimg"
+        elif changes.keys() & TPL_OPTIONS.keys():
             page = "crosstpl"
         elif "cross_ad_enabled" in changes:
             page = "crossad"
@@ -474,11 +518,12 @@ class FloodUI:
         draft["values"]["changes"] = changes
         summaries = []
         effective = {**draft["values"]["expected"], **changes}
-        show_cross_summary = page in TRIGGERS or page == "crosstpl" or bool(({"cross_policy","cross_first_mode"} | SAFE.keys()) & changes.keys())
-        if page == "crosstpl":
-            summaries += [TPL_OPTIONS[key] + " → " + (_ui("开启") if value else _ui("关闭"))
+        show_cross_summary = page in TRIGGERS or page in ("crosstpl","crossimg") or bool(({"cross_policy","cross_first_mode"} | SAFE.keys()) & changes.keys())
+        if page in ("crosstpl","crossimg"):
+            options = IMG_OPTIONS if page=="crossimg" else TPL_OPTIONS
+            summaries += [options[key] + " → " + (_ui("开启") if value else _ui("关闭"))
                           for key, value in changes.items()]
-            summaries += [template_summary(effective), safety_summary(effective), scope_details(effective)]
+            summaries += [template_summary(effective,page), safety_summary(effective), scope_details(effective)]
         elif show_cross_summary:
             summaries += [_ui("跨账号重复 → ")+MODES[effective["cross_flood_mode"]],
                           trigger_summary(effective), safety_summary(effective), scope_details(effective)]
@@ -522,7 +567,12 @@ class FloodUI:
             changes = {key: not self.bot.store.settings(cid)[key]}
         elif action == "xtpl" and arg in TPL_OPTIONS:
             changes = {arg: not self.bot.store.settings(cid)[arg]}
-        elif action in ("preset","xsafe","xpolicy","xfirst","xtrigger","xtpl"):
+        elif action=="ximg" and arg in IMG_OPTIONS:
+            s = self.bot.store.settings(cid)
+            changes = {arg:not s[arg]}
+            if not any(changes.get(key,s[key]) for key in ("cross_img_regions","cross_img_hash")):
+                raise ValueError(IMG_REQUIRED)
+        elif action in ("preset","xsafe","xpolicy","xfirst","xtrigger","xtpl","ximg"):
             raise ValueError(_ui("未知防刷屏设置。"))
         elif action == "fpenalty":
             if arg not in PENALTIES:
@@ -556,9 +606,15 @@ class FloodUI:
         cid, values = draft["cid"], draft["values"]
         changes = values["changes"]
         effective = {**values["expected"], **changes}
+        if not (effective["cross_img_hash"] or effective["cross_img_regions"]):
+            raise ValueError(IMG_REQUIRED)
+        if (changes.get("cross_img_enabled") or changes.get("cross_img_observe") is False) and not all(capabilities().values()):
+            raise ValueError(IMG_SETUP)
         enforce = (effective["cross_flood_mode"] == "enforce"
                    and ("cross_policy" in changes or "cross_flood_mode" in changes
                         or changes.get("cross_ad_enabled") or changes.get("cross_regular_enabled")
+                        or effective["cross_ad_enabled"] and effective["cross_img_enabled"]
+                        and not effective["cross_img_observe"] and bool(changes.keys() & IMG_OPTIONS.keys())
                         or effective["cross_ad_enabled"] and effective["cross_tpl_enabled"]
                         and any(changes.get(k) for k in TPL_OPTIONS)
                         or changes.get("cross_first_mode") in ("smart","off")

@@ -24,7 +24,7 @@ jobs:
         run: |
           python -m pip install -r requirements-ai-images.txt
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends zbar-tools
+          sudo apt-get install -y --no-install-recommends zbar-tools qrencode tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng fonts-dejavu-core
       - run: python -m compileall -q app tests
       - run: python scripts/prepare-i18n.py --check
       - run: bash -n install.sh

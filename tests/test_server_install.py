@@ -461,6 +461,22 @@ cp -R "$GROUPGUARD_MOCK_SOURCE"/. "$dest/"
         self.assertNotIn("compose up", self.log.read_text())
         self.assertIn("环境准备完成", result.stdout)
 
+    def test_images_switch_preserves_token_and_separate_ocr(self):
+        self.provision_env()
+        for action,flag in (("on",1),("off",0)):
+            result = subprocess.run(["bash","scripts/server-manager.sh","images",action],
+                                    cwd=self.project,env=self.env,text=True,capture_output=True,timeout=15)
+            self.assertEqual(result.returncode,0,result.stderr)
+            lines = (self.project/".env").read_text().splitlines()
+            self.assertIn("BOT_TOKEN="+self.token,lines)
+            self.assertIn("OCR_ENABLED=0",lines)
+            self.assertIn("WITH_AI_IMAGES="+str(flag),lines)
+            self.assertNotIn(self.token,result.stdout+result.stderr)
+        calls=[line for line in self.log.read_text().splitlines() if line.startswith("docker ")]
+        self.assertEqual(calls.count("docker compose up -d --build groupbot"),2)
+        self.assertEqual(sum("ai_guard.images import capabilities" in line for line in calls),1)
+        self.assertNotEqual(self.run_manager("images").returncode,0)
+
     def test_compact_menu_has_no_ocr_dashboard_or_manual_backup(self):
         result = self.run_source('tty_line() { REPLY=0; }\nmenu\n')
         self.assertEqual(result.returncode, 0, result.stderr)

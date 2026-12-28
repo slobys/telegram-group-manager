@@ -117,6 +117,10 @@ PAGE_NUMBERS = {
                 ("cross_ad_window", _ui("检测窗口（秒）"), 5),
                 ("cross_ad_min_chars", _ui("广告正文最短长度"), 1),
                 ("cross_ad_similarity", _ui("相似度（%）"), 1)),
+    "crossimg": (("cross_img_users", _ui("不同账号数"), 1),
+                 ("cross_img_limit", _ui("触发条数"), 1),
+                 ("cross_img_window", _ui("检测窗口（秒）"), 5),
+                 ("cross_img_similarity", _ui("相似度（%）"), 1)),
     "crosstpl": (("cross_tpl_users", _ui("不同账号数"), 1),
                  ("cross_tpl_limit", _ui("触发条数"), 1),
                  ("cross_tpl_window", _ui("检测窗口（秒）"), 5),
@@ -464,8 +468,8 @@ class GroupBot:
             keyboard.extend(controls)
         elif what in ("crossnormal", "crossad"):
             text, keyboard = self.flood_ui.trigger_page(chat_id, what, keyboard)
-        elif what == "crosstpl":
-            text, keyboard = self.flood_ui.template_page(chat_id, keyboard)
+        elif what in ("crosstpl","crossimg"):
+            text, keyboard = self.flood_ui.template_page(chat_id, keyboard, what)
         elif what in ("floodmutetime", "floodbantime"):
             text, controls = self.flood_ui.duration(chat_id, ban=what == "floodbantime")
             keyboard.extend(controls)
@@ -1058,7 +1062,7 @@ class GroupBot:
             if not low <= proposed <= high:
                 return self.answer(qid, _ui('范围必须在 {p0}–{p1} 之间', p0=low, p1=high), alert=True)
             self.store.set(chat_id, key, proposed)
-            if origin in ("crossflood", "crossnormal", "crossad", "crosstpl"):
+            if origin in ("crossflood", "crossnormal", "crossad", "crosstpl", "crossimg"):
                 self.cross_guard.clear(chat_id)
             label = next(label for name, label, _ in controls if name == key)
             self.answer(qid, _ui('✅ {p0} = {p1}', p0=label, p1=proposed))
@@ -1361,6 +1365,66 @@ class GroupBot:
                 cid: last for cid, last in self._last_moderation_notice.items()
                 if tick - last < 3600}
 
+    def _cumulative_mute(self, chat_id, user_id, mid, reason, settings, fresh):
+        muted = False
+        history = self.store.record_moderation(
+            chat_id, user_id, mid, reason)
+        threshold = settings["auto_mute_after"]
+        if (history["created"] and history["recent"] >= threshold
+                and history["recent"] % threshold == 0
+                and not mute_covers(fresh, settings["auto_mute_minutes"])
+                and self.is_supergroup(chat_id)
+                and self.bot_can(chat_id, "can_restrict_members")
+                and self.can_target(chat_id, user_id)):
+            muted = self.api.safe(
+                "restrictChatMember", chat_id=chat_id,
+                user_id=user_id, permissions=RESTRICTED,
+                until_date=int(time.time())
+                + settings["auto_mute_minutes"] * 60)
+            if muted is True:
+                self.store.stat(chat_id, "actions")
+                self.log(chat_id,
+                         _ui('10分钟内违规 {p0} 次，自动禁言 {p1} 分钟', p0=history['recent'], p1=settings['auto_mute_minutes']),
+                         target=user_id)
+        return muted
+
+    def poster_result(self, item, candidate):
+        """Called only on the polling thread after asynchronous local inspection."""
+        cid, mid = item["cid"], item["mid"]
+        s = cross_settings(self.store.settings(cid))
+        if (not self.cross_guard.poster_live(item,s)
+                or self.store.already_removed(cid,mid,item["uid"])
+                or any(self.ai.repo.has(cid,"normal_fingerprint",item[k]) for k in ("fingerprint","version"))
+                or self.ai.repo.has(cid,"user_white",item["uid"])):
+            return
+        message = {"chat":{"id":cid},"from":{"id":item["uid"]},"message_id":mid}
+        event = self._prepare_cross_flood(self.cross_guard.poster_event(item,candidate,s),message)
+        if not event:
+            return
+        # An earlier photo may finish last. Use Telegram order for the initial trigger
+        # so that first-post protection cannot move to a later copy.
+        trigger = next(row for row in event["rows"] if row["mid"] == mid)
+        if not event["established"]:
+            trigger = max((r for r in event["rows"] if not r["processed"]), key=lambda r: r["mid"])
+        uid,mid = trigger["uid"],trigger["mid"]
+        message["from"]["id"],message["message_id"] = uid,mid
+        observe = s["observe_only"] or s["cross_img_observe"] or s["cross_flood_mode"]=="observe"
+        if not self.campaigns.start(event,message,s,observe):
+            return
+        if observe:
+            self.store.audit(cid,mid,uid,CROSS_REASON,"observed",match_kind=event["match_kind"])
+            for row in event["rows"]:
+                row["poster_seen"]=True
+            return
+        if not self.bot_can(cid,"can_delete_messages"):
+            self.campaigns.failed(event,"trigger",[self.cross_guard.records[cid,mid]])
+            return
+        if self.campaigns.process(event,message,s):
+            self._post_moderation_notice(cid,_ui('防刷屏'),s["flood_notice_seconds"])
+            if (s["flood_penalty"]=="delete" and s["auto_mute_enabled"] and not trigger["edited"]
+                    and self.cross_guard.claim_author(event,uid)):
+                self._cumulative_mute(cid,uid,mid,CROSS_REASON,s,event["people"][uid])
+
     def _prepare_cross_flood(self, event, current):
         if event is None:
             return None
@@ -1596,25 +1660,7 @@ class GroupBot:
                 if (settings["auto_mute_enabled"] and not is_edit
                         and not specific_muted and not specific_handled
                         and (reason != CROSS_REASON or self.cross_guard.claim_author(cross, user_id))):
-                    history = self.store.record_moderation(
-                        chat_id, user_id, message["message_id"], reason)
-                    threshold = settings["auto_mute_after"]
-                    if (history["created"] and history["recent"] >= threshold
-                            and history["recent"] % threshold == 0
-                            and not mute_covers(fresh, settings["auto_mute_minutes"])
-                            and self.is_supergroup(chat_id)
-                            and self.bot_can(chat_id, "can_restrict_members")
-                            and self.can_target(chat_id, user_id)):
-                        muted = self.api.safe(
-                            "restrictChatMember", chat_id=chat_id,
-                            user_id=user_id, permissions=RESTRICTED,
-                            until_date=int(time.time())
-                            + settings["auto_mute_minutes"] * 60)
-                        if muted is True:
-                            self.store.stat(chat_id, "actions")
-                            self.log(chat_id,
-                                     _ui('10分钟内违规 {p0} 次，自动禁言 {p1} 分钟', p0=history['recent'], p1=settings['auto_mute_minutes']),
-                                     target=user_id)
+                    muted = self._cumulative_mute(chat_id,user_id,message["message_id"],reason,settings,fresh)
                 if reason != CROSS_REASON:
                     self.cross_guard.note_deletion(chat_id, message["message_id"],
                                                    handled=specific_handled or specific_muted or muted is True)
