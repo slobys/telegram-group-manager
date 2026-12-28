@@ -5,7 +5,8 @@ import re
 
 PENALTIES = {"none": _ui('仅撤回消息，不处罚'), "warn": _ui('警告'), "mute": _ui('禁言'),
              "kick": _ui('踢出（允许重新加入）'), "ban": _ui('踢出并封禁'), "delete": _ui('仅删除触发消息（沿用累计规则）')}
-FLOOD_SETTINGS = ("flood_penalty", "flood_mute_minutes", "flood_ban_minutes", "warn_limit",
+CLEANUP = {"trigger": _ui("仅触发消息"), "same": _ui("相同内容"), "wave": _ui("整轮刷屏")}
+FLOOD_SETTINGS = ("flood_penalty", "flood_cleanup", "flood_mute_minutes", "flood_ban_minutes", "warn_limit",
                   "anti_flood", "cross_flood_mode", "cross_flood_limit", "cross_flood_users",
                   "cross_flood_window", "cross_flood_min_chars", "observe_only", "auto_mute_enabled")
 
@@ -33,7 +34,7 @@ def result_text(value):
 def penalty_label(settings):
     mode = settings["flood_penalty"]
     if mode == "delete":
-        return _ui('单次仅删除触发消息')
+        return _ui('单次仅删除触发消息') if settings["flood_cleanup"] == "trigger" else _ui('沿用全局累计规则')
     if mode == "mute":
         return _ui('删除并禁言 {p0} 分钟', p0=settings['flood_mute_minutes'])
     if mode == "warn":
@@ -42,6 +43,14 @@ def penalty_label(settings):
         duration = settings["flood_ban_minutes"]
         return _ui('踢出并封禁 ')+(_ui('{p0} 分钟', p0=duration) if duration else _ui('永久'))
     return PENALTIES[mode]
+
+
+def mute_covers(person, minutes):
+    """Never replace a longer or permanent restriction with a shorter one."""
+    if person.get("status") != "restricted" or person.get("can_send_messages") is not False:
+        return False
+    until = person.get("until_date")
+    return not until or until >= int(time.time()) + minutes * 60
 
 
 def apply_penalty(bot, cid, uid, mid, settings, *, is_edit=False):
@@ -71,6 +80,8 @@ def apply_penalty(bot, cid, uid, mid, settings, *, is_edit=False):
         if count < settings["warn_limit"]:
             return _ui('已警告 {p0}/{p1}', p0=count, p1=settings['warn_limit'])
     if mode in ("warn", "mute"):
+        if mute_covers(person, settings["flood_mute_minutes"]):
+            return _ui('不追加处罚')
         from .service import RESTRICTED
         ok = bot.api.safe("restrictChatMember", chat_id=cid, user_id=uid, permissions=RESTRICTED,
                           until_date=int(time.time())+settings["flood_mute_minutes"]*60)

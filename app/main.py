@@ -50,6 +50,10 @@ def _run_bot(api, store, config, bot):
         "1", "true", "yes", "on")
     while _running:
         try:
+            bot.cleanup.retry(bot)
+        except Exception:
+            LOG.exception("刷屏清理重试失败")
+        try:
             bot.ai.tick()
         except Exception:
             LOG.warning("AI群管后台处理异常，原有防护继续运行")
@@ -84,7 +88,8 @@ def _run_bot(api, store, config, bot):
             # configured 10-second expiration is not delayed by a 25s poll.
             effective_timeout = (
                 min(config.poll_timeout, 3)
-                if store.has_pending_notice_deletions() or bot.ai.active or bot.ai.server else config.poll_timeout)
+                if store.has_pending_notice_deletions() or bot.cleanup.pending or bot.ai.active or bot.ai.server
+                else config.poll_timeout)
             updates = api.call(
                 "getUpdates", offset=store.offset() + 1,
                 timeout=effective_timeout, limit=50,

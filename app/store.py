@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from .moderation import WORD_MODES, normalize
 from .word_library import WordPolicy, catalog, PACK_MODES
 from .variants import VARIANT_SETTINGS
-from .flood_penalty import FLOOD_SETTINGS, PENALTIES
+from .flood_penalty import CLEANUP, FLOOD_SETTINGS, PENALTIES
 
 DEFAULTS = {
     "block_links": True,
@@ -47,6 +47,7 @@ DEFAULTS = {
     "repeat_limit": 3,
     "repeat_window": 45,
     "flood_penalty": "delete",
+    "flood_cleanup": "trigger",
     "flood_mute_minutes": 10,
     "flood_ban_minutes": 1440,
     "cross_flood_mode": "off",
@@ -450,6 +451,8 @@ class Store:
             raise ValueError(_ui('变体识别模式只能为 off、observe、enforce'))
         if name == "flood_penalty" and value not in PENALTIES:
             raise ValueError(_ui('未知防刷屏处罚方式'))
+        if name == "flood_cleanup" and (not isinstance(value, str) or value not in CLEANUP):
+            raise ValueError(_ui('未知防刷屏设置。'))
         if name == "cross_flood_mode" and value not in ("off", "observe", "enforce"):
             raise ValueError(_ui('跨账号检测模式只能为 off、observe、enforce'))
         if name == "promotion_mode" and value not in ("off", "observe", "enforce"):
@@ -464,6 +467,12 @@ class Store:
             lo, hi = NUMBER_LIMITS[name]
             if type(value) is not int or not lo <= value <= hi:
                 raise ValueError(_ui('{p0} 的设置范围为 {p1}–{p2}', p0=name, p1=lo, p2=hi))
+        if settings[name] != value and name in (
+                "flood_cleanup", "anti_flood", "observe_only", "media_flood_enabled",
+                "repeat_photo_enabled", "repeat_limit", "repeat_window", "flood_limit",
+                "flood_window", "media_flood_limit", "media_flood_window",
+                "repeat_photo_limit", "repeat_photo_window", "word_loose_match", "album_single_enabled"):
+            settings["cleanup_epoch"] = settings.get("cleanup_epoch", 0) + 1
         settings[name] = value
         if name in ("welcome_text", "rules_text"):
             settings[name+"_customized"] = True
@@ -844,6 +853,12 @@ class Store:
         self.db.execute("UPDATE moderation_audit SET penalty=?,penalty_result=? "
                         "WHERE chat_id=? AND message_id=? AND target_id=? AND source='text' AND outcome='deleted'",
                         (mode, result[:160], int(chat_id), int(message_id), int(user_id)))
+
+    def already_removed(self, chat_id, message_id, user_id):
+        return self.db.execute(
+            "SELECT 1 FROM moderation_audit WHERE chat_id=? AND message_id=? AND target_id=? "
+            "AND outcome IN ('deleted','cleared') LIMIT 1",
+            (chat_id, message_id, user_id)).fetchone() is not None
 
     def audit(self, chat_id, message_id, target_id, reason, outcome, source="text", now=None, *, rule_key="", pack_id="", match_kind=""):
         """Bounded metadata only. Observation never enters punitive strike history."""

@@ -207,9 +207,9 @@ class FloodGuard:
     def check(self, chat_id, user_id, text, now=None, *,
               limit=None, window=None, repeat_limit=None, repeat_window=None,
               media=None, media_limit=5, media_window=20, loose=False,
-              message_id=None, album_id=None):
+              message_id=None, album_id=None, epoch=0):
         now = time.monotonic() if now is None else now
-        key = (chat_id, user_id)
+        key = (chat_id, user_id, epoch) if epoch else (chat_id, user_id)
         # Retain the longest configurable window, not just 60 seconds.
         if now - self.last_housekeeping >= 60:
             self.last_housekeeping = now
@@ -261,7 +261,7 @@ class PhotoRepeatGuard:
         self.last_cleanup = 0
         self.max_records = 10000
 
-    def check(self, message, *, limit=3, window=60, now=None):
+    def check(self, message, *, limit=3, window=60, now=None, epoch=0):
         photos = message.get("photo") or []
         sender = (message.get("from") or {}).get("id")
         chat = (message.get("chat") or {}).get("id")
@@ -277,6 +277,8 @@ class PhotoRepeatGuard:
                 if moment - self.records[old_key][-1][0] > 600:
                     del self.records[old_key]
         key = (int(chat), int(sender), file_key)
+        if epoch:
+            key += (epoch,)
         recent = self.records.setdefault(key, deque())
         self.records.move_to_end(key)
         while len(self.records) > self.max_records:
@@ -341,6 +343,7 @@ def evaluate(message, settings, banned_words, allowed_domains, flood=None,
                 media_limit=settings.get("media_flood_limit", 5),
                 media_window=settings.get("media_flood_window", 20),
                 loose=settings.get("word_loose_match", False),
+                epoch=settings.get("cleanup_epoch", 0),
                 message_id=message.get("message_id"),
                 album_id=message.get("media_group_id") if settings.get("album_single_enabled") else None)
     return None

@@ -1,8 +1,13 @@
 """Preview-confirmed flood policies using the existing private admin controls."""
 from .i18n import msg as _ui, join_text
-from .flood_penalty import FLOOD_SETTINGS, PENALTIES, penalty_label
+from .flood_penalty import CLEANUP, FLOOD_SETTINGS, PENALTIES, penalty_label
 
 MODES = {"off": _ui('关闭'), "observe": _ui('仅观察'), "enforce": _ui('自动清理')}
+CLEANUP_HINT = _ui("只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。")
+
+
+def cleanup_label(settings):
+    return _ui("清理范围") + " · " + CLEANUP[settings["flood_cleanup"]]
 
 
 class FloodUI:
@@ -34,6 +39,9 @@ class FloodUI:
                for mode, label in options[3:]],
               [b(_ui('⏱️ 设置禁言时长'), _ui('v:{p0}:floodmutetime', p0=cid)), b(_ui('⏱️ 设置封禁时长'), _ui('v:{p0}:floodbantime', p0=cid))],
               [b(_ui('⬅️ 返回防刷屏'), _ui('v:{p0}:flood', p0=cid))]]
+        text += "\n\n🧹 " + cleanup_label(s) + "\n" + CLEANUP_HINT
+        kb.insert(-1, [b(("✅ " if s["flood_cleanup"] == mode else "")+label, f"ad:{cid}:fcleanup:{mode}")
+                       for mode, label in CLEANUP.items()])
         return text, kb
 
     def duration(self, cid, ban=False):
@@ -59,6 +67,8 @@ class FloodUI:
         for key, value in changes.items():
             if key == "flood_penalty":
                 summaries.append(_ui('防刷屏惩罚 → ')+PENALTIES[value])
+            elif key == "flood_cleanup":
+                summaries.extend([cleanup_label(changes), CLEANUP_HINT])
             elif key == "cross_flood_mode":
                 summaries.append(_ui('跨账号重复 → ')+MODES[value])
             else:
@@ -73,6 +83,10 @@ class FloodUI:
             if arg not in PENALTIES:
                 raise ValueError(_ui('未知处罚方式。'))
             changes = {"flood_penalty": arg}
+        elif action == "fcleanup":
+            if arg not in CLEANUP:
+                raise ValueError(_ui('未知防刷屏设置。'))
+            changes = {"flood_cleanup": arg}
         elif action == "crossmode":
             if arg not in MODES:
                 raise ValueError(_ui('未知跨账号检测模式。'))
@@ -88,7 +102,8 @@ class FloodUI:
     def commit(self, draft):
         cid, values = draft["cid"], draft["values"]
         changes = values["changes"]
-        if changes.get("cross_flood_mode") == "enforce" or "flood_penalty" in changes:
+        if (changes.get("cross_flood_mode") == "enforce" or "flood_penalty" in changes
+                or changes.get("flood_cleanup") in ("same", "wave")):
             if not self.bot.bot_can(cid, "can_delete_messages"):
                 raise ValueError(_ui('机器人缺少删除消息权限。'))
         if changes.get("flood_penalty") in ("warn", "mute", "kick", "ban"):
@@ -96,4 +111,5 @@ class FloodUI:
                 raise ValueError(_ui('成员处罚需要超级群和限制成员权限。'))
         self.bot.store.set_flood_settings(cid, changes, expected=values["expected"])
         self.bot.cross_guard.clear(cid)
+        self.bot.cleanup.clear(cid)
         return _ui('防刷屏设置已保存，持续生效。')

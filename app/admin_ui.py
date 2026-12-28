@@ -499,6 +499,10 @@ class AdminUI:
                     raise ValueError(_ui('确认已失效，请重新打开操作。'))
                 self.cancel(uid)  # One attempt; never retry an uncertain Telegram side effect.
                 result = self.commit(uid, draft)
+                if draft["op"] == "flood_config" and "flood_cleanup" in draft["values"]["changes"]:
+                    bot.answer(qid, _ui('✅ 操作完成'))
+                    bot.log(cid, _ui('按钮操作 {p0}', p0=draft['op']), actor=uid)
+                    return bot._private_view(uid, cid, "floodpenalty", mid, verified_admin=True)
                 if draft["op"] == "promotion":
                     bot.answer(qid, _ui('✅ 操作完成'))
                     bot.log(cid, _ui('按钮操作 {p0}', p0=draft['op']), actor=uid)
@@ -527,7 +531,7 @@ class AdminUI:
                 return self._prompt(uid, draft)
             if action in ("pack", "packmode", "packpreset", "packpage", "pexclude", "wordexport", "variantmode", "variantpreset"):
                 return bot.word_ui.callback(uid, cid, action, arg, mid, qid)
-            if action in ("fpenalty", "crossmode", "fmutetime", "fbantime"):
+            if action in ("fpenalty", "fcleanup", "crossmode", "fmutetime", "fbantime"):
                 return bot.flood_ui.callback(uid, cid, action, arg, mid, qid)
             if action == "word":
                 self.word_choice(uid, cid, arg)

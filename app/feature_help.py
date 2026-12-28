@@ -2,6 +2,7 @@
 from urllib.parse import quote
 
 from .i18n import msg as _ui
+from .flood_ui import cleanup_label, CLEANUP_HINT
 from . import promotion
 
 
@@ -56,7 +57,7 @@ GUIDES = {
 
 • 独立开关：不依赖防刷屏或智能反垃圾主开关。
 • 按照片标识比较，不检查广告文字；裁剪、重新编码或换一张相似图片可能避开。
-• 只删除当前触发图片，不回删此前图片，不跟随防刷屏惩罚；另开全局累计禁言时，符合累计条件仍可能禁言。
+• 默认只删除当前触发图片，不回删此前图片，不跟随防刷屏惩罚；另开全局累计禁言时，符合累计条件仍可能禁言。
 
 与媒体连发不同：媒体连发合计各种媒体次数，不要求内容相同。要识别图片内文字需另设OCR。全局观察优先，管理员豁免，删除需对应权限。"""), "moderation/anti-flood.html#图片与相册"),
     "ocr": (_ui("""📖 图片OCR · 功能说明
@@ -81,7 +82,7 @@ OCR删除不追加违禁词/防刷屏的禁言、踢出、封禁，也不计全�
 
 按当前参数：同一成员{flood_window}秒内超过{flood_limit}条，从第{flood_trigger}条触发；{repeat_window}秒内相同文字达到{repeat_limit}次触发。
 
-只开主开关会检查个人频率和重复文字，不自动开启媒体、图片或跨账号规则。个人规则通常只删触发消息，不回删此前正常聊天；处罚在“惩罚”设置，全局观察优先。"""), "moderation/anti-flood.html"),
+只开主开关会检查个人频率和重复文字，不自动开启媒体、图片或跨账号规则。个人规则默认只删触发消息，不回删此前正常聊天；处罚在“惩罚”设置，全局观察优先。"""), "moderation/anti-flood.html"),
     "floodrepeat": (_ui("""📖 重复消息判断 · 功能说明
 
 按同群同账号的完整规范化文字比较，正文和媒体说明可参与，不只比较开头。不同账号不会在这里合计。
@@ -90,7 +91,7 @@ OCR删除不追加违禁词/防刷屏的禁言、踢出、封禁，也不计全�
 
 编辑不增加次数，同一消息重复投递在窗口内去重。窗口按最近一段时间滚动计算，不按整分钟清零。
 
-通常只删除当前触发消息，再按防刷屏惩罚处理；多人发送相同广告应另开跨账号重复检测。全局观察开启时只记录。"""), "moderation/anti-flood.html#个人规则参数"),
+默认只删除当前触发消息，再按防刷屏惩罚处理；多人发送相同广告应另开跨账号重复检测。全局观察开启时只记录。"""), "moderation/anti-flood.html#个人规则参数"),
     "floodmedia": (_ui("""📖 媒体连发 · 功能说明
 
 合计同一成员发送的照片、视频、动图、贴纸、文件、语音、音频和视频留言，不要求内容相同。纯文字不计媒体次数，中间穿插文字也不清空窗口。
@@ -99,7 +100,7 @@ OCR删除不追加违禁词/防刷屏的禁言、踢出、封禁，也不计全�
 
 开启“相册按一条计数”后，同一相册在频率统计中算一组；每条说明仍检查关键词和文字重复。
 
-只删除触发消息，不因媒体连发回删此前媒体；成员处罚跟随防刷屏惩罚。全局观察优先，删除失败不追加处罚。"""), "moderation/anti-flood.html#图片与相册"),
+默认只删除触发消息，不因媒体连发回删此前媒体；成员处罚跟随防刷屏惩罚。全局观察优先，删除失败不追加处罚。"""), "moderation/anti-flood.html#图片与相册"),
     "crossflood": (_ui("""📖 跨账号重复 · 功能说明
 
 同群、同话题、滚动窗口内，同时检查相同内容的总条数和不同账号数，识别多人复制同一广告。
@@ -494,6 +495,8 @@ class FeatureHelp:
                           flood_trigger=values["flood_limit"]+1,
                           media_trigger=values["media_flood_limit"]+1)
         text = template.format(**values)
+        if topic in ("flood", "floodmedia", "floodrepeat", "photo", "penalties"):
+            text += "\n\n" + _ui("🚦 防刷屏") + " → " + _ui("⚖️ 惩罚") + "\n🧹 " + cleanup_label(values) + "\n" + CLEANUP_HINT
         keyboard = [[self.bot._button(label, data) for label, data in row] for row in links]
         keyboard += [[{"text": _ui("🌐 在线详细文档"), "url": DOCS_URL+quote(document, safe="/#")}],
                      [self.bot._button(_ui("⬅️ 返回本功能"), back)]]

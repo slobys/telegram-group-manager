@@ -73,7 +73,7 @@ class CrossAccountGuard:
     def check(self, message, settings, *, is_edit=False, now=None):
         now = time.monotonic() if now is None else now
         cid, mid = message["chat"]["id"], message.get("message_id")
-        signature = tuple(settings[k] for k in CROSS_KEYS)
+        signature = tuple(settings[k] for k in CROSS_KEYS) + (settings.get("cleanup_epoch", 0),)
         if self.signatures.get(cid) != signature:
             self.clear(cid)
             self.signatures[cid] = signature

@@ -26,8 +26,9 @@ from .word_library import describe_hit
 from .variants import context_matches
 from .membership import is_current_member
 from .cross_flood import CrossAccountGuard, REASON as CROSS_REASON
-from .flood_penalty import penalty_label, apply_penalty
-from .flood_ui import FloodUI
+from .flood_penalty import penalty_label, apply_penalty, mute_covers
+from .flood_ui import FloodUI, cleanup_label, CLEANUP_HINT
+from .flood_cleanup import FloodCleanup
 from .feature_help import FeatureHelp, ADMIN_PAGES
 from . import promotion
 from .ai_guard.engine import Controller as AIController
@@ -141,6 +142,7 @@ class GroupBot:
         self.username = username
         self.owner_ids = owner_ids
         self.flood = FloodGuard()
+        self.cleanup = FloodCleanup()
         self.cross_guard = CrossAccountGuard()
         self.flood_ui = FloodUI(self)
         self.photo_guard = PhotoRepeatGuard()
@@ -383,6 +385,7 @@ class GroupBot:
             text = (
                 _ui('💬 反刷屏\n\n状态：{p0}\n当前：{p1} 秒 / 超过 {p2} 条\n重复：{p3} 秒 / {p4} 次\n媒体连发：{p5}（{p6} 秒 / 超过 {p7} 条）\n跨账号重复：{p8}\n惩罚：{p9}\n删除提醒：{p10}', p0=_ui('✅ 启用') if conf['anti_flood'] else _ui('⭕ 关闭'), p1=conf['flood_window'], p2=conf['flood_limit'], p3=conf['repeat_window'], p4=conf['repeat_limit'], p5=_ui('✅ 开启') if conf['media_flood_enabled'] else _ui('关闭'), p6=conf['media_flood_window'], p7=conf['media_flood_limit'], p8=_ui('关闭') if conf['cross_flood_mode'] == 'off' else _ui('仅观察') if conf['cross_flood_mode'] == 'observe' else _ui('自动清理'), p9=penalty_label(conf), p10=str(conf['flood_notice_seconds']) + _ui(' 秒后撤回') if conf['flood_notice_seconds'] else _ui('关闭（静默）'))
             )
+            text += "\n🧹 " + cleanup_label(conf)
             if conf["auto_mute_enabled"] and conf["flood_penalty"] == "delete":
                 text += _ui('\n注：全局「累计违规禁言」已启用，累计达到阈值仍可能被禁言。')
             keyboard.extend([
@@ -414,7 +417,7 @@ class GroupBot:
                     else _ui('发送短提示，约 {p0} 秒后撤回', p0=conf['flood_notice_seconds'])
                 )
                 text = (
-                    _ui('🖼️ 媒体连发限制\n\n状态：{p0}（本项{p1}，主防刷屏{p2}）\n规则：同一普通成员在 {p3} 秒内发送超过 {p4} 条媒体，从第 {p5} 条起触发清理。\n\n📌 计入：照片、视频、动图、贴纸、文件、语音、音频、视频留言；不同类型合计，内容不必相同。\n📌 不计入媒体次数：纯文字及编辑消息；管理员豁免。中间穿插文字也不会清空该时间窗口内的媒体计数。\n\n例如：{p6} 秒内已发 {p7} 条照片/视频，再发第 {p8} 条贴纸时会删除该贴纸，之前的媒体不会追溯删除。\n\n处罚：{p9}（在「防刷屏 → 惩罚」修改）。\n提醒：{p10}。\n生效条件：主防刷屏和本项两个开关都要开启，机器人还需有删除消息权限。纯文字仍可能触发普通刷屏规则。\n点击下方 ➖ / ➕ 可调整条数和时间。', p0=_ui('✅ 生效中') if enabled else _ui('⭕ 未生效'), p1=_ui('开') if conf['media_flood_enabled'] else _ui('关'), p2=_ui('开') if conf['anti_flood'] else _ui('关'), p3=seconds, p4=limit, p5=limit + 1, p6=seconds, p7=limit, p8=limit + 1, p9=penalty, p10=notification)
+                    _ui('🖼️ 媒体连发限制\n\n状态：{p0}（本项{p1}，主防刷屏{p2}）\n规则：同一普通成员在 {p3} 秒内发送超过 {p4} 条媒体，从第 {p5} 条起触发清理。\n\n📌 计入：照片、视频、动图、贴纸、文件、语音、音频、视频留言；不同类型合计，内容不必相同。\n📌 不计入媒体次数：纯文字及编辑消息；管理员豁免。中间穿插文字也不会清空该时间窗口内的媒体计数。\n\n默认清理范围示例：{p6} 秒内已发 {p7} 条照片/视频，再发第 {p8} 条贴纸时会删除该贴纸，之前的媒体不会追溯删除。\n\n处罚：{p9}（在「防刷屏 → 惩罚」修改）。\n提醒：{p10}。\n生效条件：主防刷屏和本项两个开关都要开启，机器人还需有删除消息权限。纯文字仍可能触发普通刷屏规则。\n点击下方 ➖ / ➕ 可调整条数和时间。', p0=_ui('✅ 生效中') if enabled else _ui('⭕ 未生效'), p1=_ui('开') if conf['media_flood_enabled'] else _ui('关'), p2=_ui('开') if conf['anti_flood'] else _ui('关'), p3=seconds, p4=limit, p5=limit + 1, p6=seconds, p7=limit, p8=limit + 1, p9=penalty, p10=notification)
                 )
                 if conf["auto_mute_enabled"] and conf["flood_penalty"] == "delete":
                     text += _ui('\n⚠️ 已开启全局累计违规禁言，累计达到阈值仍可能被禁言。')
@@ -595,6 +598,10 @@ class GroupBot:
             text = self.help_text()
         else:
             text = _ui('该功能暂不可用。')
+        if what in ("floodmedia", "floodrepeat", "photo", "floodcount", "floodinterval"):
+            text += "\n\n🧹 " + cleanup_label(conf)
+            if conf["flood_cleanup"] != "trigger":
+                text += "\n" + CLEANUP_HINT
         text, keyboard = self.admin_ui.decorate(chat_id, what, text, keyboard)
         self.feature_help.add_admin(keyboard, chat_id, what)
         keyboard.append([self._button(_ui('⬅️ 返回设置'), _ui('g:{p0}', p0=chat_id))])
@@ -1347,6 +1354,22 @@ class GroupBot:
         self.cross_guard.activate(event, settings["cross_flood_window"])
         return event
 
+    def _invalidate_ocr(self, cid, mid):
+        now = time.monotonic()
+        self._ocr_invalidated[cid, mid] = now
+        if len(self._ocr_invalidated) > 3000:
+            self._ocr_invalidated = {k:v for k,v in self._ocr_invalidated.items() if now-v < 360}
+
+    def mark_removed(self, cid, ids, *, by_ai=False):
+        """Stop late results from acting again, without losing flood counts."""
+        for mid in ids:
+            self.cleanup.discard(cid, mid)
+            self.cross_guard.mark_processed(cid, mid)
+            if self.ocr.available:
+                self._invalidate_ocr(cid, mid)
+        if not by_ai and self.ai.repo.config(cid)["enabled"]:
+            self.ai.removed(cid, ids)
+
     def _cleanup_cross_flood(self, event, current):
         cid, mid = current["chat"]["id"], current["message_id"]
         people, rows = {}, []
@@ -1371,9 +1394,8 @@ class GroupBot:
             # success from a confirmed individual deletion and don't punish.
             self.store.audit(cid, row["mid"], row["uid"], CROSS_REASON,
                              "cleared" if success else "failed")
-            if success:
-                self.cross_guard.mark_processed(cid, row["mid"])
         if success:
+            self.mark_removed(cid, [r["mid"] for r in rows])
             self.store.stat(cid, "cross_cleanup_requested", len(rows))
         self.log(cid, _ui('跨账号重复：批量清理{p0}，{p1}条；早先作者不追加处罚', p0=_ui('已提交') if success else _ui('失败'), p1=len(rows)))
 
@@ -1382,6 +1404,7 @@ class GroupBot:
         chat_id = chat["id"]
         if is_edit:
             self.cross_guard.invalidate(chat_id, message.get("message_id"))
+            self.cleanup.discard(chat_id, message.get("message_id"))
         sender = message.get("from") or {}
         user_id = sender.get("id")
         sender_chat = message.get("sender_chat") or {}
@@ -1418,6 +1441,7 @@ class GroupBot:
         if user_id in admin_ids:
             return
         settings = self.store.settings(chat_id)
+        received = time.monotonic(), int(time.time())
         cross = self._prepare_cross_flood(self.cross_guard.check(message, settings, is_edit=is_edit), settings, message)
         policy = self.store.word_policy(chat_id)
         reason = evaluate(message, settings,
@@ -1436,6 +1460,7 @@ class GroupBot:
         if not reason and not is_edit and settings["repeat_photo_enabled"]:
             reason = self.photo_guard.check(
                 message, limit=settings["repeat_photo_limit"],
+                epoch=settings.get("cleanup_epoch", 0),
                 window=settings["repeat_photo_window"])
         word_hit = None
         if reason == _ui('违禁词'):
@@ -1481,9 +1506,11 @@ class GroupBot:
             self.store.audit(chat_id, message["message_id"], user_id, reason,
                              "deleted" if deleted is True else "failed", **details)
             if deleted is True:
-                self.cross_guard.mark_processed(chat_id, message["message_id"])
+                self.mark_removed(chat_id, [message["message_id"]])
                 if reason == CROSS_REASON:
                     self._cleanup_cross_flood(cross, message)
+                elif reason in FLOOD_REASONS or reason == _ui('重复图片刷屏'):
+                    self.cleanup.submit(self, message, settings, reason, received)
                 self.store.stat(chat_id, "deleted")
                 self.log(chat_id, _ui('自动删除（{p0}）', p0=reason), target=user_id)
                 flood_reason = reason in FLOOD_REASONS
@@ -1500,6 +1527,7 @@ class GroupBot:
                         self.store.audit_penalty(chat_id, message["message_id"], user_id, settings["flood_penalty"], result)
                 if (specific_minutes is not None and not is_edit
                         and fresh.get("status") in ("member", "restricted")
+                        and not mute_covers(fresh, specific_minutes)
                         and self.is_supergroup(chat_id)
                         and self.bot_can(chat_id, "can_restrict_members")
                         and self.can_target(chat_id, user_id)):
@@ -1525,6 +1553,7 @@ class GroupBot:
                     threshold = settings["auto_mute_after"]
                     if (history["created"] and history["recent"] >= threshold
                             and history["recent"] % threshold == 0
+                            and not mute_covers(fresh, settings["auto_mute_minutes"])
                             and self.is_supergroup(chat_id)
                             and self.bot_can(chat_id, "can_restrict_members")
                             and self.can_target(chat_id, user_id)):
@@ -1539,6 +1568,8 @@ class GroupBot:
                                      _ui('10分钟内违规 {p0} 次，自动禁言 {p1} 分钟', p0=history['recent'], p1=settings['auto_mute_minutes']),
                                      target=user_id)
             return False
+        if not is_edit:
+            self.cleanup.remember(message, settings, received)
         text = message.get("text") or ""
         if not text or text.startswith("/"):
             return
@@ -1670,7 +1701,7 @@ class GroupBot:
             self.store.audit(cid, event["message_id"], uid, _ui('OCR违禁词'),
                              "deleted" if deleted is True else "failed", "ocr", **details)
             if deleted is True:
-                self.cross_guard.mark_processed(cid, event["message_id"])
+                self.mark_removed(cid, [event["message_id"]])
                 self.store.stat(cid, "deleted")
                 self.store.stat(cid, "ocr_deleted")
                 self.log(cid, _ui('🔎 OCR自动删除消息 {p0}：命中 {p1} / 可信度 {p2:.0f}', p0=event['message_id'], p1=join_text(',', matched), p2=confidence),
@@ -1719,13 +1750,11 @@ class GroupBot:
             return
         chat_id = chat["id"]
         self.store.ensure_chat(chat_id, chat.get("title"))
+        if ("message" in update and self.store.already_removed(
+                chat_id, message.get("message_id"), (message.get("from") or {}).get("id"))):
+            return
         if "edited_message" in update and message.get("message_id"):
-            self._ocr_invalidated[(chat_id, message["message_id"])] = time.monotonic()
-            if len(self._ocr_invalidated) > 3000:
-                cutoff = time.monotonic() - 360
-                for key, last_seen in list(self._ocr_invalidated.items()):
-                    if last_seen < cutoff:
-                        del self._ocr_invalidated[key]
+            self._invalidate_ocr(chat_id, message["message_id"])
         if "edited_message" not in update:
             self.store.stat(chat_id, "messages")
         if message.get("new_chat_members"):

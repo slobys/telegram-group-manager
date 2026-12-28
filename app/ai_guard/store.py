@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS ai_cases(id INTEGER PRIMARY KEY,chat_id INTEGER NOT N
  attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,
  UNIQUE(chat_id,message_id));
 CREATE INDEX IF NOT EXISTS ai_cases_group ON ai_cases(chat_id,id);
+CREATE INDEX IF NOT EXISTS ai_cases_member ON ai_cases(chat_id,user_id,fingerprint,created_at) WHERE strike>0;
 CREATE INDEX IF NOT EXISTS ai_cases_due ON ai_cases(stage,next_at);
 CREATE TABLE IF NOT EXISTS ai_memory(id INTEGER PRIMARY KEY,chat_id INTEGER NOT NULL,case_id INTEGER NOT NULL,
  fingerprint TEXT NOT NULL,text TEXT NOT NULL,domains TEXT NOT NULL,image_hash TEXT NOT NULL,perceptual TEXT NOT NULL,
@@ -188,7 +189,7 @@ class Repository:
         now=int(time.time())
         # An existing action/feedback owns this logical message, even after edits.
         previous=self.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND message_id=?",(item['cid'],item['mid'])).fetchone()
-        if previous and (previous['strike'] or previous['status'] in ('corrected','confirmed')):
+        if previous and (previous['strike'] or previous['stage']!='none' or previous['status'] in ('corrected','confirmed','deleted')):
             return dict(previous)
         self.db.execute("""INSERT INTO ai_cases(chat_id,message_id,user_id,version,fingerprint,text,domains,image_hash,perceptual,label,confidence,category,reason,source,status,created_at,updated_at)
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,message_id) DO UPDATE SET version=excluded.version,

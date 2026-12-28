@@ -55,6 +55,15 @@ class Controller:
         person=self.bot.api.call('getChatMember',chat_id=cid,user_id=uid)
         return person if isinstance(person,dict) and person.get('status') in ('member','restricted') else None
 
+    def removed(self, cid, ids):
+        """Retire pending classifications and unexecuted strikes owned by another rule."""
+        marks = ",".join("?" for _ in ids)
+        with self.repo.transaction():
+            self.repo.db.execute(f"DELETE FROM ai_seen WHERE chat_id=? AND message_id IN ({marks})", (cid,*ids))
+            self.repo.db.execute(
+                "UPDATE ai_cases SET stage='none',status='cancelled',strike=0 "
+                f"WHERE chat_id=? AND message_id IN ({marks}) AND stage='delete_wait'", (cid,*ids))
+
     def ingest(self,message,eligible=True):
         if self.closed or message.get('sender_chat') or (message.get('from') or {}).get('is_bot'):
             return
@@ -64,12 +73,20 @@ class Controller:
         config=self.repo.config(cid)
         if not config['enabled']:
             return
+        if not eligible:
+            # A blocked edit also invalidates any classification of the old
+            # text when the original rule could not confirm deletion.
+            self.repo.db.execute("DELETE FROM ai_seen WHERE chat_id=? AND message_id=?", (cid,message['message_id']))
+            return  # The original handler invalidates removed messages.
         item=rules.prepare(message,config['content_chars'])
+        item['observing']=self.bot.store.settings(cid)['observe_only']
+        item['thread']=message.get('message_thread_id',0)
+        item['received']=int(time.time())
         self.repo.seen(cid,item['mid'],uid,item['version'])
-        if not eligible or str(uid) in self.repo.listed(cid,'user_white'):
+        if str(uid) in self.repo.listed(cid,'user_white'):
             return
         previous=self.repo.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND message_id=?",(cid,item['mid'])).fetchone()
-        if previous and (previous['version']==item['version'] or previous['strike']):
+        if previous and (previous['version']==item['version'] or previous['strike'] or previous['stage']!='none'):
             return
         item['revision']=config['revision']; item['expires']=time.monotonic()+120
         timestamp=message.get('edit_date') or message.get('date')
@@ -257,7 +274,8 @@ class Controller:
         self.bot.store.audit(item['cid'],item['mid'],item['uid'],REASON,'observed','ai',
                              rule_key=verdict['category'],match_kind=source)
         if (verdict['label']!='ad' or verdict['confidence']<config['threshold'] or config['observe_only']
-                or self.bot.store.settings(item['cid'])['observe_only'] or case['strike'] or case['status']=='corrected'):
+                or item.get('observing') or self.bot.store.settings(item['cid'])['observe_only']
+                or case['strike'] or case['stage']!='none' or case['status'] in ('corrected','deleted')):
             return
         gate=rules.signals(item,config,self.repo.listed(item['cid'],'domain_black'),self.repo.listed(item['cid'],'domain_white'))
         if not gate.get('local_ad') and not set(gate['signals']) & {'solicitation','commercial','price','custom_pattern'}:
@@ -269,13 +287,40 @@ class Controller:
                 self.repo.update_case(case['id'],status='missing_permissions'); return
         except TelegramAPIError:
             self.repo.update_case(case['id'],status='needs_review'); return
-        ordinal=self.repo.db.execute("SELECT COUNT(*) FROM ai_cases WHERE chat_id=? AND user_id=? AND strike>0 AND status<>'corrected'",(item['cid'],item['uid'])).fetchone()[0]+1
-        minutes=config['mute_minutes'][min(ordinal-1,len(config['mute_minutes'])-1)]
+        same_burst=self._same_burst(item,config,person)
+        ordinal=minutes=0
+        if not same_burst:
+            ordinal=self.repo.db.execute(
+                "SELECT COUNT(*) FROM ai_cases WHERE chat_id=? AND user_id=? AND strike>0 AND status<>'corrected'",
+                (item['cid'],item['uid'])).fetchone()[0]+1
+            minutes=config['mute_minutes'][min(ordinal-1,len(config['mute_minutes'])-1)]
         previous={'member':{k:v for k,v in person.items() if k in ('status','until_date') or k.startswith('can_') and type(v) is bool},
-                  'revision':config['revision'],'bot_owned':False}
+                  'revision':config['revision'],'bot_owned':False,'thread':item['thread'],
+                  'received':item['received'],'delete_only':same_burst}
         self.repo.update_case(case['id'],strike=ordinal,stage='delete_wait',status='pending',
                               until_at=int(time.time())+minutes*60 if minutes else 0,previous=json.dumps(previous))
         self._step(case['id'])
+
+    def _same_burst(self,item,config,person):
+        """Only merge with a pending or still active restriction from this group and topic."""
+        window=self.bot.store.settings(item['cid'])['repeat_window']
+        rows=self.repo.db.execute(
+            "SELECT previous,stage,until_at FROM ai_cases WHERE chat_id=? AND user_id=? "
+            "AND fingerprint=? AND strike>0 AND created_at>=? AND status NOT IN ('corrected','cancelled','unmuted') "
+            "ORDER BY id DESC LIMIT 20",
+            (item['cid'],item['uid'],item['fingerprint'],item['received']-window))
+        for prior in rows:
+            owner=json.loads(prior['previous'])
+            if (owner.get('thread')!=item['thread'] or owner.get('revision')!=config['revision']
+                    or abs(item['received']-owner.get('received',0))>window):
+                continue
+            if prior['stage'] in ('delete_wait','mute_wait'):
+                return True
+            if (owner.get('bot_owned') and person.get('status')=='restricted'
+                    and person.get('can_send_messages') is False
+                    and int(person.get('until_date') or 0)==prior['until_at']):
+                return True
+        return False
 
     def _retry(self,case,stage,exc):
         attempts=case['attempts']+1
@@ -309,9 +354,12 @@ class Controller:
                     if not (case['attempts'] and exc.error_code==400 and 'message to delete not found' in str(exc).lower()): raise
                     result=True
                 if result is not True: raise TelegramAPIError('deleteMessage','request_not_confirmed')
-                self.repo.update_case(case_id,stage='mute_wait',status='deleted',attempts=0,next_at=0)
+                delete_only=previous.get('delete_only',False)
+                self.repo.update_case(case_id,stage='none' if delete_only else 'mute_wait',status='deleted',attempts=0,next_at=0)
+                self.bot.mark_removed(cid, [case['message_id']], by_ai=True)
                 self.bot.store.audit(cid,case['message_id'],uid,REASON,'deleted','ai',rule_key=case['category'],match_kind=case['source'])
                 self.bot.store.stat(cid,'deleted'); self.bot.store.stat(cid,'ai_ads')
+                if delete_only: return
                 stage='mute_wait'; case=self.repo.case(cid,case_id)
                 person=self._member(cid,uid)  # Recheck after deletion and before muting.
                 if not person:
