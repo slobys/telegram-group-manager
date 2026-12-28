@@ -212,6 +212,19 @@ class CleanupTests(unittest.TestCase):
 
 
 class AIOverlapTests(AIGuardFixture):
+    def test_similar_campaign_cleanup_retires_pending_ai_verdicts(self):
+        self.changes(observe_only=False)
+        for key, value in (("anti_flood", True), ("cross_match", "similar"),
+                           ("cross_flood_mode", "enforce"), ("flood_penalty", "mute")):
+            self.store.set(-1001, key, value)
+        for mid, uid in enumerate((2, 3, 2, 3, 4), 1):
+            self.group(LOCAL + " 进群领取专属福利 " + str(mid), mid=mid, uid=uid)
+        self.drain()
+        self.assertEqual([p["message_ids"] for p in self.actions("deleteMessages")], [[1, 2, 3, 4]])
+        self.assertEqual([p["message_id"] for p in self.actions("deleteMessage")], [5])
+        self.assertEqual([p["user_id"] for p in self.actions("restrictChatMember")], [4])
+        self.assertFalse(self.bot.ai.repo.cases(-1001))
+
     def test_later_flood_word_and_auto_mutes_never_shorten_ai_mute(self):
         self.changes(observe_only=False)
         for key,value in (("anti_flood",True), ("flood_cleanup","same"), ("flood_penalty","mute"),

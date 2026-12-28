@@ -1131,5 +1131,11 @@
   "仅触发消息": "Pencetus sahaja",
   "相同内容": "Kandungan sama",
   "整轮刷屏": "Seluruh siri",
-  "只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。": "Hanya mesej ahli yang sama dalam topik dan tempoh yang sama. Kandungan sama disyorkan. Seluruh siri boleh memadam perbualan biasa apabila had kelajuan dilampaui. Banjir media hanya memadam media, peraturan ulangan hanya memadam mesej sepadan."
+  "只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。": "Hanya mesej ahli yang sama dalam topik dan tempoh yang sama. Kandungan sama disyorkan. Seluruh siri boleh memadam perbualan biasa apabila had kelajuan dilampaui. Banjir media hanya memadam media, peraturan ulangan hanya memadam mesej sepadan.",
+  "相似广告": "Iklan serupa",
+  "仅精确匹配": "Padanan tepat sahaja",
+  "广告窗口（秒）": "Tempoh iklan (s)",
+  "广告正文最短长度": "Panjang minimum iklan",
+  "相似度（%）": "Keserupaan (%)",
+  "仅合并有推广特征的近似文案，忽略末尾装饰符号和部分数字尾号。保留价格、账号和链接差异。建议先观察。": "Hanya promosi serupa dikumpulkan. Hiasan dan sesetengah nombor di hujung diabaikan. Harga, akaun dan pautan mesti sepadan. Cuba mod pemerhatian dahulu."
 }

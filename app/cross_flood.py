@@ -3,7 +3,10 @@ import json
 import time
 from collections import OrderedDict
 from hashlib import sha256
+from itertools import islice
 
+from . import similar_ads
+from .flood_penalty import CROSS_KEYS
 from .moderation import normalize
 from .points import MEMBER_COMMANDS as POINT_COMMANDS
 from .economy_commands import MEMBER_COMMANDS as ECONOMY_COMMANDS
@@ -11,13 +14,11 @@ from .economy_commands import MEMBER_COMMANDS as ECONOMY_COMMANDS
 from .i18n import msg as _ui
 
 REASON = _ui("跨账号重复刷屏")
+SIMILAR = _ui("相似广告")
 MEMBER_COMMANDS = POINT_COMMANDS | ECONOMY_COMMANDS | {"help", "rules", "menu", "start"}
-CROSS_KEYS = ("anti_flood", "cross_flood_mode", "cross_flood_limit", "cross_flood_users",
-              "cross_flood_window", "cross_flood_min_chars", "observe_only")
 
 
-def fingerprint(message, minimum):
-    text = normalize(message.get("text") or message.get("caption") or "")
+def _metadata(message):
     media = []
     for kind in ("photo", "video", "animation", "document", "sticker", "voice", "audio", "video_note"):
         value = message.get(kind)
@@ -25,37 +26,97 @@ def fingerprint(message, minimum):
             value = value[-1] if value else None
         if isinstance(value, dict) and value.get("file_unique_id"):
             media.append((kind, value["file_unique_id"]))
-    if not media and len("".join(text.split())) < minimum:
-        return None
     buttons = [[(normalize(b.get("text") or ""), b.get("url") or "", b.get("callback_data") or "")
                 for b in row if isinstance(b, dict)]
                for row in (message.get("reply_markup") or {}).get("inline_keyboard", [])]
     targets = [(e.get("type"), e.get("offset"), e.get("length"), e.get("url"), (e.get("user") or {}).get("id"))
                for e in message.get("entities", message.get("caption_entities", []))
                if e.get("type") in ("text_link", "text_mention")]
+    return media, buttons, targets
+
+
+def _digest(value):
+    return sha256(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()).digest()
+
+
+def fingerprint(message, minimum):
+    return _exact(normalize(message.get("text") or message.get("caption") or ""), minimum, _metadata(message))
+
+
+def _exact(text, minimum, metadata):
+    media, buttons, targets = metadata
+    if not media and len("".join(text.split())) < minimum:
+        return None
     # Simultaneous check-ins/raffle joins are legitimate identical messages.
     # Arguments, media, buttons and hidden targets still receive normal checks.
     if (not media and not buttons and not targets and text.startswith("/") and len(text.split()) == 1
             and text.split("@", 1)[0][1:] in MEMBER_COMMANDS):
         return None
-    value = json.dumps([text, media, buttons, targets], ensure_ascii=False, separators=(",", ":"))
-    return sha256(value.encode("utf-8")).digest()
+    return _digest([text, media, buttons, targets])
 
 
 class CrossAccountGuard:
     def __init__(self, max_records=20000, max_buckets=5000):
         self.records, self.buckets, self.seen = OrderedDict(), {}, OrderedDict()
         self.signatures, self.active = OrderedDict(), {}
+        self.anchors = {}
         self.max_records, self.max_buckets = max_records, max_buckets
 
     def invalidate(self, cid, mid):
         row = self.records.pop((cid, mid), None)
         if row:
-            bucket = self.buckets[row["key"]]
-            bucket.pop(mid, None)
-            if not bucket:
-                del self.buckets[row["key"]]
-                self.active.pop(row["key"], None)
+            for name in ("key", "similar"):
+                if name in row:
+                    self._detach(row, name)
+
+    def _detach(self, row, name):
+        key = row.pop(name)
+        bucket = self.buckets[key]
+        del bucket[row["mid"]]
+        if not bucket:
+            del self.buckets[key]
+            self.active.pop(key, None)
+            if name == "similar":
+                group = self.anchors[key[:-1]]
+                del group[key[-1]]
+                if not group:
+                    del self.anchors[key[:-1]]
+        if "key" not in row and "similar" not in row:
+            self.records.pop((row["cid"], row["mid"]), None)
+
+    def _similar_key(self, scope, candidate, threshold, now, window):
+        hard, digest, sketch = candidate
+        prefix = (*scope, _digest(hard))
+        group = self.anchors.setdefault(prefix, OrderedDict())
+        # Use fixed representatives and stable creation order. Recency of the
+        # last match must not split a recurring variant between two anchors.
+        if digest not in group and sketch is not None:
+            for other in reversed(list(islice(reversed(group), 8))):
+                newest = next(reversed(self.buckets[(*prefix, other)].values()))
+                if now - newest["time"] <= window and similar_ads.close_enough(group[other], sketch, threshold):
+                    digest = other
+                    break
+        group.setdefault(digest, sketch)
+        return (*prefix, digest)
+
+    def _add(self, row, name, key, window):
+        row[name] = key
+        bucket = self.buckets.setdefault(key, OrderedDict())
+        bucket[row["mid"]] = row
+        now = row["time"]
+        while len(bucket) > 100 or now - next(iter(bucket.values()))["time"] > window:
+            self._detach(next(iter(bucket.values())), name)
+
+    def _event(self, row, name, window, settings):
+        key = row.get(name)
+        if key is None:
+            return None
+        bucket = self.buckets[key]
+        active = self.active.get(key, 0) > row["time"]
+        if active or (len(bucket) >= settings["cross_flood_limit"]
+                      and len({r["uid"] for r in bucket.values()}) >= settings["cross_flood_users"]):
+            return {"key": key, "rows": list(bucket.values()), "active": active,
+                    "window": window, "match_kind": SIMILAR if name == "similar" else ""}
 
     def clear(self, cid):
         for chat, mid in list(self.records):
@@ -92,25 +153,28 @@ class CrossAccountGuard:
         if not settings["anti_flood"] or settings["cross_flood_mode"] == "off" or not mid or (cid, mid) in self.seen:
             return None
         self.seen[cid, mid] = now
-        digest = fingerprint(message, settings["cross_flood_min_chars"])
-        if digest is None:
+        text = normalize(message.get("text") or message.get("caption") or "")
+        metadata = _metadata(message)
+        digest = _exact(text, settings["cross_flood_min_chars"], metadata)
+        candidate = (similar_ads.candidate(message, text, settings["cross_sim_min_chars"], metadata)
+                     if settings["cross_match"] == "similar" else None)
+        if digest is None and candidate is None:
             return None
-        key = (cid, message.get("message_thread_id", 0), digest)
-        bucket = self.buckets.get(key, {})
-        for old in list(bucket.values()):
-            if now-old["time"] > settings["cross_flood_window"]:
-                self.invalidate(cid, old["mid"])
-        bucket = self.buckets.setdefault(key, OrderedDict())
-        row = {"key": key, "cid": cid, "mid": mid, "uid": message["from"]["id"], "time": now, "processed": False}
-        bucket[mid] = self.records[cid, mid] = row
-        while len(bucket) > 100:
-            self.invalidate(cid, next(iter(bucket)))
+        scope = (cid, message.get("message_thread_id", 0))
+        row = {"cid": cid, "mid": mid, "uid": message["from"]["id"], "time": now, "processed": False}
+        self.records[cid, mid] = row
+        if digest is not None:
+            self._add(row, "key", (*scope, digest), settings["cross_flood_window"])
+        if candidate:
+            window = settings["cross_sim_window"]
+            key = self._similar_key(scope, candidate, settings["cross_similarity"], now, window)
+            self._add(row, "similar", key, window)
         while len(self.records) > self.max_records or len(self.buckets) > self.max_buckets:
             old_cid, old_mid = next(iter(self.records))
             self.invalidate(old_cid, old_mid)
-        # A previously confirmed wave remains blocked until one quiet window.
-        active = self.active.get(key, 0) > now
-        if active or (len(bucket) >= settings["cross_flood_limit"]
-                      and len({r["uid"] for r in bucket.values()}) >= settings["cross_flood_users"]):
-            return {"key": key, "rows": list(bucket.values()), "active": active}
-        return None
+        exact = self._event(row, "key", settings["cross_flood_window"], settings)
+        similar = self._event(row, "similar", settings["cross_sim_window"], settings)
+        if similar and exact:
+            # Custom windows can overlap without either set containing the other.
+            similar["exact"] = exact
+        return similar or exact

@@ -6,9 +6,11 @@ import re
 PENALTIES = {"none": _ui('仅撤回消息，不处罚'), "warn": _ui('警告'), "mute": _ui('禁言'),
              "kick": _ui('踢出（允许重新加入）'), "ban": _ui('踢出并封禁'), "delete": _ui('仅删除触发消息（沿用累计规则）')}
 CLEANUP = {"trigger": _ui("仅触发消息"), "same": _ui("相同内容"), "wave": _ui("整轮刷屏")}
-FLOOD_SETTINGS = ("flood_penalty", "flood_cleanup", "flood_mute_minutes", "flood_ban_minutes", "warn_limit",
-                  "anti_flood", "cross_flood_mode", "cross_flood_limit", "cross_flood_users",
-                  "cross_flood_window", "cross_flood_min_chars", "observe_only", "auto_mute_enabled")
+CROSS_KEYS = ("anti_flood", "cross_flood_mode", "cross_flood_limit", "cross_flood_users",
+              "cross_flood_window", "cross_flood_min_chars", "observe_only", "cross_match",
+              "cross_sim_window", "cross_sim_min_chars", "cross_similarity")
+FLOOD_SETTINGS = ("flood_penalty", "flood_cleanup", "flood_mute_minutes", "flood_ban_minutes",
+                  "warn_limit", "auto_mute_enabled", *CROSS_KEYS)
 
 
 def result_text(value):

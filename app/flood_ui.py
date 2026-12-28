@@ -1,8 +1,23 @@
 """Preview-confirmed flood policies using the existing private admin controls."""
 from .i18n import msg as _ui, join_text
+from .cross_flood import SIMILAR
 from .flood_penalty import CLEANUP, FLOOD_SETTINGS, PENALTIES, penalty_label
 
 MODES = {"off": _ui('关闭'), "observe": _ui('仅观察'), "enforce": _ui('自动清理')}
+MATCHES = {"exact": _ui("仅精确匹配"), "similar": "＋ " + SIMILAR}
+
+
+def match_hint(settings):
+    hint = _ui("仅合并有推广特征的近似文案，忽略末尾装饰符号和部分数字尾号。保留价格、账号和链接差异。建议先观察。")
+    mode = settings["cross_flood_mode"] if settings["cross_match"] == "similar" else "off"
+    return (SIMILAR + " · " + MODES[mode] + "\n"
+            + _ui("不同账号数") + f" ≥ {settings['cross_flood_users']} · "
+            + _ui("触发条数") + f" ≥ {settings['cross_flood_limit']}\n"
+            + _ui("广告窗口（秒）") + f" {settings['cross_sim_window']} · "
+            + _ui("广告正文最短长度") + f" {settings['cross_sim_min_chars']}\n"
+            + _ui("相似度（%）") + f" ≥ {settings['cross_similarity']}%\n" + hint)
+
+
 CLEANUP_HINT = _ui("只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。")
 
 
@@ -21,8 +36,12 @@ class FloodUI:
     def cross(self, cid):
         s, b = self.bot.store.settings(cid), self.bot._button
         text = (_ui('👥 跨账号重复消息\n模式：{p0} · 主防刷屏{p1}\n规则：同一群/话题 {p2} 秒内，至少{p3}个账号，累计{p4}条相同内容。文字至少{p5}个非空白字符。\n比较完整正文/说明、媒体标识、按钮与隐藏链接，统一大小写/全半角/零宽；不做谐音或语义相似合并。相同媒体也可检测，普通短回复默认不计。无参数成员命令（如/checkin）不计入本项，仍受其他防护。\n命中后清理窗口内缓存的同内容消息，之后继续发送也拦截，安静一个窗口后解除。仅当前触发者按防刷屏处罚，早先作者只撤回、不追罚。\n管理员/机器人豁免，清理前核验身份；每个内容最多缓存100条，仅保存摘要和ID，重启清空。无法读取群历史、无法撤销此前已经执行的签到/兑换。\n默认关闭，先观察；全局观察优先。处罚见「防刷屏 → 惩罚」。', p0=MODES[s['cross_flood_mode']], p1=_ui('开') if s['anti_flood'] else _ui('关'), p2=s['cross_flood_window'], p3=s['cross_flood_users'], p4=s['cross_flood_limit'], p5=s['cross_flood_min_chars']))
+        if s["cross_match"] == "similar":
+            text = match_hint(s) + "\n\n" + _ui("相同内容") + "\n" + text
         kb = [[b(("✅ " if s["cross_flood_mode"] == mode else "")+label, _ui('ad:{p0}:crossmode:{p1}', p0=cid, p1=mode))
                for mode, label in MODES.items()]]
+        kb.append([b(("✅ " if s["cross_match"] == mode else "") + label, f"ad:{cid}:crossmatch:{mode}")
+                   for mode, label in MATCHES.items()])
         kb += [[b(_ui('⚖️ 惩罚'), _ui('v:{p0}:floodpenalty', p0=cid)), b(_ui('🔍 防护记录'), _ui('v:{p0}:audit', p0=cid))],
                [b(_ui('⬅️ 返回防刷屏'), _ui('v:{p0}:flood', p0=cid))]]
         return text, kb
@@ -59,7 +78,7 @@ class FloodUI:
 
     def preview(self, uid, cid, changes, mid=None, draft=None):
         admin = self.bot.admin_ui
-        draft = draft or admin._draft(uid, cid, "flood_config", "crossflood" if "cross_flood_mode" in changes else "floodpenalty",
+        draft = draft or admin._draft(uid, cid, "flood_config", "crossflood" if any(k.startswith("cross_") for k in changes) else "floodpenalty",
                                       {"expected": self.snapshot(cid)})
         draft["op"] = "flood_config"
         draft["values"]["changes"] = changes
@@ -71,8 +90,13 @@ class FloodUI:
                 summaries.extend([cleanup_label(changes), CLEANUP_HINT])
             elif key == "cross_flood_mode":
                 summaries.append(_ui('跨账号重复 → ')+MODES[value])
+            elif key == "cross_match":
+                summaries.append(_ui('跨账号重复 → ') + MATCHES[value])
             else:
                 summaries.append((_ui('封禁时长') if key == "flood_ban_minutes" else _ui('禁言时长'))+_ui(' → {p0}分钟', p0=value)+(_ui('（永久）') if value == 0 else ""))
+        effective = {**draft["values"]["expected"], **changes}
+        if effective.get("cross_match") == "similar" and ("cross_match" in changes or "cross_flood_mode" in changes):
+            summaries.append(match_hint(effective))
         summaries.append(_ui('确认后持续保存；十分钟只限制本次确认。已存在的禁言/封禁期限不会自动更改。'))
         if changes.get("flood_penalty") == "ban":
             summaries.append(_ui('⚠️ Telegram封禁会同时撤销该成员的其他历史消息。'))
@@ -91,6 +115,10 @@ class FloodUI:
             if arg not in MODES:
                 raise ValueError(_ui('未知跨账号检测模式。'))
             changes = {"cross_flood_mode": arg}
+        elif action == "crossmatch":
+            if arg not in MATCHES:
+                raise ValueError(_ui('未知跨账号检测模式。'))
+            changes = {"cross_match": arg}
         else:
             value = int(arg)
             if not (0 if action == "fbantime" else 1) <= value <= 525600:
@@ -103,6 +131,7 @@ class FloodUI:
         cid, values = draft["cid"], draft["values"]
         changes = values["changes"]
         if (changes.get("cross_flood_mode") == "enforce" or "flood_penalty" in changes
+                or changes.get("cross_match") == "similar" and values["expected"]["cross_flood_mode"] == "enforce"
                 or changes.get("flood_cleanup") in ("same", "wave")):
             if not self.bot.bot_can(cid, "can_delete_messages"):
                 raise ValueError(_ui('机器人缺少删除消息权限。'))

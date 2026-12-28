@@ -2,7 +2,7 @@
 from urllib.parse import quote
 
 from .i18n import msg as _ui
-from .flood_ui import cleanup_label, CLEANUP_HINT
+from .flood_ui import cleanup_label, CLEANUP_HINT, match_hint
 from . import promotion
 
 
@@ -495,6 +495,10 @@ class FeatureHelp:
                           flood_trigger=values["flood_limit"]+1,
                           media_trigger=values["media_flood_limit"]+1)
         text = template.format(**values)
+        if topic == "crossflood":
+            text += "\n\n" + match_hint(values)
+            if values["cross_match"] == "exact":
+                text += "\n✅ " + _ui("仅精确匹配")
         if topic in ("flood", "floodmedia", "floodrepeat", "photo", "penalties"):
             text += "\n\n" + _ui("🚦 防刷屏") + " → " + _ui("⚖️ 惩罚") + "\n🧹 " + cleanup_label(values) + "\n" + CLEANUP_HINT
         keyboard = [[self.bot._button(label, data) for label, data in row] for row in links]

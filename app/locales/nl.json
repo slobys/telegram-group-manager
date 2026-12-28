@@ -1131,5 +1131,11 @@
   "仅触发消息": "Alleen aanleiding",
   "相同内容": "Zelfde inhoud",
   "整轮刷屏": "Hele reeks",
-  "只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。": "Alleen berichten van hetzelfde lid in hetzelfde onderwerp en tijdvak. Zelfde inhoud wordt aanbevolen. De hele reeks kan bij te hoge snelheid ook normale berichten wissen. Bij mediaoverlast worden alleen media gewist, bij herhaling alleen overeenkomsten."
+  "只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。": "Alleen berichten van hetzelfde lid in hetzelfde onderwerp en tijdvak. Zelfde inhoud wordt aanbevolen. De hele reeks kan bij te hoge snelheid ook normale berichten wissen. Bij mediaoverlast worden alleen media gewist, bij herhaling alleen overeenkomsten.",
+  "相似广告": "Vergelijkbare advertenties",
+  "仅精确匹配": "Alleen exacte treffers",
+  "广告窗口（秒）": "Advertentievenster (s)",
+  "广告正文最短长度": "Minimale advertentielengte",
+  "相似度（%）": "Gelijkenis (%)",
+  "仅合并有推广特征的近似文案，忽略末尾装饰符号和部分数字尾号。保留价格、账号和链接差异。建议先观察。": "Alleen vergelijkbare reclame wordt gegroepeerd. Versieringen en sommige eindcijfers tellen niet mee. Prijzen, accounts en links moeten overeenkomen. Begin met observeren."
 }

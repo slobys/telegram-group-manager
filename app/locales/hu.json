@@ -1131,5 +1131,11 @@
   "仅触发消息": "Csak a kiváltó",
   "相同内容": "Azonos tartalom",
   "整轮刷屏": "Teljes sorozat",
-  "只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。": "Csak az adott tag azonos témában és időablakban írt üzenetei. Azonos tartalom javasolt. Túl gyors küldéskor a teljes sorozattal normál üzenetek is törlődhetnek. Médiaáradatnál csak média, ismétlésnél csak egyező tartalom törlődik."
+  "只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。": "Csak az adott tag azonos témában és időablakban írt üzenetei. Azonos tartalom javasolt. Túl gyors küldéskor a teljes sorozattal normál üzenetek is törlődhetnek. Médiaáradatnál csak média, ismétlésnél csak egyező tartalom törlődik.",
+  "相似广告": "Hasonló hirdetések",
+  "仅精确匹配": "Csak pontos egyezés",
+  "广告窗口（秒）": "Hirdetési időablak (mp)",
+  "广告正文最短长度": "Min. hirdetéshossz",
+  "相似度（%）": "Hasonlóság (%)",
+  "仅合并有推广特征的近似文案，忽略末尾装饰符号和部分数字尾号。保留价格、账号和链接差异。建议先观察。": "Csak a hasonló reklámok kerülnek egy csoportba. A díszítések és egyes záró számok nem számítanak. Az áraknak, fiókoknak és linkeknek egyezniük kell. Először próbáld ki a megfigyelést."
 }

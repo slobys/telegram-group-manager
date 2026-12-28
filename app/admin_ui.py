@@ -15,6 +15,7 @@ from .word_library import parse_import, IMPORT_BYTES, describe_hit
 from .membership import is_current_member
 from .ocr import OCR_MODES, OCR_SETUP_HINT
 from .flood_penalty import PENALTIES
+from .cross_flood import SIMILAR
 from . import promotion
 
 
@@ -450,7 +451,8 @@ class AdminUI:
                     lines.append(_ui('  规则：{p0}', p0=rule) + (_ui(' · 分类：{p0}', p0=pack) if pack else _ui(' · 自定义')))
                 if row.get("match_kind"):
                     from .variants import kind_text
-                    lines.append(_ui('  识别：')+kind_text(row["match_kind"]))
+                    kind = SIMILAR if row["match_kind"] == SIMILAR else kind_text(row["match_kind"])
+                    lines.append(_ui('  识别：')+kind)
                 if row.get("penalty"):
                     from .flood_penalty import result_text
                     lines.append(_ui('  处罚：')+PENALTIES.get(row["penalty"], row["penalty"])+" · "+result_text(row["penalty_result"]))
@@ -499,10 +501,11 @@ class AdminUI:
                     raise ValueError(_ui('确认已失效，请重新打开操作。'))
                 self.cancel(uid)  # One attempt; never retry an uncertain Telegram side effect.
                 result = self.commit(uid, draft)
-                if draft["op"] == "flood_config" and "flood_cleanup" in draft["values"]["changes"]:
+                if draft["op"] == "flood_config" and (draft["page"] == "crossflood"
+                        or "flood_cleanup" in draft["values"]["changes"]):
                     bot.answer(qid, _ui('✅ 操作完成'))
                     bot.log(cid, _ui('按钮操作 {p0}', p0=draft['op']), actor=uid)
-                    return bot._private_view(uid, cid, "floodpenalty", mid, verified_admin=True)
+                    return bot._private_view(uid, cid, draft["page"], mid, verified_admin=True)
                 if draft["op"] == "promotion":
                     bot.answer(qid, _ui('✅ 操作完成'))
                     bot.log(cid, _ui('按钮操作 {p0}', p0=draft['op']), actor=uid)
@@ -531,7 +534,7 @@ class AdminUI:
                 return self._prompt(uid, draft)
             if action in ("pack", "packmode", "packpreset", "packpage", "pexclude", "wordexport", "variantmode", "variantpreset"):
                 return bot.word_ui.callback(uid, cid, action, arg, mid, qid)
-            if action in ("fpenalty", "fcleanup", "crossmode", "fmutetime", "fbantime"):
+            if action in ("fpenalty", "fcleanup", "crossmode", "crossmatch", "fmutetime", "fbantime"):
                 return bot.flood_ui.callback(uid, cid, action, arg, mid, qid)
             if action == "word":
                 self.word_choice(uid, cid, arg)

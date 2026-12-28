@@ -1131,5 +1131,11 @@
   "仅触发消息": "Solo il messaggio scatenante",
   "相同内容": "Stesso contenuto",
   "整轮刷屏": "Tutta la serie",
-  "只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。": "Solo i messaggi dello stesso membro, argomento e intervallo. Si consiglia Stesso contenuto. La serie completa può includere messaggi normali in caso di frequenza eccessiva. Per i media si eliminano solo i media, per le ripetizioni solo i duplicati."
+  "只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。": "Solo i messaggi dello stesso membro, argomento e intervallo. Si consiglia Stesso contenuto. La serie completa può includere messaggi normali in caso di frequenza eccessiva. Per i media si eliminano solo i media, per le ripetizioni solo i duplicati.",
+  "相似广告": "Annunci simili",
+  "仅精确匹配": "Solo corrispondenze esatte",
+  "广告窗口（秒）": "Intervallo annunci (s)",
+  "广告正文最短长度": "Lunghezza minima annuncio",
+  "相似度（%）": "Somiglianza (%)",
+  "仅合并有推广特征的近似文案，忽略末尾装饰符号和部分数字尾号。保留价格、账号和链接差异。建议先观察。": "Si raggruppano solo promozioni simili. Si ignorano i simboli decorativi e alcuni numeri finali. Prezzi, account e link devono coincidere. Inizia con la sola osservazione."
 }

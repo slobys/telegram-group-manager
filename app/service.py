@@ -126,6 +126,18 @@ PAGE_NUMBERS = {
              ("raid_duration", _ui('保护时长（分钟）'), 1)),
     "welcome": (("welcome_limit", _ui('每分钟欢迎上限'), 1),),
 }
+SIMILAR_NUMBERS = (("cross_sim_window", _ui("广告窗口（秒）"), 5),
+                   ("cross_sim_min_chars", _ui("广告正文最短长度"), 1),
+                   ("cross_similarity", _ui("相似度（%）"), 1))
+
+
+def number_controls(page, settings):
+    controls = PAGE_NUMBERS.get(page, ())
+    if page == "crossflood" and settings["cross_match"] == "similar":
+        return controls + SIMILAR_NUMBERS
+    return controls
+
+
 WORD_OPERATIONS = {"add", "del", "except", "unexcept", "test"}
 FLOOD_REASONS = frozenset((_ui('短时刷屏'), _ui('重复刷屏'), _ui('媒体刷屏'), CROSS_REASON))
 
@@ -322,7 +334,7 @@ class GroupBot:
                 row.append(self._button(
                     _ui('{p0} {p1}', p0=state, p1=label), _ui('t:{p0}:{p1}:{p2}', p0=chat_id, p1=key, p2=page)))
             keyboard.append(row)
-        for name, label, step in PAGE_NUMBERS.get(page, ()):
+        for name, label, step in number_controls(page, conf):
             keyboard.append([
                 self._button(_ui('➖ {p0}', p0=label), _ui('n:{p0}:{p1}:-{p2}:{p3}', p0=chat_id, p1=name, p2=step, p3=page)),
                 self._button(_ui('{p0} ➕', p0=conf[name]), _ui('n:{p0}:{p1}:+{p2}:{p3}', p0=chat_id, p1=name, p2=step, p3=page)),
@@ -1009,7 +1021,7 @@ class GroupBot:
             if len(parts) != 5:
                 return self.answer(qid, _ui('数字设置按钮参数无效'), alert=True)
             key, raw_delta, origin = parts[2], parts[3], parts[4]
-            controls = PAGE_NUMBERS.get(origin, ())
+            controls = number_controls(origin, self.store.settings(chat_id))
             steps = {name: step for name, _label, step in controls}
             if key not in NUMBER_LIMITS or key not in steps:
                 return self.answer(qid, _ui('没有此数字设置项'), alert=True)
@@ -1025,6 +1037,8 @@ class GroupBot:
             if not low <= proposed <= high:
                 return self.answer(qid, _ui('范围必须在 {p0}–{p1} 之间', p0=low, p1=high), alert=True)
             self.store.set(chat_id, key, proposed)
+            if origin == "crossflood":
+                self.cross_guard.clear(chat_id)
             self.answer(qid, _ui('✅ {p0} = {p1}', p0=key, p1=proposed))
             updated = self._private_view(
                 user_id, chat_id, origin, message.get("message_id"),
@@ -1328,9 +1342,24 @@ class GroupBot:
     def _prepare_cross_flood(self, event, settings, current):
         if event is None:
             return None
+        people = {}
+        exact = event.get("exact")
+        primary = self._validate_wave(event, settings, current, people)
+        if not exact:
+            return primary
+        secondary = self._validate_wave(exact, settings, current, people)
+        if not primary or not secondary:
+            return primary or secondary
+        # Share the membership lookup, delete the trigger once and keep the
+        # exact-only history eligible even when its window is longer.
+        merged = {r["mid"]: r for r in secondary["rows"] + primary["rows"]}
+        primary["rows"] = sorted(merged.values(), key=lambda r: (r["time"], r["mid"]))
+        return primary
+
+    def _validate_wave(self, event, settings, current, people):
         cid = current["chat"]["id"]
         rows = [r for r in event["rows"] if not r["processed"]] if event["active"] else event["rows"]
-        people, valid = {}, []
+        valid = []
         for row in rows:
             uid = row["uid"]
             if uid not in people:
@@ -1351,7 +1380,7 @@ class GroupBot:
                 or len({r["uid"] for r in valid}) < settings["cross_flood_users"]):
             return None
         event["rows"], event["people"] = valid, people
-        self.cross_guard.activate(event, settings["cross_flood_window"])
+        self.cross_guard.activate(event, event["window"])
         return event
 
     def _invalidate_ocr(self, cid, mid):
@@ -1383,17 +1412,22 @@ class GroupBot:
                 except TelegramAPIError:
                     people[uid] = None
             person = people[uid]
-            if not isinstance(person, dict) or person.get("status") not in {"member", "restricted", "left", "kicked"}:
+            if (not isinstance(person, dict) or person.get("status") not in {"member", "restricted", "left", "kicked"}
+                    or (person.get("user") or {}).get("is_bot")):
                 continue
             rows.append(row)
-        if not rows or not self.bot_can(cid, "can_delete_messages"):
-            return
+        for start in range(0, len(rows), 100):
+            if not self.bot_can(cid, "can_delete_messages"):
+                return
+            self._submit_cross_batch(cid, rows[start:start+100], event["match_kind"])
+
+    def _submit_cross_batch(self, cid, rows, match_kind):
         success = self.api.safe("deleteMessages", chat_id=cid, message_ids=[r["mid"] for r in rows]) is True
         for row in rows:
             # Telegram skips absent IDs in bulk deletion; distinguish request
             # success from a confirmed individual deletion and don't punish.
             self.store.audit(cid, row["mid"], row["uid"], CROSS_REASON,
-                             "cleared" if success else "failed")
+                             "cleared" if success else "failed", match_kind=match_kind)
         if success:
             self.mark_removed(cid, [r["mid"] for r in rows])
             self.store.stat(cid, "cross_cleanup_requested", len(rows))
@@ -1452,7 +1486,8 @@ class GroupBot:
                           is_edit=is_edit)
         if cross:
             if settings["observe_only"] or settings["cross_flood_mode"] == "observe":
-                self.store.audit(chat_id, message["message_id"], user_id, CROSS_REASON, "observed")
+                self.store.audit(chat_id, message["message_id"], user_id, CROSS_REASON, "observed",
+                                 match_kind=cross["match_kind"])
                 for row in cross["rows"]:
                     self.cross_guard.mark_processed(chat_id, row["mid"])
             else:
@@ -1493,6 +1528,8 @@ class GroupBot:
                        "match_kind": word_hit.get("match_kind", "")} if word_hit else {}
             if promotion_hit:
                 details = {"rule_key": promotion.RULES[promotion_hit["rule"]], "pack_id": "promotion"}
+            if reason == CROSS_REASON:
+                details = {"match_kind": cross["match_kind"]}
             if (settings["observe_only"] or word_hit and word_hit["observe"]
                     or promotion_hit and promotion_hit["observe"]
                     or reason == CROSS_REASON and settings["cross_flood_mode"] == "observe"):

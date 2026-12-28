@@ -8,11 +8,14 @@ from unittest.mock import patch
 from contextlib import closing
 
 from app.api import TelegramAPIError
-from app.cross_flood import CrossAccountGuard, REASON, fingerprint
+from app.cross_flood import CrossAccountGuard, REASON, SIMILAR, fingerprint
 from app.flood_penalty import apply_penalty
 from app.service import GroupBot
 from app.store import DEFAULTS, Store
 from tests.test_service import FakeTelegramAPI
+
+AD = "限时优惠，进群领取活动福利，联系 @ExampleBot"
+TAILS = (" 102", "＃９３８", " ⭐", " 476🔥", "!!!")
 
 
 def message(uid, mid, text="这是重复推广消息请联系我", cid=-1001, **extra):
@@ -116,6 +119,120 @@ class CrossGuardTests(unittest.TestCase):
         self.assertLessEqual(len(guard.seen), 41)
 
 
+class SimilarGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.guard = CrossAccountGuard()
+        self.conf = {**DEFAULTS, "cross_flood_mode": "enforce", "cross_match": "similar"}
+
+    def post(self, mid, text, tick=1, uid=None, **extra):
+        return self.guard.check(message(uid or mid + 1, mid, text, **extra), self.conf, now=tick)
+
+    def test_old_groups_exact_by_default_and_separate_minimums(self):
+        self.assertEqual(DEFAULTS["cross_match"], "exact")
+        self.conf["cross_match"] = "exact"
+        for mid, tail in enumerate(TAILS, 1):
+            self.assertIsNone(self.post(mid, AD + tail))
+        self.conf.update(cross_match="similar", cross_flood_min_chars=100)
+        for mid, tail in enumerate(TAILS, 6):
+            event = self.post(mid, AD + tail)
+        self.assertEqual([r["mid"] for r in event["rows"]], [6, 7, 8, 9, 10])
+        self.assertEqual(event["window"], 120)
+        self.assertEqual(event["match_kind"], SIMILAR)
+        self.assertNotIn("examplebot", repr(vars(self.guard)).lower())
+        self.assertNotIn("领取活动", repr(vars(self.guard)))
+
+    def test_same_group_topic_window_and_distinct_senders(self):
+        for mid in range(1, 7):
+            self.assertIsNone(self.post(mid, AD + f" {mid}", uid=2+mid%2))
+        self.assertIsNone(self.post(7, AD, message_thread_id=77))
+        self.assertIsNone(self.post(8, AD, cid=-1002))
+        self.assertIsNone(self.post(1, AD))
+        event = self.post(9, AD, tick=121)
+        self.assertEqual(len(event["rows"]), 7)
+        self.guard.activate(event, event["window"], now=121)
+        self.assertTrue(self.post(10, AD + "🔥", tick=225)["active"])
+        self.assertIsNone(self.post(11, AD + "⭐", tick=346))
+        self.assertIsNone(self.post(12, AD + "⭐", tick=347))
+        self.conf["cross_similarity"] = 99
+        self.assertIsNone(self.post(13, AD + "!", tick=348))
+        self.assertEqual(len(self.guard.records), 1)
+
+    def test_small_edits_threshold_and_fixed_representative(self):
+        original = "限时优惠进群领取活动福利天天惊喜欢迎联系我"
+        near = original.replace("天天", "每日")
+        distant = near.replace("惊喜", "好礼")
+        for mid, text in enumerate((original, near, distant, near, original), 1):
+            self.assertIsNone(self.post(mid, text))
+        self.assertEqual([r["mid"] for r in self.post(6, near)["rows"]], [1, 2, 4, 5, 6])
+        self.conf["cross_similarity"] = 100
+        for mid, text in enumerate((original, near, original, near, original), 10):
+            self.assertIsNone(self.post(mid, text))
+        self.assertIsNone(self.post(15, original+"#456"))
+        self.assertEqual(self.post(16, original+"１２３")["match_kind"], SIMILAR)
+
+    def test_no_fuzzy_match_for_discussions_warnings_values_and_short_text(self):
+        for pattern in (
+                "谢谢大家分享配置，已成功连接节点 {}", "OpenWrt 版本 24.10.{}", "请问机场限时优惠进群领取活动福利 {}",
+                "进群领福利 {}", "这是一个技术交流群，欢迎大家分享经验 {}", "警惕诈骗！" + AD + " {}",
+                "免费开源的GitHub项目请联系我 {}", "免费分享OpenWrt固件 https://github.com/demo/project {}",
+                "这个项目支持立即购买功能 方式一 {}", AD + " 月付 {}", AD + " 年付 {}",
+                "有人发" + AD + " {}", "这是广告样本 " + AD + " {}", AD + " 是真的吗？{}",
+                AD + " 订单编号 {}", AD + " 端口 80{}", AD + " 版本 24.{}", AD + " IP 192.168.0.{}",
+                AD + " 月付 {} 元", AD + " 今日售价 {}", AD + " 价格 12.{}", AD + " 折扣 {}%",
+                AD + "{}", AD + " https://example.com/{}", AD + " https://example.com/?id={}",
+                "请联系我进群领取活动福利 " + "甲"*300 + "{}号店", "https://github.com/group/project/issues/{}"):
+            with self.subTest(pattern=pattern):
+                self.guard = CrossAccountGuard()
+                for mid in range(1, 7):
+                    self.assertIsNone(self.post(mid, pattern.format(mid)))
+
+    def test_active_wave_cannot_swallow_a_warning_or_question(self):
+        for mid, tail in enumerate(TAILS, 1):
+            event = self.post(mid, AD + tail)
+        self.guard.activate(event, 120, now=1)
+        for mid, text in enumerate(("别信"+AD, "请问"+AD, "举报"+AD, AD+"吗？", AD+"123", AD+"？"), 6):
+            self.assertIsNone(self.post(mid, text))
+        self.assertIsNone(self.post(12, AD+"!!!", quote={"text": "example"}))
+        self.assertIsNone(self.post(13, AD+" 876", reply_to_message={"message_id": 1}))
+
+    def test_energy_rental_campaign_and_long_ad_require_complete_core(self):
+        energy = ("⚡ 转 USDT 别再烧 TRX！旺旺租波场能量，65K 能量 1 小时约 1.98 TRX，每笔省约 4.5 TRX。"
+                  "🎁 每天免费 1 次：转 0.01 TRX 领 131K 能量。另售 eSIM 只要 20.9 USDT 👉 @TRXGO_APP")
+        for mid, tail in enumerate(TAILS, 1):
+            event = self.post(mid, energy + tail)
+        self.assertEqual(event["match_kind"], SIMILAR)
+        self.assertIsNone(self.post(6, energy.replace("1.98", "2.01") + " 991"))
+        for mid, char in enumerate("甲乙丙丁戊", 7):
+            self.assertIsNone(self.post(mid, "限时优惠进群领取" + "新款"*200 + char + "福利"))
+        for mid in range(12, 16):
+            event = self.post(mid, "限时优惠进群领取" + "新款"*200 + "甲福利" + str(mid))
+        self.assertEqual([r["mid"] for r in event["rows"]], [7, 12, 13, 14, 15])
+
+    def test_media_hidden_urls_and_buttons_must_match(self):
+        for mid in range(1, 7):
+            for idx, fields in enumerate((
+                    {"photo": [{"file_unique_id": str(mid)}]},
+                    {"caption_entities": [{"type": "text_link", "url": f"https://example.org/{mid}",
+                                           "offset": 0, "length": 2}]},
+                    {"reply_markup": {"inline_keyboard": [[{"text": "点击", "url": f"https://a.example/{mid}"}]]}})):
+                self.assertIsNone(self.post(idx*10+mid, "", caption=AD + f" {mid}", **fields))
+        for mid, tail in enumerate(TAILS, 30):
+            event = self.post(mid, "", caption=AD+tail, photo=[{"file_unique_id": "same"}])
+        self.assertEqual([r["mid"] for r in event["rows"]], list(range(30, 35)))
+
+    def test_bounded_indices_and_per_bucket_caps(self):
+        for mid in range(1, 130):
+            event = self.post(mid, AD+f" {mid}")
+        self.assertEqual(len(event["rows"]), 100)
+        self.guard = CrossAccountGuard(max_records=12, max_buckets=10)
+        for mid in range(1, 250):
+            self.post(mid, AD + f" 月付{mid}元")
+        self.assertLessEqual(len(self.guard.buckets), 10)
+        self.assertLessEqual(sum(map(len, self.guard.anchors.values())), 10)
+        self.guard.clear(-1001)
+        self.assertFalse(self.guard.records or self.guard.buckets or self.guard.anchors or self.guard.active)
+
+
 class CrossFlowTests(unittest.TestCase):
     def setUp(self):
         self.store = Store()
@@ -156,6 +273,111 @@ class CrossFlowTests(unittest.TestCase):
 
     def page(self):
         return [p for m, p in self.api.calls if m in ("sendMessage", "editMessageText")][-1]
+
+    def similar_wave(self, start=1):
+        for mid, (uid, tail) in enumerate(zip((2, 3, 2, 3, 4), TAILS), start):
+            self.group(uid, mid, AD + tail)
+
+    def test_similar_multi_account_cleanup_skips_chat_and_never_repeats_penalty(self):
+        self.store.set(-1001, "cross_flood_mode", "enforce")
+        self.store.set(-1001, "cross_match", "similar")
+        self.store.set(-1001, "flood_penalty", "mute")
+        self.group(2, 21, "OpenWrt 版本 23.05")
+        self.group(1, 22, AD + " 111")
+        self.group(2, 23, AD + " 112")
+        self.group(2, 23, "正常聊天", edit=True)
+        self.group(5, 24, "警惕诈骗：" + AD)
+        self.similar_wave()
+        self.group(4, 5, AD + "!!!")
+        self.assertEqual([p["message_id"] for p in self.calls("deleteMessage")], [5])
+        self.assertEqual([p["message_ids"] for p in self.calls("deleteMessages")], [[1, 2, 3, 4]])
+        self.assertEqual([p["user_id"] for p in self.calls("restrictChatMember")], [4])
+        self.assertEqual({r["match_kind"] for r in self.store.audit_page(-1001)[0]}, {SIMILAR})
+        self.click("v:-1001:audit")
+        self.assertIn("识别：相似广告", self.page()["text"])
+        self.group(6, 6, AD + " 101")
+        self.assertEqual(len(self.calls("deleteMessages")), 1)
+        self.assertEqual([p["message_id"] for p in self.calls("deleteMessage")], [5, 6])
+
+    def test_similar_observation_and_global_observation_only_log(self):
+        self.store.set(-1001, "cross_match", "similar")
+        for start, mode, observe in ((1, "observe", False), (10, "enforce", True)):
+            self.store.set(-1001, "cross_flood_mode", mode)
+            self.store.set(-1001, "observe_only", observe)
+            self.similar_wave(start)
+            item = self.store.audit_page(-1001)[0][0]
+            self.assertEqual((item["outcome"], item["match_kind"]), ("observed", SIMILAR))
+        self.assertFalse(self.calls("deleteMessage") or self.calls("deleteMessages") or self.calls("restrictChatMember"))
+
+    def test_overlap_with_shorter_ad_window_cleans_both_sets_once(self):
+        self.store.set(-1001, "cross_match", "similar")
+        self.store.set(-1001, "cross_flood_mode", "enforce")
+        self.store.set(-1001, "cross_sim_window", 5)
+        self.store.set(-1001, "flood_penalty", "mute")
+        with patch("app.cross_flood.time.monotonic", return_value=100):
+            self.group(2, 1, AD)
+            self.group(3, 2, AD)
+        with patch("app.cross_flood.time.monotonic", return_value=110):
+            self.group(2, 3, AD+" 123")
+            self.group(3, 4, AD+" 456")
+            self.group(2, 5, AD)
+            self.group(3, 6, AD)
+            self.assertFalse(self.calls("deleteMessage"))
+            self.group(4, 7, AD)
+        self.assertEqual([p["message_id"] for p in self.calls("deleteMessage")], [7])
+        self.assertEqual([p["message_ids"] for p in self.calls("deleteMessages")], [[1, 2, 3, 4, 5, 6]])
+        self.assertEqual([p["user_id"] for p in self.calls("restrictChatMember")], [4])
+
+    def test_similar_rechecks_admin_before_cleanup_and_counts_only_remaining_people(self):
+        self.store.set(-1001, "cross_match", "similar")
+        self.store.set(-1001, "cross_flood_mode", "enforce")
+        original = self.api.call
+        def status(method, **kw):
+            if method == "getChatMember" and kw.get("user_id") == 3:
+                return {"status": "administrator"}
+            return original(method, **kw)
+        with patch.object(self.api, "call", side_effect=status):
+            self.similar_wave()
+            self.assertFalse(self.calls("deleteMessages") or self.calls("deleteMessage"))
+            self.group(5, 6, AD + " 666")
+            self.group(6, 7, AD + " 777")
+        self.assertEqual([p["message_ids"] for p in self.calls("deleteMessages")], [[1, 3, 5, 6]])
+
+    def test_similar_failed_bulk_retries_only_unprocessed_rows(self):
+        self.store.set(-1001, "cross_match", "similar")
+        self.store.set(-1001, "cross_flood_mode", "enforce")
+        original = self.api.safe
+        def safe(method, **kw):
+            return None if method == "deleteMessages" else original(method, **kw)
+        with patch.object(self.api, "safe", side_effect=safe):
+            self.similar_wave()
+        self.group(2, 1, "已编辑", edit=True)
+        self.group(9, 6, AD + " 991")
+        self.assertEqual(self.calls("deleteMessages")[0]["message_ids"], [2, 3, 4])
+
+    def test_similar_controls_confirmation_settings_and_revert(self):
+        self.click("ad:-1001:crossmatch:similar")
+        self.assertIn("相似广告", self.page()["text"])
+        self.assertEqual(self.store.settings(-1001)["cross_match"], "exact")
+        self.store.set(-1001, "cross_similarity", 91)
+        self.confirm()
+        self.assertEqual(self.store.settings(-1001)["cross_match"], "exact")
+        self.click("ad:-1001:crossmatch:similar")
+        self.confirm()
+        self.assertIn("91%", self.page()["text"])
+        self.assertEqual(self.store.settings(-1002)["cross_match"], "exact")
+        self.click("n:-1001:cross_similarity:+1:crossflood")
+        self.assertIn("92%", self.page()["text"])
+        self.click("fh:-1001:crossflood")
+        self.assertIn("数字尾号", self.page()["text"])
+        self.click("ad:-1001:crossmatch:exact")
+        self.confirm()
+        self.click("n:-1001:cross_similarity:+1:crossflood")
+        self.assertEqual(self.store.settings(-1001)["cross_similarity"], 92)
+        for key, value in (("cross_match", "unknown"), ("cross_similarity", 89),
+                           ("cross_sim_min_chars", 11), ("cross_sim_window", 301)):
+            with self.assertRaises(ValueError):
+                self.store.set(-1001, key, value)
 
     def test_wave_clears_backlog_and_only_penalizes_current_sender(self):
         self.store.set(-1001, "cross_flood_mode", "enforce")

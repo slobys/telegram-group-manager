@@ -55,6 +55,10 @@ DEFAULTS = {
     "cross_flood_users": 3,
     "cross_flood_window": 60,
     "cross_flood_min_chars": 8,
+    "cross_match": "exact",
+    "cross_sim_window": 120,
+    "cross_sim_min_chars": 12,
+    "cross_similarity": 90,
     "flood_notice_seconds": 0,
     "media_flood_limit": 5,
     "media_flood_window": 20,
@@ -104,6 +108,9 @@ NUMBER_LIMITS = {
     "cross_flood_users": (2, 30),
     "cross_flood_window": (5, 300),
     "cross_flood_min_chars": (2, 200),
+    "cross_sim_window": (5, 300),
+    "cross_sim_min_chars": (12, 200),
+    "cross_similarity": (90, 100),
     "verify_timeout": (60, 1800),
     "verify_attempt_limit": (1, 5),
     "repeat_photo_limit": (2, 10),
@@ -455,6 +462,8 @@ class Store:
             raise ValueError(_ui('未知防刷屏设置。'))
         if name == "cross_flood_mode" and value not in ("off", "observe", "enforce"):
             raise ValueError(_ui('跨账号检测模式只能为 off、observe、enforce'))
+        if name == "cross_match" and value not in ("exact", "similar"):
+            raise ValueError(_ui('未知跨账号检测模式。'))
         if name == "promotion_mode" and value not in ("off", "observe", "enforce"):
             raise ValueError(_ui('未知设置'))
         if name == "word_notice_seconds" and (

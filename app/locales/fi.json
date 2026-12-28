@@ -1131,5 +1131,11 @@
   "仅触发消息": "Vain laukaisin",
   "相同内容": "Sama sisältö",
   "整轮刷屏": "Koko sarja",
-  "只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。": "Vain saman jäsenen viestit samassa aiheessa ja aikaikkunassa. Suositus on sama sisältö. Liian nopeassa sarjassa voi poistua myös tavallisia viestejä. Mediatulvassa poistetaan vain media, toistosäännöillä vain kaksoiskappaleet."
+  "只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。": "Vain saman jäsenen viestit samassa aiheessa ja aikaikkunassa. Suositus on sama sisältö. Liian nopeassa sarjassa voi poistua myös tavallisia viestejä. Mediatulvassa poistetaan vain media, toistosäännöillä vain kaksoiskappaleet.",
+  "相似广告": "Samankaltaiset mainokset",
+  "仅精确匹配": "Vain tarkat osumat",
+  "广告窗口（秒）": "Mainosten aikaväli (s)",
+  "广告正文最短长度": "Mainoksen vähimmäispituus",
+  "相似度（%）": "Samankaltaisuus (%)",
+  "仅合并有推广特征的近似文案，忽略末尾装饰符号和部分数字尾号。保留价格、账号和链接差异。建议先观察。": "Vain samankaltaiset mainokset ryhmitellään. Koristeet ja osa lopun numeroista ohitetaan. Hintojen, tilien ja linkkien pitää täsmätä. Kokeile ensin seurantaa."
 }

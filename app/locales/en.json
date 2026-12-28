@@ -1140,5 +1140,11 @@
   "仅触发消息": "Trigger only",
   "相同内容": "Matching content",
   "整轮刷屏": "Entire burst",
-  "只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。": "Only earlier posts by this member in this topic and time window are eligible. Matching content is recommended. Entire burst can remove normal chat during a rate spike. Media floods clear only media. Repeat rules clear only matching posts."
+  "只回删同一成员在同一话题和检测窗口内的消息。建议选「相同内容」。选「整轮刷屏」时，超速可能连正常聊天一起删除，媒体连发只回删媒体。重复规则只清理相同内容。": "Only earlier posts by this member in this topic and time window are eligible. Matching content is recommended. Entire burst can remove normal chat during a rate spike. Media floods clear only media. Repeat rules clear only matching posts.",
+  "相似广告": "Similar ads",
+  "仅精确匹配": "Exact only",
+  "广告窗口（秒）": "Ad window (s)",
+  "广告正文最短长度": "Minimum ad length",
+  "相似度（%）": "Similarity (%)",
+  "仅合并有推广特征的近似文案，忽略末尾装饰符号和部分数字尾号。保留价格、账号和链接差异。建议先观察。": "Only similar promotions are grouped. Decorations and some trailing numbers are ignored. Prices, accounts and links must match. Try observation first."
 }
