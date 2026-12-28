@@ -1181,5 +1181,12 @@
   "普通刷屏": "Üzenetáradat",
   "协同广告": "Összehangolt reklám",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Bármely bekapcsolt szabály elég. Összehangolt reklámként csak olyan hasonló üzenetek számítanak, amelyek mindegyike egyértelműen reklámoz. A mód és a büntetések közösek.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Szabályonként mind a fiókok, mind az üzenetek küszöbét el kell érni ugyanabban a csoporttémában. A megfigyelés csak naplóz. Az automatikus törlés először a kiváltó üzenetet, siker esetén az időablakon belüli másolatokat törli. Újraindításkor vagy beállításmódosításkor a számlálók nullázódnak."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Szabályonként mind a fiókok, mind az üzenetek küszöbét el kell érni ugyanabban a csoporttémában. A megfigyelés csak naplóz. Az automatikus törlés először a kiváltó üzenetet, siker esetén az időablakon belüli másolatokat törli. Újraindításkor vagy beállításmódosításkor a számlálók nullázódnak.",
+  "广告模板识别": "Hirdetésminták felismerése",
+  "忽略不同价格": "Árkülönbségek kihagyása",
+  "忽略不同的 @用户名": "Eltérő @nevek kihagyása",
+  "忽略不同链接": "Eltérő linkek kihagyása",
+  "忽略电话、邮箱和社交账号": "Telefon, e-mail és közösségi fiók kihagyása",
+  "忽略随机尾号和符号": "Véletlen záró számok és jelek kihagyása",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Kapcsold be az összehangolt hirdetéseket. Legalább két eltérő elérhetőség- vagy linkkombináció és üzenetenként egyértelmű reklámfelhívás szükséges. Kezdd megfigyeléssel és tartsd meg az árkülönbségeket."
 }

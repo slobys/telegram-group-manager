@@ -1181,5 +1181,12 @@
   "普通刷屏": "Messaggi ripetuti",
   "协同广告": "Annunci coordinati",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Basta una delle regole attive. Gli annunci coordinati includono solo messaggi simili con chiari segnali promozionali in ciascuno. Modalità e sanzioni sono comuni.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Ogni regola richiede entrambe le soglie di account e messaggi nello stesso gruppo e argomento. L’osservazione registra soltanto. La pulizia automatica elimina prima il messaggio che attiva la regola e, se riesce, le copie nell’intervallo. Il conteggio si azzera al riavvio o alla modifica delle impostazioni."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Ogni regola richiede entrambe le soglie di account e messaggi nello stesso gruppo e argomento. L’osservazione registra soltanto. La pulizia automatica elimina prima il messaggio che attiva la regola e, se riesce, le copie nell’intervallo. Il conteggio si azzera al riavvio o alla modifica delle impostazioni.",
+  "广告模板识别": "Rileva modelli pubblicitari",
+  "忽略不同价格": "Ignora differenze di prezzo",
+  "忽略不同的 @用户名": "Ignora @utenti diversi",
+  "忽略不同链接": "Ignora link diversi",
+  "忽略电话、邮箱和社交账号": "Ignora telefoni, email e profili social",
+  "忽略随机尾号和符号": "Ignora cifre e simboli casuali finali",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Attiva gli annunci coordinati. Servono almeno due gruppi diversi di contatti o link e un chiaro invito promozionale in ogni messaggio. Inizia in osservazione e distingui i prezzi."
 }

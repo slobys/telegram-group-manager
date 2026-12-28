@@ -1181,5 +1181,12 @@
   "普通刷屏": "Gentagelser",
   "协同广告": "Koordinerede reklamer",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Hver aktiv regel kan udløses alene. Kun lignende beskeder med tydelig reklame i hver tæller som koordinerede reklamer. Tilstand og sanktioner er fælles.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Begge grænser for konti og beskeder skal nås i samme gruppe og emne for hver regel. Overvågning logger kun. Automatisk oprydning sletter først den udløsende besked og ved succes kopier i tidsrummet. Genstart eller ændrede indstillinger nulstiller tællerne."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Begge grænser for konti og beskeder skal nås i samme gruppe og emne for hver regel. Overvågning logger kun. Automatisk oprydning sletter først den udløsende besked og ved succes kopier i tidsrummet. Genstart eller ændrede indstillinger nulstiller tællerne.",
+  "广告模板识别": "Registrer reklameskabeloner",
+  "忽略不同价格": "Ignorer prisforskelle",
+  "忽略不同的 @用户名": "Ignorer forskellige @brugernavne",
+  "忽略不同链接": "Ignorer forskellige links",
+  "忽略电话、邮箱和社交账号": "Ignorer telefon, e-mail og profiler",
+  "忽略随机尾号和符号": "Ignorer tilfældige slutcifre og tegn",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Aktivér koordinerede reklamer. Kræver mindst to forskellige sæt kontakter eller links og en tydelig opfordring i hver besked. Start med observation og bevar prisforskelle."
 }

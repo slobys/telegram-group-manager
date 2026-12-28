@@ -12,6 +12,9 @@ CROSS_KEYS = ("anti_flood", "cross_flood_mode", "cross_penalty_scope", "cross_fl
               "cross_sim_window", "cross_sim_min_chars", "cross_similarity", "cross_policy",
               "cross_regular_enabled", "cross_ad_enabled", "cross_ad_users", "cross_ad_limit",
               "cross_ad_window", "cross_ad_min_chars", "cross_ad_similarity",
+              "cross_tpl_enabled", "cross_tpl_handles", "cross_tpl_links", "cross_tpl_contacts",
+              "cross_tpl_tails", "cross_tpl_prices", "cross_tpl_window", "cross_tpl_users",
+              "cross_tpl_limit", "cross_tpl_min_chars", "cross_tpl_similarity",
               "cross_first_mode", "cross_tech", "cross_code", "cross_stickers", "cross_edits")
 FLOOD_SETTINGS = ("flood_penalty", "flood_cleanup", "flood_mute_minutes", "flood_ban_minutes",
                   "warn_limit", "auto_mute_enabled", *CROSS_KEYS)

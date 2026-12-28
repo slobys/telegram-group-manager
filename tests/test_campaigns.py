@@ -10,6 +10,7 @@ from app.service import RESTRICTED
 from tests import test_cross_flood as base
 
 AD = base.AD
+COPY = "低价机场节点，全球高速线路，限时优惠，私聊购买 "
 
 
 class Campaigns(unittest.TestCase):
@@ -42,6 +43,368 @@ class Campaigns(unittest.TestCase):
     def three_posts(self, start=1, text=AD, **fields):
         for mid, uid in enumerate((2, 3, 4), start):
             self.group(uid, mid, text + base.TAILS[mid % 5], **fields)
+
+    def rotating(self, start=1, targets=("@Alpha123", "@Bravo567", "https://t.me/Charlie42"), **extra):
+        for i, target in enumerate(targets):
+            self.group(2 + i, start + i, COPY + target, **extra)
+
+    def test_template_panel_permissions_confirm_and_limits(self):
+        self.coordinated(only=True)
+        self.rotating()
+        self.assertFalse(self.deleted())
+        self.click("v:-1001:crossad")
+        self.assertIn("v:-1001:crosstpl", str(self.page()["reply_markup"]))
+        self.click("v:-1001:crosstpl")
+        buttons = {
+            b.get("callback_data") for row in self.page()["reply_markup"]["inline_keyboard"] for b in row
+        }
+        self.assertIn("fh:-1001:crosstpl", buttons)
+        self.click("fh:-1001:crosstpl")
+        self.assertIn("至少两组", self.page()["text"])
+        self.assertIn("cross-account-flood.html#", str(self.page()["reply_markup"]))
+        self.click("ad:-1001:xtpl:cross_tpl_enabled", uid=3)
+        self.click("ad:-1001:xtpl:cross_ad_enabled")
+        self.click("t:-1001:cross_tpl_enabled")
+        self.assertFalse(self.bot.admin_ui.drafts)
+        for denied in ("can_delete_messages", "can_restrict_members"):
+            self.click("ad:-1001:xtpl:cross_tpl_enabled")
+            with patch.object(self.bot, "bot_can", side_effect=lambda cid, right: right != denied):
+                self.confirm()
+            self.assertFalse(self.store.settings(-1001)["cross_tpl_enabled"])
+        for option in ("enabled", "links", "handles", "contacts", "prices", "tails"):
+            key = "cross_tpl_" + option
+            old = self.store.settings(-1001)[key]
+            cb = f"ad:-1001:xtpl:{key}"
+            self.assertIn(cb, buttons)
+            self.click(cb)
+            self.assertEqual(self.store.settings(-1001)[key], old)
+            self.assertIn("广告模板识别", self.page()["text"])
+            self.confirm()
+            self.assertIn("至少两组", self.page()["text"])
+            self.assertEqual(self.store.settings(-1001)[key], not old)
+            self.assertEqual(self.store.settings(-1002)[key], old)
+        for field, initial, step in (
+            ("window", 120, 5),
+            ("users", 3, 1),
+            ("limit", 3, 1),
+            ("similarity", 90, 1),
+            ("min_chars", 12, 1),
+        ):
+            key = "cross_tpl_" + field
+            cb = f"n:-1001:{key}:+{step}:crosstpl"
+            self.assertIn(cb, buttons)
+            self.click(cb)
+            self.click(f"n:-1001:{key}:+{2 * step}:crosstpl")
+            self.click(f"n:-1001:{key}:+{step}:crossad")
+            self.assertEqual(self.store.settings(-1001)[key], initial + step)
+        self.assertEqual(self.store.settings(-1001)["cross_ad_users"], 3)
+        self.click("ad:-1001:xtpl:cross_tpl_prices")
+        self.store.set(-1001, "cross_tpl_limit", 5)
+        self.confirm()
+        self.assertTrue(self.store.settings(-1001)["cross_tpl_prices"])
+
+    def test_template_mixed_destinations_smart_first_redaction_and_audit(self):
+        self.coordinated(only=True, cross_tpl_enabled=True, cross_tpl_similarity=100)
+        self.group(2, 1, COPY + "@ABC123 123🔥")
+        self.group(3, 2, COPY + "@DEF456 ＃４５６")
+        self.assertFalse(self.deleted())
+        self.group(4, 3, COPY + "https://t.me/XXX789?start=Secret123")
+        self.assertCountEqual(self.deleted(), [1, 2, 3])
+        self.assertCountEqual([p["user_id"] for p in self.calls("restrictChatMember")], [2, 3, 4])
+        event = self.bot.campaigns.get(-1001, 1)
+        self.assertEqual((event["kind"], event["minimum"]), ("广告模板识别", 100))
+        self.assertEqual(json.loads(event["sample"])["decision"], "promotion")
+        self.assertIn("机场节点", event["sample"])
+        for word in ("abc123", "def456", "xxx789", "secret123", "t.me"):
+            self.assertNotIn(word, (event["sample"] + str(self.bot.cross_guard.records)).lower())
+        self.click("ad:-1001:event:1")
+        self.assertIn("广告模板识别 ≥ 100%", self.page()["text"])
+        self.click("v:-1001:audit")
+        self.assertIn("识别：广告模板识别", self.page()["text"])
+
+    def test_template_contacts_and_query_variations(self):
+        self.coordinated(only=True, cross_tpl_enabled=True, cross_tpl_similarity=100)
+        self.rotating(
+            targets=(
+                "微信：abc112",
+                "QQ 12345678",
+                "手机号：13800000002",
+                "+1 202 555 0123",
+                "sale12@example.org",
+                "https://example.com/offer?ref=3",
+                "t.me/example33",
+                "https://shop.example/sale?aff=X2",
+            )
+        )
+        self.assertCountEqual(self.deleted(), range(1, 9))
+        self.assertNotIn("example.org", self.bot.campaigns.get(-1001, 1)["sample"])
+
+    def test_template_caption_utf16_entities_buttons_and_media_identity(self):
+        self.coordinated(only=True, cross_tpl_enabled=True, cross_tpl_similarity=100)
+        head = "🚀 " + COPY
+        offset = len(head.encode("utf-16-le")) // 2
+        photo = [{"file_unique_id": "same"}]
+        for i in range(1, 4):
+            self.group(
+                i + 1,
+                i,
+                "",
+                caption=head + "点击这里",
+                photo=photo if i > 1 else [{"file_unique_id": "other"}],
+                caption_entities=[
+                    dict(type="text_link", offset=offset, length=4, url=f"https://demo.test/?ref={i}")
+                ],
+            )
+        self.assertFalse(self.deleted())
+        self.group(
+            5,
+            4,
+            "",
+            caption=head,
+            photo=photo,
+            reply_markup={
+                "inline_keyboard": [[{"text": "点击这里", "url": "https://demo.test/?ref=4"}]]
+            },
+        )
+        self.group(
+            6,
+            5,
+            "",
+            caption=head + "客服",
+            photo=photo,
+            caption_entities=[dict(type="text_mention", offset=offset, length=2, user={"id": 1234})],
+        )
+        self.assertCountEqual(self.deleted(), [2, 3, 4, 5])
+
+    def test_template_each_field_can_be_preserved(self):
+        from app.store import DEFAULTS
+
+        for field, target in (
+            ("handles", "@Agent{}"),
+            ("links", "https://example.com/offer?ref={}"),
+            ("contacts", "微信:Person{}"),
+            ("tails", "@Agent{} 10{}"),
+            ("tails", "@Agent{} {}!"),
+        ):
+            with self.subTest(field=field):
+                guard = base.CrossAccountGuard()
+                conf = {
+                    **DEFAULTS,
+                    "cross_flood_mode": "enforce",
+                    "cross_ad_enabled": True,
+                    "cross_tpl_enabled": True,
+                    "cross_regular_enabled": False,
+                    "cross_tpl_" + field: False,
+                }
+                for i in range(1, 4):
+                    self.assertIsNone(
+                        guard.check(base.message(i + 1, i, COPY + target.format(i, i)), conf)
+                    )
+        self.coordinated(only=True, cross_tpl_enabled=True)
+        self.store.set(-1001, "cross_ad_enabled", False)
+        self.rotating()
+        self.assertFalse(self.deleted())
+
+    def test_template_prices_protected_by_default_and_optional_only_for_amounts(self):
+        self.coordinated(only=True, cross_tpl_enabled=True)
+        for i in range(1, 4):
+            self.group(i + 1, i, COPY + f"月付 {i}9.90 元 @Shop{i}abc")
+        self.assertFalse(self.deleted())
+        self.store.set(-1001, "cross_tpl_prices", True)
+        for i in range(1, 4):
+            self.group(i + 1, i + 3, COPY + f"月付 {i}9.90 元 @Shop{i}abc")
+        self.assertCountEqual(self.deleted(), [4, 5, 6])
+        for i in range(1, 4):
+            self.group(i + 1, i + 6, COPY + f"年付 $ {i}9.9 端口 443{i} @Shop{i}abc")
+        self.assertCountEqual(self.deleted(), [4, 5, 6])
+
+    def test_template_no_punishment_for_discussion_reports_or_ambiguous_posts(self):
+        from app.store import DEFAULTS
+
+        conf = {
+            **DEFAULTS,
+            "cross_flood_mode": "enforce",
+            "cross_ad_enabled": True,
+            "cross_tpl_enabled": True,
+            "cross_regular_enabled": False,
+            "cross_tech": False,
+            "cross_code": False,
+        }
+        for copy, extra in (
+            ("GitHub 上的 OpenWrt 固件下载地址在这里 {}", {}),
+            ("这家 VPS 低价套餐测速分享，联系 {}", {}),
+            ("咨询一下 VPN 低价机场节点最新价格 {}", {}),
+            ("本周整理的节点限时优惠月付20元 {}", {}),
+            ("我看到的机场限时优惠月付20元 {}", {}),
+            (COPY + "t.me/{}，别信", {}),
+            (COPY + "Telegram: https://github.com/demo/{}", {}),
+            ("这是我看到的节点套餐限时优惠 {}", {}),
+            ("出售机场节点，私聊购买 {}", {}),
+            ("别信 " + COPY + "{}", {}),
+            ("反诈提醒 " + COPY + "{}", {}),
+            ("求助 " + COPY + "{}", {}),
+            (COPY + "{} ？", {}),
+            (COPY + "{} 是骗局吗", {}),
+            (COPY + "{} 这是广告吗", {}),
+            ("转发自 " + COPY + "{}", {}),
+            (COPY + "{}", {"quote": {"text": "原文"}}),
+            (COPY + "{}", {"reply_to_message": {"message_id": 99}}),
+            (COPY + "{}", {"entities": [{"type": "code", "offset": 2, "length": 5}]}),
+            (
+                COPY + "{}",
+                {
+                    "entities": [
+                        {"type": "text_link", "offset": 555, "length": 3, "url": "https://example.org"}
+                    ]
+                },
+            ),
+            ("/help " + COPY + "{}", {}),
+            ("curl https://demo.test " + COPY + "{}", {}),
+            (COPY + "https://github.com/owner/{}", {}),
+            (COPY + "https://docs.demo.org/{}", {}),
+            (COPY + "https://10.0.0.1/{}", {}),
+            (COPY + "https://demo.test:443/{}", {}),
+            (COPY + "OpenWrt 24.10.{0} @abc12{0}", {}),
+            (COPY + "10.0.0.{0}:443 @abc12{0}", {}),
+        ):
+            with self.subTest(copy=copy, extra=extra):
+                guard = base.CrossAccountGuard()
+                for i in range(1, 4):
+                    msg = base.message(
+                        i + 1, i, copy.format(f"@SaleBot{i}" if "{0}" not in copy else i), **extra
+                    )
+                    self.assertIsNone(guard.check(msg, conf))
+                if "{0}" not in copy:
+                    self.assertFalse(any("tpl" in row for row in guard.records.values()))
+
+    def test_template_independent_window_minimum_accounts_and_targets(self):
+        self.coordinated(
+            only=True,
+            cross_tpl_enabled=True,
+            cross_ad_limit=8,
+            cross_tpl_limit=4,
+            cross_tpl_users=4,
+            cross_tpl_window=5,
+        )
+        self.group(6, 1, COPY + "@OldTarget", date=int(time.time()) - 10)
+        self.group(7, 2, COPY + "@OtherTopic", message_thread_id=10)
+        self.rotating(start=3, targets=("@SameContact",) * 4)
+        self.assertFalse(self.deleted())
+        self.group(3, 7, COPY + "@OtherContact")
+        self.assertCountEqual(self.deleted(), range(3, 8))
+
+    def test_template_query_case_disguised_links_and_original_energy_ad(self):
+        self.coordinated(only=True, cross_tpl_enabled=True, cross_ad_limit=9)
+        self.rotating(targets=tuple("https://demo.test/order?ref=" + ref for ref in ("Ab", "ab", "aB")))
+        self.assertCountEqual(self.deleted(), [1, 2, 3])
+        energy = "⚡ 转 USDT 别再烧 TRX！旺旺租波场能量，65K 能量 1 小时约 1.98 TRX，每笔省约 4.5 TRX。每天免费 1 次，另售 eSIM 只要 20.9 USDT 👉 "
+        for i, target in enumerate(
+            ("@TRXGO_APP", "t[.]me/Agent888", "hxxps://sale[.]test/energy?aff=002"), 4
+        ):
+            self.group(i + 1, i, energy + target)
+        self.assertCountEqual(self.deleted(), range(1, 7))
+
+    def test_template_early_link_filter_and_later_trigger_do_not_delete_twice(self):
+        self.coordinated(only=True, cross_tpl_enabled=True)
+        self.store.set(-1001, "block_links", True)
+        self.rotating(targets=("https://example.org/a", "https://example.org/b", "@ThirdSale"))
+        self.assertCountEqual(self.deleted(), [1, 2, 3])
+        self.assertCountEqual([p["user_id"] for p in self.calls("restrictChatMember")], [2, 3, 4])
+
+    def test_template_review_sample_masks_long_identifiers_before_truncation(self):
+        self.coordinated(only=True, cross_tpl_enabled=True)
+        secret = "abc" * 100
+        for i in range(1, 4):
+            self.group(i + 1, i, COPY + "编号" + secret + "结束 微信:SaleBot" + str(i))
+        sample = json.loads(self.bot.campaigns.get(-1001, 1)["sample"])
+        self.assertIn("[identifier]", sample["text"])
+        self.assertNotIn("abcabc", sample["text"])
+        self.assertNotIn("salebot", sample["text"])
+        self.assertTrue(sample["fingerprint"])
+
+    def test_template_small_index_is_bounded_and_can_be_cleared(self):
+        from app.store import DEFAULTS
+
+        guard = base.CrossAccountGuard(max_records=8, max_buckets=12)
+        s = {
+            **DEFAULTS,
+            "cross_flood_mode": "enforce",
+            "cross_ad_enabled": True,
+            "cross_tpl_enabled": True,
+            "cross_match": "similar",
+        }
+        for mid in range(1, 65):
+            guard.check(base.message(2, mid, COPY + f"月付{mid}元 @Sales{mid}"), s)
+            self.assertLessEqual(len(guard.buckets), 12)
+            self.assertLessEqual(len(guard.records), 8)
+        self.assertTrue(any("tpl" in r for r in guard.records.values()))
+        guard.clear(-1001)
+        self.assertFalse(guard.records or guard.buckets or guard.anchors or guard.active)
+
+    def test_template_similarity(self):
+        self.coordinated(only=True, cross_tpl_enabled=True)
+        for offset, ratio in ((0, 100), (3, 90)):
+            self.bot.cross_guard.clear(-1001)
+            self.store.set(-1001, "cross_tpl_similarity", ratio)
+            for i, word in enumerate(("全球", "全网", "全球"), 1):
+                self.group(i + 1, offset + i, COPY.replace("全球", word) + f"@Agent{i}")
+            self.assertCountEqual(self.deleted(), [] if ratio == 100 else [4, 5, 6])
+
+    def test_template_overlap_with_fixed_destination_and_other_rules(self):
+        self.coordinated(cross_tpl_enabled=True)
+        for i, (uid, target) in enumerate(
+            (
+                (2, "Alpha"),
+                (3, "Bravo"),
+                (4, "Alpha"),
+                (3, "Alpha"),
+                (2, "Alpha"),
+                (5, "Alpha"),
+                (6, "Alpha"),
+                (5, "Bravo"),
+            ),
+            1,
+        ):
+            self.group(uid, i, COPY + "@" + target)
+        self.assertCountEqual(self.deleted(), range(1, 9))
+        self.assertCountEqual([p["user_id"] for p in self.calls("restrictChatMember")], [2, 3, 4, 5, 6])
+        self.assertIsNone(self.bot.campaigns.get(-1001, 2))
+
+    def test_template_observe_trigger_only_and_always_keep_first(self):
+        self.coordinated(only=True, cross_tpl_enabled=True, cross_flood_mode="observe")
+        self.rotating()
+        self.assertFalse(self.deleted() or self.calls("restrictChatMember"))
+        self.assertTrue(self.bot.campaigns.get(-1001, 1)["observing"])
+        self.bot.cross_guard.clear(-1001)
+        self.store.set(-1001, "cross_flood_mode", "enforce")
+        self.store.set(-1001, "cross_first_mode", "always")
+        self.store.set(-1001, "cross_penalty_scope", "trigger")
+        self.rotating(4)
+        self.assertCountEqual(self.deleted(), [5, 6])
+        self.assertEqual([p["user_id"] for p in self.calls("restrictChatMember")], [4])
+
+    def test_template_retry_revalidates_distinct_destinations_and_whitelist(self):
+        self.coordinated(only=True, cross_tpl_enabled=True, cross_ad_limit=8, cross_tpl_limit=4)
+        with self.limited("deleteMessage"):
+            for i in range(1, 6):
+                self.group(i + 1, i, COPY + ("@OtherTarget" if i == 2 else "@SameTarget"))
+        self.assertTrue(self.bot.campaigns.pending)
+        self.bot.ai.repo.list_change(-1001, "user_white", "3", 1)
+        self.retry_all()
+        self.assertFalse(self.deleted() or self.calls("restrictChatMember"))
+
+    def test_template_edit_and_correction_stop_delayed_deletion(self):
+        self.coordinated(only=True, cross_tpl_enabled=True)
+        with self.limited("deleteMessage"):
+            self.rotating()
+        self.group(2, 1, "内容已修改", edit=True)
+        self.retry_all()
+        self.assertFalse(self.deleted())
+        self.assertTrue(self.bot.campaigns.decide(-1001, 1, 1, "normal"))
+        self.bot.cross_guard.clear(-1001)
+        self.rotating(4, targets=("@PluginA", "https://t.me/example", "@PluginB"))
+        self.retry_all()
+        self.assertFalse(self.deleted() or self.calls("restrictChatMember"))
 
     def test_dual_trigger_settings_validate_and_stay_independent(self):
         self.click("v:-1001:crossflood")

@@ -1181,5 +1181,12 @@
   "普通刷屏": "Mesej berulang",
   "协同广告": "Iklan terancang",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Mana-mana peraturan aktif boleh mencetuskan tindakan. Hanya mesej serupa yang masing-masing jelas mempromosikan sesuatu dikira sebagai iklan terancang. Mod dan hukuman dikongsi.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Setiap peraturan mesti mencapai kedua-dua ambang akaun dan mesej dalam kumpulan dan topik yang sama. Pemerhatian hanya merekod. Pembersihan automatik memadam mesej pencetus dahulu, kemudian salinan dalam tempoh jika berjaya. Kiraan bermula semula apabila dimulakan semula atau tetapan berubah."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Setiap peraturan mesti mencapai kedua-dua ambang akaun dan mesej dalam kumpulan dan topik yang sama. Pemerhatian hanya merekod. Pembersihan automatik memadam mesej pencetus dahulu, kemudian salinan dalam tempoh jika berjaya. Kiraan bermula semula apabila dimulakan semula atau tetapan berubah.",
+  "广告模板识别": "Kesan templat iklan",
+  "忽略不同价格": "Abaikan perbezaan harga",
+  "忽略不同的 @用户名": "Abaikan @nama yang berbeza",
+  "忽略不同链接": "Abaikan pautan berbeza",
+  "忽略电话、邮箱和社交账号": "Abaikan telefon, e-mel dan akaun sosial",
+  "忽略随机尾号和符号": "Abaikan angka dan simbol rawak di akhir",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Aktifkan iklan terancang. Perlu sekurang-kurangnya dua set kenalan atau pautan berbeza dan ajakan promosi jelas dalam setiap mesej. Mulakan dengan pemerhatian dan bezakan harga."
 }

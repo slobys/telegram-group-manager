@@ -5,7 +5,7 @@ from datetime import datetime
 from collections import Counter
 
 from .i18n import msg as _ui, join_text
-from .cross_flood import COORDINATED, SIMILAR
+from .cross_flood import COORDINATED, KIND_LABELS, SIMILAR, TEMPLATE
 from .flood_penalty import CLEANUP, FLOOD_SETTINGS, MEMBER_PENALTIES, PENALTIES, penalty_label, cross_settings
 
 MODES = {"off": _ui('关闭'), "observe": _ui('仅观察'), "enforce": _ui('自动清理')}
@@ -15,6 +15,15 @@ TRIGGERS = {
     "crossad": ("cross_ad_enabled", COORDINATED, "cross_ad"),
 }
 DUAL_HINT = _ui("任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。")
+TPL_OPTIONS = {
+    "cross_tpl_enabled": TEMPLATE,
+    "cross_tpl_handles": _ui("忽略不同的 @用户名"),
+    "cross_tpl_links": _ui("忽略不同链接"),
+    "cross_tpl_contacts": _ui("忽略电话、邮箱和社交账号"),
+    "cross_tpl_tails": _ui("忽略随机尾号和符号"),
+    "cross_tpl_prices": _ui("忽略不同价格"),
+}
+TPL_HINT = _ui("需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。")
 SCOPES = {"trigger": _ui("只处罚当前触发者"), "all": _ui("处罚所有参与账号")}
 SCOPE_HINT = _ui("两种方式都清理命中的消息。选全部时，每轮每个账号最多处罚一次，原作者也可能被误罚。")
 FAILED = _ui("跨账号处理失败，请查看刷屏事件")
@@ -99,16 +108,19 @@ def safety_summary(settings):
 
 
 def trigger_line(s, page):
-    key, label, prefix = TRIGGERS[page]
+    key, label, prefix = ("cross_tpl_enabled", TEMPLATE, "cross_tpl") if page == "crosstpl" else TRIGGERS[page]
     text = (
         ("✅ " if s[key] else "⭕ ") + label
         + f" · {s[prefix + '_window']}s · "
         + _ui("至少{p0}个账号", p0=s[prefix + "_users"])
         + " · " + _ui("触发条数") + f" ≥ {s[prefix + '_limit']}"
     )
-    if page == "crossad":
-        return (text + "\n" + _ui("相似度（%）") + f" ≥ {s['cross_ad_similarity']}% · "
-                + _ui("广告正文最短长度") + f" ≥ {s['cross_ad_min_chars']}")
+    if page in ("crossad", "crosstpl"):
+        text += ("\n" + _ui("相似度（%）") + f" ≥ {s[prefix + '_similarity']}% · "
+                 + _ui("广告正文最短长度") + f" ≥ {s[prefix + '_min_chars']}")
+        if page == "crossad" and s["cross_tpl_enabled"]:
+            text += "\n" + trigger_line(s, "crosstpl")
+        return text
     text += "\n" + _ui("文字最小长度") + f" ≥ {s['cross_flood_min_chars']} · " + MATCHES[s["cross_match"]]
     if s["cross_match"] == "similar":
         text += f" ≥ {s['cross_similarity']}% · {s['cross_sim_window']}s"
@@ -117,6 +129,14 @@ def trigger_line(s, page):
 
 def trigger_summary(s):
     return join_text("\n\n", [trigger_line(s, page) for page in TRIGGERS] + [DUAL_HINT])
+
+
+def template_summary(s):
+    return (trigger_line(s, "crosstpl") + "\n\n" + TPL_HINT + "\n\n"
+            + _ui("防刷屏") + (" ✅" if s["anti_flood"] else " ⭕")
+            + " · " + COORDINATED + (" ✅" if s["cross_ad_enabled"] else " ⭕")
+            + "\n" + _ui("跨账号重复 → ") + MODES[s["cross_flood_mode"]]
+            + (" · " + _ui("仅观察内容过滤") if s["observe_only"] else ""))
 
 
 def match_hint(settings):
@@ -170,7 +190,7 @@ class FloodUI:
             return datetime.fromtimestamp(row["started"], bot.store.tz).strftime("%m-%d %H:%M")
 
         def kind(row):
-            label = {SIMILAR: SIMILAR, COORDINATED: COORDINATED}.get(row["kind"], MATCHES["exact"])
+            label = KIND_LABELS.get(row["kind"], MATCHES["exact"])
             return label + f" ≥ {row['minimum']}%"
 
         lines, kb = [EVENTS], []
@@ -326,9 +346,19 @@ class FloodUI:
                        for mode, name in MATCHES.items()])
             if s["cross_match"] == "similar":
                 text += "\n\n" + match_hint(s)
+        else:
+            kb.append([b(("✅ " if s["cross_tpl_enabled"] else "⭕ ") + TEMPLATE, f"v:{cid}:crosstpl")])
         kb.extend(numbers)
         kb.append([b(_ui("👥 跨账号重复"), f"v:{cid}:crossflood")])
         return text, kb
+
+    def template_page(self, cid, numbers):
+        s, b = self.bot.store.settings(cid), self.bot._button
+        kb = [[b(("✅ " if s[key] else "⭕ ") + label, f"ad:{cid}:xtpl:{key}")]
+              for key, label in TPL_OPTIONS.items()]
+        kb.extend(numbers)
+        kb.append([b("⬅️ " + COORDINATED, f"v:{cid}:crossad")])
+        return template_summary(s), kb
 
     def cross(self, cid):
         s, b = self.bot.store.settings(cid), self.bot._button
@@ -433,7 +463,9 @@ class FloodUI:
     def preview(self, uid, cid, changes, mid=None, draft=None):
         admin = self.bot.admin_ui
         page = "crossflood" if any(k.startswith("cross_") for k in changes) else "floodpenalty"
-        if "cross_ad_enabled" in changes:
+        if changes.keys() & TPL_OPTIONS.keys():
+            page = "crosstpl"
+        elif "cross_ad_enabled" in changes:
             page = "crossad"
         elif "cross_regular_enabled" in changes or set(changes) == {"cross_match"}:
             page = "crossnormal"
@@ -442,8 +474,12 @@ class FloodUI:
         draft["values"]["changes"] = changes
         summaries = []
         effective = {**draft["values"]["expected"], **changes}
-        show_cross_summary = page in TRIGGERS or bool(({"cross_policy","cross_first_mode"} | SAFE.keys()) & changes.keys())
-        if show_cross_summary:
+        show_cross_summary = page in TRIGGERS or page == "crosstpl" or bool(({"cross_policy","cross_first_mode"} | SAFE.keys()) & changes.keys())
+        if page == "crosstpl":
+            summaries += [TPL_OPTIONS[key] + " → " + (_ui("开启") if value else _ui("关闭"))
+                          for key, value in changes.items()]
+            summaries += [template_summary(effective), safety_summary(effective), scope_details(effective)]
+        elif show_cross_summary:
             summaries += [_ui("跨账号重复 → ")+MODES[effective["cross_flood_mode"]],
                           trigger_summary(effective), safety_summary(effective), scope_details(effective)]
         for key, value in (() if summaries else changes.items()):
@@ -484,7 +520,9 @@ class FloodUI:
         elif action == "xtrigger" and arg in TRIGGERS:
             key = TRIGGERS[arg][0]
             changes = {key: not self.bot.store.settings(cid)[key]}
-        elif action in ("preset","xsafe","xpolicy","xfirst","xtrigger"):
+        elif action == "xtpl" and arg in TPL_OPTIONS:
+            changes = {arg: not self.bot.store.settings(cid)[arg]}
+        elif action in ("preset","xsafe","xpolicy","xfirst","xtrigger","xtpl"):
             raise ValueError(_ui("未知防刷屏设置。"))
         elif action == "fpenalty":
             if arg not in PENALTIES:
@@ -521,6 +559,8 @@ class FloodUI:
         enforce = (effective["cross_flood_mode"] == "enforce"
                    and ("cross_policy" in changes or "cross_flood_mode" in changes
                         or changes.get("cross_ad_enabled") or changes.get("cross_regular_enabled")
+                        or effective["cross_ad_enabled"] and effective["cross_tpl_enabled"]
+                        and any(changes.get(k) for k in TPL_OPTIONS)
                         or changes.get("cross_first_mode") in ("smart","off")
                         or changes.get("cross_penalty_scope") == "all"))
         if (enforce or "flood_penalty" in changes

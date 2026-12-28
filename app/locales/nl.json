@@ -1181,5 +1181,12 @@
   "普通刷屏": "Herhalingen",
   "协同广告": "Gecoördineerde reclame",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Elke actieve regel kan apart afgaan. Alleen vergelijkbare berichten die elk duidelijk reclame maken tellen als gecoördineerde reclame. Modus en sancties gelden voor beide.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Elke regel vereist beide drempels voor accounts en berichten in hetzelfde groepsonderwerp. Observeren registreert alleen. Automatisch opschonen wist eerst het activerende bericht en bij succes de kopieën binnen de periode. Tellingen beginnen opnieuw na herstart of gewijzigde instellingen."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Elke regel vereist beide drempels voor accounts en berichten in hetzelfde groepsonderwerp. Observeren registreert alleen. Automatisch opschonen wist eerst het activerende bericht en bij succes de kopieën binnen de periode. Tellingen beginnen opnieuw na herstart of gewijzigde instellingen.",
+  "广告模板识别": "Advertentiesjablonen herkennen",
+  "忽略不同价格": "Prijsverschillen negeren",
+  "忽略不同的 @用户名": "Verschillende @namen negeren",
+  "忽略不同链接": "Verschillende links negeren",
+  "忽略电话、邮箱和社交账号": "Telefoon, e-mail en profielen negeren",
+  "忽略随机尾号和符号": "Willekeurige eindcijfers en symbolen negeren",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Schakel gecoördineerde advertenties in. Minstens twee verschillende sets contacten of links en een duidelijke wervende oproep in elk bericht zijn vereist. Begin met observeren en houd prijzen apart."
 }

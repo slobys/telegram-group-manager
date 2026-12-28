@@ -5,7 +5,7 @@ from collections import OrderedDict
 from hashlib import sha256
 from itertools import islice
 
-from . import similar_ads
+from . import ad_templates, similar_ads
 from .ai_guard.rules import prepare
 from .flood_penalty import CROSS_KEYS, punish_all_participants
 from .moderation import normalize, delivery_age
@@ -17,7 +17,10 @@ from .i18n import msg as _ui
 REASON = _ui("跨账号重复刷屏")
 SIMILAR = _ui("相似广告")
 COORDINATED = _ui("协同广告")
-MATCH_KINDS = {"similar": SIMILAR, "ad": COORDINATED, "key": ""}
+TEMPLATE = _ui("广告模板识别")
+AD_KINDS = (COORDINATED, TEMPLATE)
+MATCH_KINDS = {"similar": SIMILAR, "ad": COORDINATED, "tpl": TEMPLATE, "key": ""}
+KIND_LABELS = {value: value for value in MATCH_KINDS.values() if value}
 MEMBER_COMMANDS = POINT_COMMANDS | ECONOMY_COMMANDS | {"help", "rules", "menu", "start"}
 
 
@@ -43,8 +46,9 @@ def _digest(value):
 
 
 def qualifies(rows, limits):
-    users, total = limits
-    return len(rows) >= total and len({r["uid"] for r in rows}) >= users
+    users, total, rotating = limits
+    return (len(rows) >= total and len({r["uid"] for r in rows}) >= users
+            and (not rotating or len({r["destination"] for r in rows}) >= 2))
 
 
 def fingerprint(message, minimum):
@@ -121,8 +125,8 @@ class CrossAccountGuard:
         rows = [r for r in self.buckets[key].values() if now-r["time"] <= window]
         active = key in self.active and self.active[key][0] > now
         established = active and not self.active[key][2].get("requires_threshold")
-        prefix = "cross_ad" if name == "ad" else "cross_flood"
-        limits = settings[prefix + "_users"], settings[prefix + "_limit"]
+        prefix = {"ad": "cross_ad", "tpl": "cross_tpl"}.get(name, "cross_flood")
+        limits = settings[prefix + "_users"], settings[prefix + "_limit"], name == "tpl"
         if established or qualifies(rows, limits):
             if established:
                 # A failed trigger can leave earlier, individually deleted
@@ -213,16 +217,23 @@ class CrossAccountGuard:
             return None
         self.seen[cid, mid] = now
         text = normalize(message.get("text") or message.get("caption") or "")
-        if similar_ads.protected(message, text, settings):
-            return None
         age = delivery_age(message, is_edit)
         metadata = _metadata(message)
-        regular = settings["cross_regular_enabled"]
+        template = None
+        if (settings["cross_ad_enabled"] and settings["cross_tpl_enabled"]
+                and age <= settings["cross_tpl_window"] and len(text) >= settings["cross_tpl_min_chars"]):
+            template = ad_templates.candidate(message, settings, metadata)
+        # The legacy filters also inspect URL text. A word in a URL must not
+        # override the template's separate, stricter check of visible prose.
+        protected = similar_ads.protected(message, text, settings)
+        if protected and not template:
+            return None
+        regular = settings["cross_regular_enabled"] and not protected
         digest = (_exact(text, settings["cross_flood_min_chars"], metadata)
                   if regular and age <= settings["cross_flood_window"] else None)
         similar = (regular and (settings["cross_match"] == "similar" or is_edit)
                    and age <= settings["cross_sim_window"])
-        ad = settings["cross_ad_enabled"] and age <= settings["cross_ad_window"]
+        ad = settings["cross_ad_enabled"] and not protected and age <= settings["cross_ad_window"]
         # Normalize once. Each rule checks the cleaned length and its own window.
         minimums = []
         if similar:
@@ -236,7 +247,7 @@ class CrossAccountGuard:
             digest = None
         similar = similar and settings["cross_match"] == "similar"
         ad = ad and length >= settings["cross_ad_min_chars"]
-        if not (digest or similar or ad):
+        if not (digest or similar or ad or template):
             return None
         evidence = similar_ads.first_signals(message) if ad or settings["cross_first_mode"] == "smart" else None
         # All contributors, including later copies, need their own strong signals.
@@ -244,15 +255,15 @@ class CrossAccountGuard:
                 not (settings["cross_code"] and settings["cross_tech"])
                 and similar_ads.protected(message, text, settings, strict=True))):
             ad = False
-            if not (digest or similar):
+            if not (digest or similar or template):
                 return None
         scope = (cid, message.get("message_thread_id", 0))
         row = {"cid": cid, "mid": mid, "uid": message["from"]["id"], "time": now-age, "processed": False}
         # Store evidence, not content. The AI digest omits hidden paths and
         # some media types, so never use it for those ambiguous candidates.
         if settings["cross_first_mode"] == "smart":
-            row["promotion"] = evidence is True
-        if ((ad or settings["cross_first_mode"] == "smart") and evidence is not None
+            row["promotion"] = evidence is True or bool(template)
+        if ((template or (ad or settings["cross_first_mode"] == "smart") and evidence is not None)
                 and text and not metadata[1] and not metadata[2]
                 and all(kind == "photo" for kind, _ in metadata[0])):
             row["fingerprint"] = prepare(message, fingerprint_only=True)
@@ -269,14 +280,20 @@ class CrossAccountGuard:
             window = settings["cross_ad_window"]
             key = self._similar_key((*scope, b"ad"), candidate, settings["cross_ad_similarity"], now, window)
             self._add(row, "ad", key, window, now)
+        if template:
+            window = settings["cross_tpl_window"]
+            sketch, row["destination"] = template
+            key = self._similar_key((*scope, b"tpl"), sketch, settings["cross_tpl_similarity"], now, window)
+            self._add(row, "tpl", key, window, now)
         while len(self.records) > self.max_records or len(self.buckets) > self.max_buckets:
             old_cid, old_mid = next(iter(self.records))
             self.invalidate(old_cid, old_mid)
         exact = self._event(row, "key", settings["cross_flood_window"], settings, now)
         similar = self._event(row, "similar", settings["cross_sim_window"], settings, now)
         coordinated = self._event(row, "ad", settings["cross_ad_window"], settings, now)
-        if coordinated and similar:
-            coordinated["similar"] = similar
-        if (coordinated or similar) and exact:
-            (coordinated or similar)["exact"] = exact
-        return coordinated or similar or exact
+        rotating = self._event(row, "tpl", settings["cross_tpl_window"], settings, now)
+        primary = rotating or coordinated or similar or exact
+        for name, other in (("coordinated", coordinated), ("similar", similar), ("exact", exact)):
+            if other and other is not primary:
+                primary[name] = other
+        return primary

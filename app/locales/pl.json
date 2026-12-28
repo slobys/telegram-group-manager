@@ -1181,5 +1181,12 @@
   "普通刷屏": "Zwykły flood",
   "协同广告": "Skoordynowane reklamy",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Wystarczy jedna aktywna reguła. Skoordynowane reklamy obejmują tylko podobne wiadomości, z których każda wyraźnie coś promuje. Tryb i kary są wspólne.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Każda reguła wymaga obu progów kont i wiadomości w tym samym temacie grupy. Obserwacja tylko rejestruje. Automatyczne czyszczenie najpierw usuwa wiadomość wyzwalającą, a po sukcesie kopie z danego okresu. Restart lub zmiana ustawień zeruje liczniki."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Każda reguła wymaga obu progów kont i wiadomości w tym samym temacie grupy. Obserwacja tylko rejestruje. Automatyczne czyszczenie najpierw usuwa wiadomość wyzwalającą, a po sukcesie kopie z danego okresu. Restart lub zmiana ustawień zeruje liczniki.",
+  "广告模板识别": "Wykrywanie szablonów reklam",
+  "忽略不同价格": "Ignoruj różnice cen",
+  "忽略不同的 @用户名": "Ignoruj różne @nazwy",
+  "忽略不同链接": "Ignoruj różne linki",
+  "忽略电话、邮箱和社交账号": "Pomiń telefony, e-maile i profile",
+  "忽略随机尾号和符号": "Pomiń losowe cyfry i znaki na końcu",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Włącz wykrywanie skoordynowanych reklam. Wymagane są dwa różne zestawy kontaktów lub linków i wyraźna zachęta reklamowa w każdej wiadomości. Zacznij od obserwacji i rozróżniaj ceny."
 }

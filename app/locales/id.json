@@ -1181,5 +1181,12 @@
   "普通刷屏": "Pesan berulang",
   "协同广告": "Iklan terkoordinasi",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Satu aturan aktif saja cukup untuk memicu tindakan. Hanya pesan serupa yang masing-masing jelas berisi promosi yang dihitung sebagai iklan terkoordinasi. Mode dan sanksi berlaku untuk keduanya.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Setiap aturan harus mencapai ambang akun dan pesan dalam grup dan topik yang sama. Mode pantau hanya mencatat. Pembersihan otomatis menghapus pesan pemicu terlebih dahulu, lalu salinan dalam rentang waktu jika berhasil. Hitungan diulang saat mulai ulang atau pengaturan berubah."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Setiap aturan harus mencapai ambang akun dan pesan dalam grup dan topik yang sama. Mode pantau hanya mencatat. Pembersihan otomatis menghapus pesan pemicu terlebih dahulu, lalu salinan dalam rentang waktu jika berhasil. Hitungan diulang saat mulai ulang atau pengaturan berubah.",
+  "广告模板识别": "Deteksi templat iklan",
+  "忽略不同价格": "Abaikan perbedaan harga",
+  "忽略不同的 @用户名": "Abaikan @pengguna berbeda",
+  "忽略不同链接": "Abaikan tautan berbeda",
+  "忽略电话、邮箱和社交账号": "Abaikan telepon, email, dan akun sosial",
+  "忽略随机尾号和符号": "Abaikan angka dan simbol acak di akhir",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Aktifkan iklan terkoordinasi. Perlu minimal dua kombinasi kontak atau tautan berbeda dan ajakan promosi yang jelas di setiap pesan. Mulai dengan mode pantau dan tetap bedakan harga."
 }

@@ -1181,5 +1181,12 @@
   "普通刷屏": "Toistot",
   "协同广告": "Koordinoidut mainokset",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Yksi käytössä oleva sääntö riittää. Koordinoiduiksi mainoksiksi lasketaan vain samankaltaiset viestit, joissa jokaisessa on selviä mainonnan merkkejä. Tila ja seuraamukset ovat yhteiset.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Säännön molempien tilien ja viestien rajojen on täytyttävä saman ryhmän samassa aiheessa. Seuranta vain kirjaa. Automaattinen siivous poistaa ensin laukaisevan viestin ja onnistuessaan aikavälin kopiot. Uudelleenkäynnistys tai asetusten muutos nollaa laskurit."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Säännön molempien tilien ja viestien rajojen on täytyttävä saman ryhmän samassa aiheessa. Seuranta vain kirjaa. Automaattinen siivous poistaa ensin laukaisevan viestin ja onnistuessaan aikavälin kopiot. Uudelleenkäynnistys tai asetusten muutos nollaa laskurit.",
+  "广告模板识别": "Mainospohjien tunnistus",
+  "忽略不同价格": "Ohita hintaerot",
+  "忽略不同的 @用户名": "Ohita eri @käyttäjänimet",
+  "忽略不同链接": "Ohita eri linkit",
+  "忽略电话、邮箱和社交账号": "Ohita puhelin, sähköposti ja sometilit",
+  "忽略随机尾号和符号": "Ohita satunnaiset loppunumerot ja merkit",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Ota koordinoidut mainokset käyttöön. Tarvitaan vähintään kaksi eri yhteystieto- tai linkkijoukkoa ja selvä markkinointikehotus jokaisessa viestissä. Aloita seurannalla ja säilytä hintaerot."
 }

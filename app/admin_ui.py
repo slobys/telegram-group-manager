@@ -15,7 +15,7 @@ from .word_library import parse_import, IMPORT_BYTES, describe_hit
 from .membership import is_current_member
 from .ocr import OCR_MODES, OCR_SETUP_HINT
 from .flood_penalty import PENALTIES
-from .cross_flood import COORDINATED, SIMILAR
+from .cross_flood import KIND_LABELS
 from . import promotion
 
 
@@ -454,7 +454,7 @@ class AdminUI:
                     lines.append(_ui('  规则：{p0}', p0=rule) + (_ui(' · 分类：{p0}', p0=pack) if pack else _ui(' · 自定义')))
                 if row.get("match_kind"):
                     from .variants import kind_text
-                    kind = {SIMILAR: SIMILAR, COORDINATED: COORDINATED}.get(row["match_kind"])
+                    kind = KIND_LABELS.get(row["match_kind"])
                     if not kind:
                         kind = kind_text(row["match_kind"])
                     lines.append(_ui('  识别：')+kind)
@@ -510,7 +510,7 @@ class AdminUI:
                     bot.answer(qid,result,alert=True)
                     bot.log(cid,result+f" #{draft['values']['eid']}",actor=uid)
                     return bot.flood_ui.event_page(uid,cid,"event",str(draft["values"]["eid"]),mid)
-                if draft["op"] == "flood_config" and (draft["page"] in ("crossflood", "crossad", "crossnormal")
+                if draft["op"] == "flood_config" and (draft["page"] in ("crossflood", "crossad", "crossnormal", "crosstpl")
                         or "flood_cleanup" in draft["values"]["changes"]):
                     bot.answer(qid, _ui('✅ 操作完成'))
                     bot.log(cid, _ui('按钮操作 {p0}', p0=draft['op']), actor=uid)
@@ -547,7 +547,7 @@ class AdminUI:
                 result = bot.flood_ui.event_page(uid,cid,action,arg,mid)
                 bot.answer(qid)
                 return result
-            if action in ("fpenalty", "fcleanup", "crossmode", "crossmatch", "crossscope", "fmutetime", "fbantime", "preset", "xsafe", "xpolicy", "xfirst", "xtrigger"):
+            if action in ("fpenalty", "fcleanup", "crossmode", "crossmatch", "crossscope", "fmutetime", "fbantime", "preset", "xsafe", "xpolicy", "xfirst", "xtrigger", "xtpl"):
                 return bot.flood_ui.callback(uid, cid, action, arg, mid, qid)
             if action == "word":
                 self.word_choice(uid, cid, arg)

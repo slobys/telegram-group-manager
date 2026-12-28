@@ -5,11 +5,11 @@ import re
 import time
 from collections import OrderedDict
 
-from .ai_guard.rules import prepare
+from .ai_guard.rules import prepare, project_text
 from .api import TelegramAPIError
-from .cross_flood import COORDINATED, MATCH_KINDS, REASON, SIMILAR, qualifies
+from .cross_flood import COORDINATED, MATCH_KINDS, REASON, SIMILAR, TEMPLATE, _metadata, qualifies
 from .flood_penalty import MEMBER_PENALTIES, apply_penalty, cross_settings, punish_all_participants
-from . import similar_ads
+from . import ad_templates, similar_ads
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS flood_events(
@@ -150,7 +150,11 @@ class Campaigns:
                 state["protected"] = first["mid"]
             strong = trigger.get("promotion") if mode == "smart" else similar_ads.first_signals(message)
             # Keep only a digest for ordinary copies. Sample promotional text only.
-            item = prepare(message, 240) if strong or event["match_kind"] == SIMILAR else {}
+            if "tpl" in trigger:
+                item = {"fingerprint": prepare(message, fingerprint_only=True),
+                        "text": project_text(ad_templates.sample_body(message, settings, _metadata(message)), 240)}
+            else:
+                item = prepare(message, 240) if strong or event["match_kind"] == SIMILAR else {}
             text = re.sub(
                 r"(?i)(?:\b(?:token|password|secret|key|passwd|api_key)|密码|密钥)\s*[:=]\s*\S+",
                 "[redacted]",
@@ -170,6 +174,7 @@ class Campaigns:
                 ensure_ascii=False,
             )
             minimum = {SIMILAR: settings["cross_similarity"],
+                       TEMPLATE: settings["cross_tpl_similarity"],
                        COORDINATED: settings["cross_ad_similarity"]}.get(event["match_kind"], 100)
             cur = self.db.execute(
                 "INSERT INTO flood_events(chat_id,started,updated,kind,minimum,observing,sample) "

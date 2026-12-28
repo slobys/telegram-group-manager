@@ -1181,5 +1181,12 @@
   "普通刷屏": "Mesaje repetate",
   "协同广告": "Reclame coordonate",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Este suficientă o singură regulă activă. Reclamele coordonate includ doar mesaje similare care au fiecare semne clare de promovare. Modul și sancțiunile sunt comune.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Fiecare regulă cere ambele praguri de conturi și mesaje în același grup și subiect. Observarea doar înregistrează. Curățarea automată șterge întâi mesajul declanșator și, dacă reușește, copiile din interval. Contoarele se resetează la repornire sau la modificarea setărilor."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Fiecare regulă cere ambele praguri de conturi și mesaje în același grup și subiect. Observarea doar înregistrează. Curățarea automată șterge întâi mesajul declanșator și, dacă reușește, copiile din interval. Contoarele se resetează la repornire sau la modificarea setărilor.",
+  "广告模板识别": "Detectarea șabloanelor de reclame",
+  "忽略不同价格": "Ignoră diferențele de preț",
+  "忽略不同的 @用户名": "Ignoră @numele diferite",
+  "忽略不同链接": "Ignoră linkurile diferite",
+  "忽略电话、邮箱和社交账号": "Ignoră telefonul, e-mailul și profilurile",
+  "忽略随机尾号和符号": "Ignoră cifre și simboluri aleatorii la final",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Activează reclamele coordonate. Sunt necesare cel puțin două seturi diferite de contacte sau linkuri și un îndemn comercial clar în fiecare mesaj. Începe cu observarea și păstrează diferențele de preț."
 }

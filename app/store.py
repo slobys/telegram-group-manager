@@ -1,5 +1,5 @@
 """SQLite state is scoped to chat_id; no Telegram credentials enter the database."""
-from .i18n import msg as _ui, join_text
+from .i18n import msg as _ui
 import json
 import os
 import sqlite3
@@ -58,6 +58,17 @@ DEFAULTS = {
     "cross_ad_window": 120,
     "cross_ad_min_chars": 8,
     "cross_ad_similarity": 90,
+    "cross_tpl_enabled": False,
+    "cross_tpl_handles": True,
+    "cross_tpl_links": True,
+    "cross_tpl_contacts": True,
+    "cross_tpl_tails": True,
+    "cross_tpl_prices": False,
+    "cross_tpl_window": 120,
+    "cross_tpl_users": 3,
+    "cross_tpl_limit": 3,
+    "cross_tpl_min_chars": 12,
+    "cross_tpl_similarity": 90,
     "cross_penalty_scope": "trigger",
     "cross_policy": "inherit",
     "cross_first_mode": "smart",
@@ -104,7 +115,9 @@ TOGGLES = {"block_links", "block_forward", "anti_flood", "welcome_enabled",
            "name_guard_enabled", "observe_only", "block_external_channels",
            "album_single_enabled", "raid_enabled",
            "cross_tech", "cross_code", "cross_stickers", "cross_edits",
-           "cross_regular_enabled", "cross_ad_enabled"}
+           "cross_regular_enabled", "cross_ad_enabled", "cross_tpl_enabled",
+           "cross_tpl_handles", "cross_tpl_links", "cross_tpl_contacts",
+           "cross_tpl_tails", "cross_tpl_prices"}
 
 NUMBER_LIMITS = {
     "flood_limit": (3, 30),
@@ -132,6 +145,11 @@ NUMBER_LIMITS = {
     "cross_ad_window": (5, 300),
     "cross_ad_min_chars": (8, 200),
     "cross_ad_similarity": (90, 100),
+    "cross_tpl_users": (3, 30),
+    "cross_tpl_limit": (3, 30),
+    "cross_tpl_window": (5, 300),
+    "cross_tpl_min_chars": (12, 200),
+    "cross_tpl_similarity": (90, 100),
     "verify_timeout": (60, 1800),
     "verify_attempt_limit": (1, 5),
     "repeat_photo_limit": (2, 10),

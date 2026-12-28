@@ -1181,5 +1181,12 @@
   "普通刷屏": "Mensajes repetidos",
   "协同广告": "Anuncios coordinados",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Cada regla activa puede actuar por separado. Solo cuentan como anuncios coordinados los mensajes similares con señales promocionales claras en cada uno. Ambas reglas comparten modo y sanciones.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Cada regla exige alcanzar ambos mínimos de cuentas y mensajes en el mismo grupo y tema. Observar solo registra. La limpieza automática borra primero el mensaje que activa la regla y, si lo logra, las copias del intervalo. Los contadores se reinician al cambiar ajustes o reiniciar."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Cada regla exige alcanzar ambos mínimos de cuentas y mensajes en el mismo grupo y tema. Observar solo registra. La limpieza automática borra primero el mensaje que activa la regla y, si lo logra, las copias del intervalo. Los contadores se reinician al cambiar ajustes o reiniciar.",
+  "广告模板识别": "Detección de plantillas publicitarias",
+  "忽略不同价格": "Ignorar diferencias de precio",
+  "忽略不同的 @用户名": "Ignorar distintos @usuarios",
+  "忽略不同链接": "Ignorar enlaces distintos",
+  "忽略电话、邮箱和社交账号": "Ignorar teléfonos, correos y redes sociales",
+  "忽略随机尾号和符号": "Ignorar cifras y símbolos finales aleatorios",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Activa los anuncios coordinados. Se requieren al menos dos conjuntos distintos de contactos o enlaces y una invitación comercial clara en cada mensaje. Empieza en observación y distingue los precios."
 }

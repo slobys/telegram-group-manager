@@ -1181,5 +1181,12 @@
   "普通刷屏": "Běžné zahlcení",
   "协同广告": "Koordinovaná reklama",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Stačí splnit jedno zapnuté pravidlo. U koordinované reklamy se počítají pouze podobné zprávy, které každá jasně něco propagují. Režim a tresty jsou společné.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Každé pravidlo vyžaduje oba limity účtů a zpráv ve stejném tématu skupiny. Sledování jen zaznamenává. Automatické čištění nejprve smaže spouštěcí zprávu a po úspěchu kopie v časovém okně. Restart nebo změna nastavení vynuluje počítadla."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Každé pravidlo vyžaduje oba limity účtů a zpráv ve stejném tématu skupiny. Sledování jen zaznamenává. Automatické čištění nejprve smaže spouštěcí zprávu a po úspěchu kopie v časovém okně. Restart nebo změna nastavení vynuluje počítadla.",
+  "广告模板识别": "Detekce reklamních šablon",
+  "忽略不同价格": "Ignorovat rozdíly cen",
+  "忽略不同的 @用户名": "Ignorovat různé @přezdívky",
+  "忽略不同链接": "Ignorovat různé odkazy",
+  "忽略电话、邮箱和社交账号": "Přeskočit telefony, e-maily a profily",
+  "忽略随机尾号和符号": "Ignorovat náhodná čísla a znaky na konci",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Zapněte koordinované reklamy. Jsou nutné alespoň dvě různé sady kontaktů nebo odkazů a jasná reklamní výzva v každé zprávě. Začněte pozorováním a rozlišujte ceny."
 }

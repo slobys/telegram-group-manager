@@ -26,7 +26,7 @@ _PROFIT = re.compile(r"(?:日赚|日入|日赢|每天赚|每日赚|日盈利|月
 _DISCUSSION = re.compile(r"警惕|谨防|不要相信|不要参与|别信|勿信|切勿|骗局|诈骗|骗子|反诈|举报|辟谣|广告样本|诈骗示例|风险提示|教程|科普|请问|谁知道")
 
 
-def detect(message):
+def detect(message, *, has_contact=False):
     """Return a stable rule ID, without retaining text or reading sender names.
 
     Features must co-occur in a bounded paragraph/window. A lone link/contact,
@@ -47,7 +47,7 @@ def detect(message):
             if _DISCUSSION.search(folded):
                 continue
             clean = aliases().rewrite(folded)
-            contact = any(label and label in window for label in contact_labels) or bool(_MENTION.search(window)) or any(
+            contact = has_contact or any(label and label in window for label in contact_labels) or bool(_MENTION.search(window)) or any(
                 term in clean for term in ("私聊", "私信", "联系我", "联系客服", "加我", "立即下单"))
             if ("能量" in clean and _CHAIN.search(clean) and _PRICE.search(clean)
                     and contact and (_ENERGY_OFFER.search(clean) or _BONUS.search(clean))):

@@ -74,14 +74,7 @@ def prepare(message, limit=800, *, fingerprint_only=False):
                 urls.append(urlunsplit((parsed.scheme,host,parsed.path[:256],'','')))
         except ValueError:
             pass
-    # Input projection excludes sender/chat IDs and removes URL credentials,
-    # query strings, phone numbers and long wallet/token-like identifiers.
-    projected=re.sub(r'https?://[^\s<>]+',lambda m:'[link:'+normalize_domain(m[0])+']',text,flags=re.I)
-    projected=_MENTION.sub('@contact',projected)
-    projected=re.sub(r'(?<!\w)\+?\d[\d -]{7,}\d(?!\w)','[phone]',projected)
-    projected=re.sub(r'\b[A-Za-z0-9_-]{32,}\b','[identifier]',projected)
-    if len(projected)>limit:
-        projected=projected[:limit//2]+' … '+projected[-limit//2:]
+    projected=project_text(text,limit)
     return {'cid':message['chat']['id'],'mid':message['message_id'],'uid':message['from']['id'],
             'version':fingerprint,'fingerprint':fingerprint,'text':projected,'local_text':text,
             'targets':targets,'urls':sorted(set(urls))[:20],'photo_id':photo.get('file_id'),'image_id':photo_id,
@@ -89,6 +82,17 @@ def prepare(message, limit=800, *, fingerprint_only=False):
             'forwarded':body['forward'],'has_contact':bool(mentions or domains or any(e.get('type') in ('text_link','text_mention') for _,e in _entities(message))),
             'message':{'text':original,'caption':message.get('caption',''),'entities':message.get('entities',[]),
                        'caption_entities':message.get('caption_entities',[]),'reply_markup':message.get('reply_markup',{})}}
+
+
+def project_text(text, limit):
+    """Mask sensitive fields before truncation, including in flood review samples."""
+    projected=re.sub(r'https?://[^\s<>]+',lambda m:'[link:'+normalize_domain(m[0])+']',text,flags=re.I)
+    projected=_MENTION.sub('@contact',projected)
+    projected=re.sub(r'(?<!\w)\+?\d[\d -]{7,}\d(?!\w)','[phone]',projected)
+    projected=re.sub(r'(?<![a-zA-Z0-9_-])[A-Za-z0-9_-]{32,}(?![a-zA-Z0-9_-])','[identifier]',projected)
+    if len(projected)>limit:
+        projected=projected[:limit//2]+' … '+projected[-limit//2:]
+    return projected
 
 
 def normalize_domain(value):

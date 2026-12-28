@@ -95,7 +95,7 @@ def _commercial(text):
                 or invite and contact and _OFFER.search(rest))
 
 
-def first_signals(message):
+def first_signals(message, *, has_contact=False):
     """Classify the original candidate, never a later author's near-copy."""
     text = message.get("text") or message.get("caption") or ""
     folded = _fold(text)
@@ -112,7 +112,7 @@ def first_signals(message):
     ):
         return None
     # Never count a word inside an @handle or URL as a sales pitch.
-    contact = bool(
+    contact = has_contact or bool(
         _MENTION.search(folded)
         or _LINK.search(folded)
         or any(e.get("type") in ("text_link", "text_mention") for _, e in _entities(message))
@@ -124,7 +124,7 @@ def first_signals(message):
         )
     )
     prose = _LINK.sub(" ", _MENTION.sub(" ", folded))
-    if ("能量" in folded or _GUARANTEE.search(folded)) and detect(message):
+    if ("能量" in folded or _GUARANTEE.search(folded)) and detect(message, has_contact=has_contact):
         return True
     for line in re.split(r"\n\s*\n", prose):
         invite = _CTA.search(line) or _INVITE.search(line)
@@ -210,6 +210,10 @@ def candidate(message, text, minimum, metadata):
     raw = message.get("text") or message.get("caption") or ""
     raw_urls = [m[0] for m in _LINK.finditer(raw)]
     hard = (metadata, contacts, links, raw_urls, entities, _PROTECTED.findall(body), _BILLING.findall(body))
+    return sketch_for(hard, core)
+
+
+def sketch_for(hard, core):
     digest = sha256(core.encode()).digest()
     sketch = array("q", map(hash, core)) if len(core) <= 256 else None
     return hard, digest, sketch, len(core)

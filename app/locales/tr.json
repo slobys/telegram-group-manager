@@ -1181,5 +1181,12 @@
   "普通刷屏": "Mesaj tekrarı",
   "协同广告": "Koordineli reklam",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Etkin kurallardan birinin sağlanması yeterlidir. Koordineli reklam için yalnızca her biri açık tanıtım işaretleri taşıyan benzer mesajlar sayılır. Mod ve yaptırımlar ortaktır.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Her kuralda aynı grup ve konuda hem hesap hem de mesaj eşiğine ulaşılmalıdır. İzleme yalnızca kaydeder. Otomatik temizlik önce tetikleyen mesajı ve başarılı olursa süre içindeki kopyaları siler. Yeniden başlatma veya ayar değişikliği sayaçları sıfırlar."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Her kuralda aynı grup ve konuda hem hesap hem de mesaj eşiğine ulaşılmalıdır. İzleme yalnızca kaydeder. Otomatik temizlik önce tetikleyen mesajı ve başarılı olursa süre içindeki kopyaları siler. Yeniden başlatma veya ayar değişikliği sayaçları sıfırlar.",
+  "广告模板识别": "Reklam şablonu algılama",
+  "忽略不同价格": "Fiyat farklarını yok say",
+  "忽略不同的 @用户名": "Farklı @kullanıcıları yok say",
+  "忽略不同链接": "Farklı bağlantıları yok say",
+  "忽略电话、邮箱和社交账号": "Telefon, e-posta ve sosyal hesapları atla",
+  "忽略随机尾号和符号": "Sondaki rastgele sayı ve simgeleri atla",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Koordineli reklamları etkinleştirin. En az iki farklı iletişim veya bağlantı kümesi ve her iletide açık bir tanıtım çağrısı gerekir. Önce gözlemleyin ve fiyat farklarını koruyun."
 }

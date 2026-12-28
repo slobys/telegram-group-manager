@@ -1181,5 +1181,12 @@
   "普通刷屏": "Takroriy xabarlar",
   "协同广告": "Uyushgan reklama",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Yoqilgan qoidalardan biri bajarilsa kifoya. Uyushgan reklamada faqat har birida aniq reklama belgilari bor o‘xshash xabarlar sanaladi. Rejim va jazolar ikkala qoida uchun umumiy.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Har bir qoida uchun bitta guruh va mavzuda ham hisoblar, ham xabarlar chegarasiga yetish kerak. Kuzatish faqat qayd etadi. Avtomatik tozalash avval sababchi xabarni, muvaffaqiyatli bo‘lsa vaqt oralig‘idagi nusxalarni o‘chiradi. Qayta ishga tushirish yoki sozlamalarni o‘zgartirish hisobni yangilaydi."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Har bir qoida uchun bitta guruh va mavzuda ham hisoblar, ham xabarlar chegarasiga yetish kerak. Kuzatish faqat qayd etadi. Avtomatik tozalash avval sababchi xabarni, muvaffaqiyatli bo‘lsa vaqt oralig‘idagi nusxalarni o‘chiradi. Qayta ishga tushirish yoki sozlamalarni o‘zgartirish hisobni yangilaydi.",
+  "广告模板识别": "Reklama qolipini aniqlash",
+  "忽略不同价格": "Narx farqini hisobga olmaslik",
+  "忽略不同的 @用户名": "Turli @nomlarni hisobga olmaslik",
+  "忽略不同链接": "Turli havolalarni hisobga olmaslik",
+  "忽略电话、邮箱和社交账号": "Telefon, email va ijtimoiy hisoblarni o'tkazish",
+  "忽略随机尾号和符号": "Oxirdagi tasodifiy son va belgilarni o'tkazish",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Muvofiqlashtirilgan reklamalarni yoqing. Kamida ikki xil aloqa yoki havolalar to'plami va har bir xabarda aniq reklama chaqirig'i kerak. Avval kuzating va narx farqini saqlang."
 }

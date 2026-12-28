@@ -1190,5 +1190,12 @@
   "普通刷屏": "Regular flooding",
   "协同广告": "Coordinated ads",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Either enabled rule can trigger. The coordinated ads rule counts only similar posts with clear promotional signals in each. Both rules share the same mode and penalties.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Each rule requires both account and message thresholds in one group and topic. Observe only logs matches. Automatic cleanup deletes the trigger first, then matching copies in the window if successful. Counts reset on restart or settings changes."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Each rule requires both account and message thresholds in one group and topic. Observe only logs matches. Automatic cleanup deletes the trigger first, then matching copies in the window if successful. Counts reset on restart or settings changes.",
+  "广告模板识别": "Ad template detection",
+  "忽略不同价格": "Ignore price differences",
+  "忽略不同的 @用户名": "Ignore different @usernames",
+  "忽略不同链接": "Ignore different links",
+  "忽略电话、邮箱和社交账号": "Ignore phones, emails and social IDs",
+  "忽略随机尾号和符号": "Ignore random suffixes and symbols",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Requires coordinated ad detection. At least two different contact or link sets are needed. Each post must clearly solicit business or signups. Start in observe mode and keep prices distinct."
 }

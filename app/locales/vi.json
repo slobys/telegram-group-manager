@@ -1181,5 +1181,12 @@
   "普通刷屏": "Tin nhắn lặp",
   "协同广告": "Quảng cáo phối hợp",
   "任一开启的规则达标即触发。协同广告只统计每条都有明确推广信号的相似消息。两项共用执行模式和处罚。": "Chỉ cần một quy tắc đang bật đạt ngưỡng. Quảng cáo phối hợp chỉ tính các tin tương tự mà từng tin đều có dấu hiệu quảng bá rõ ràng. Hai quy tắc dùng chung chế độ và hình phạt.",
-  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Mỗi quy tắc phải đạt cả ngưỡng tài khoản và tin nhắn trong cùng nhóm và chủ đề. Theo dõi chỉ ghi nhận. Tự động dọn xóa tin kích hoạt trước rồi xóa các bản sao trong khoảng thời gian nếu thành công. Bộ đếm đặt lại khi khởi động lại hoặc đổi cài đặt."
+  "同群同话题内，每项的人数和条数都要达标。仅观察只记录。自动清理先删触发消息，成功后再清理窗口内的匹配副本。重启或改设置后重新计数。": "Mỗi quy tắc phải đạt cả ngưỡng tài khoản và tin nhắn trong cùng nhóm và chủ đề. Theo dõi chỉ ghi nhận. Tự động dọn xóa tin kích hoạt trước rồi xóa các bản sao trong khoảng thời gian nếu thành công. Bộ đếm đặt lại khi khởi động lại hoặc đổi cài đặt.",
+  "广告模板识别": "Nhận diện mẫu quảng cáo",
+  "忽略不同价格": "Bỏ qua chênh lệch giá",
+  "忽略不同的 @用户名": "Bỏ qua các @tên khác nhau",
+  "忽略不同链接": "Bỏ qua các liên kết khác nhau",
+  "忽略电话、邮箱和社交账号": "Bỏ qua điện thoại, email và tài khoản xã hội",
+  "忽略随机尾号和符号": "Bỏ qua số và ký hiệu ngẫu nhiên ở cuối",
+  "需开启协同广告。至少两组不同的联系方式或链接，且每条正文都有明确招揽意图。建议先观察并保留价格差异。": "Cần bật quảng cáo phối hợp. Yêu cầu ít nhất hai bộ liên hệ hoặc liên kết khác nhau và lời mời chào rõ ràng trong từng tin. Nên quan sát trước và giữ phân biệt giá."
 }

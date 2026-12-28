@@ -25,7 +25,7 @@ from .word_ui import WordUI
 from .word_library import describe_hit
 from .variants import context_matches
 from .membership import is_current_member
-from .cross_flood import COORDINATED, CrossAccountGuard, REASON as CROSS_REASON, qualifies
+from .cross_flood import AD_KINDS, CrossAccountGuard, REASON as CROSS_REASON, qualifies
 from .flood_penalty import penalty_label, apply_penalty, mute_covers, cross_settings
 from .campaigns import Campaigns
 from .flood_ui import FloodUI, cleanup_label, CLEANUP_HINT, scope_label
@@ -117,6 +117,11 @@ PAGE_NUMBERS = {
                 ("cross_ad_window", _ui("检测窗口（秒）"), 5),
                 ("cross_ad_min_chars", _ui("广告正文最短长度"), 1),
                 ("cross_ad_similarity", _ui("相似度（%）"), 1)),
+    "crosstpl": (("cross_tpl_users", _ui("不同账号数"), 1),
+                 ("cross_tpl_limit", _ui("触发条数"), 1),
+                 ("cross_tpl_window", _ui("检测窗口（秒）"), 5),
+                 ("cross_tpl_min_chars", _ui("广告正文最短长度"), 1),
+                 ("cross_tpl_similarity", _ui("相似度（%）"), 1)),
     "members": (("name_length_limit", _ui('允许昵称最大长度'), 5),),
     "wordpenalty": (("word_mute_minutes", _ui('违禁词禁言分钟'), 5),),
     "verify": (("verify_timeout", _ui('验证时限（秒）'), 60),
@@ -459,6 +464,8 @@ class GroupBot:
             keyboard.extend(controls)
         elif what in ("crossnormal", "crossad"):
             text, keyboard = self.flood_ui.trigger_page(chat_id, what, keyboard)
+        elif what == "crosstpl":
+            text, keyboard = self.flood_ui.template_page(chat_id, keyboard)
         elif what in ("floodmutetime", "floodbantime"):
             text, controls = self.flood_ui.duration(chat_id, ban=what == "floodbantime")
             keyboard.extend(controls)
@@ -1051,7 +1058,7 @@ class GroupBot:
             if not low <= proposed <= high:
                 return self.answer(qid, _ui('范围必须在 {p0}–{p1} 之间', p0=low, p1=high), alert=True)
             self.store.set(chat_id, key, proposed)
-            if origin in ("crossflood", "crossnormal", "crossad"):
+            if origin in ("crossflood", "crossnormal", "crossad", "crosstpl"):
                 self.cross_guard.clear(chat_id)
             label = next(label for name, label, _ in controls if name == key)
             self.answer(qid, _ui('✅ {p0} = {p1}', p0=label, p1=proposed))
@@ -1360,17 +1367,17 @@ class GroupBot:
         people = {}
         # Never pool evidence to reach a threshold. Share membership checks,
         # then combine only independently eligible waves for a single action.
-        candidates = [event, event.pop("similar", None), event.pop("exact", None)]
+        candidates = [event] + [event.pop(k, None) for k in ("coordinated", "similar", "exact")]
         waves = [w for w in candidates if w and self._validate_wave(w, current, people)]
         if not waves:
             return None
         primary = next((w for w in waves if w["established"]), None)
         primary = primary or next((w for w in waves if w["state"]), waves[0])
         primary["evidence"] = [
-            (w["key"], w["limits"], w["rows"], w["established"], w["match_kind"] == COORDINATED)
+            (w["key"], w["limits"], w["rows"], w["established"], w["match_kind"] in AD_KINDS)
             for w in waves
         ]
-        primary["ordinary_ids"] = {r["mid"] for w in waves if w["match_kind"] != COORDINATED for r in w["rows"]}
+        primary["ordinary_ids"] = {r["mid"] for w in waves if w["match_kind"] not in AD_KINDS for r in w["rows"]}
         if len(waves) > 1:
             merged = {r["mid"]: r for w in waves for r in w["rows"]}
             primary["rows"] = sorted(merged.values(), key=lambda r: (r["time"], r["mid"]))
@@ -1383,7 +1390,7 @@ class GroupBot:
         cid = current["chat"]["id"]
         valid = []
         for row in event["rows"]:
-            if event["match_kind"] == COORDINATED and self.campaigns.ad_exempt(row):
+            if event["match_kind"] in AD_KINDS and self.campaigns.ad_exempt(row):
                 continue
             uid = row["uid"]
             if uid not in people:
