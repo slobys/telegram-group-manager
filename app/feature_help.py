@@ -2,7 +2,7 @@
 from urllib.parse import quote
 
 from .i18n import msg as _ui
-from .flood_ui import cleanup_label, CLEANUP_HINT, match_hint
+from .flood_ui import cleanup_label, CLEANUP_HINT, match_hint, scope_details
 from . import promotion
 
 
@@ -110,7 +110,6 @@ OCR删除不追加违禁词/防刷屏的禁言、踢出、封禁，也不计全�
 • 关闭：不参与检测。
 • 仅观察：记录命中，不删帖、不处罚。
 • 自动清理：先删除触发消息，成功后清理窗口内缓存的同内容消息。
-• 只处罚当前触发者，早先作者只撤回、不追罚，降低复制正常消息反向处罚原作者的风险。
 
 需要防刷屏主开关开启，全局观察优先。比较完整内容、媒体标识与链接，不做语义相似合并；不扫描群历史，重启或改参数后重新累计。"""), "cross-account-flood.html"),
     "penalties": (_ui("""📖 防刷屏惩罚 · 功能说明
@@ -118,7 +117,7 @@ OCR删除不追加违禁词/防刷屏的禁言、踢出、封禁，也不计全�
 触发消息成功删除后，再执行选中的成员处罚：
 • 仅撤回消息，不处罚：不追加成员处罚，本次刷屏不计全局累计禁言。
 • 警告：累加本群警告，达到{warn_limit}次后尝试禁言{flood_mute_minutes}分钟；成功才清零，失败保留。
-• 禁言：限制当前发送者{flood_mute_minutes}分钟。
+• 禁言：限制目标成员{flood_mute_minutes}分钟。
 • 踢出：移出，允许重新加入。
 • 踢出＋封禁：阻止重进，到期或解封后才能加入；0分钟表示永久。
 
@@ -495,6 +494,8 @@ class FeatureHelp:
                           flood_trigger=values["flood_limit"]+1,
                           media_trigger=values["media_flood_limit"]+1)
         text = template.format(**values)
+        if topic in ("crossflood", "penalties", "flood"):
+            text += "\n\n" + scope_details(values)
         if topic == "crossflood":
             text += "\n\n" + match_hint(values)
             if values["cross_match"] == "exact":

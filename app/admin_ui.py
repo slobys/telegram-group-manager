@@ -534,7 +534,7 @@ class AdminUI:
                 return self._prompt(uid, draft)
             if action in ("pack", "packmode", "packpreset", "packpage", "pexclude", "wordexport", "variantmode", "variantpreset"):
                 return bot.word_ui.callback(uid, cid, action, arg, mid, qid)
-            if action in ("fpenalty", "fcleanup", "crossmode", "crossmatch", "fmutetime", "fbantime"):
+            if action in ("fpenalty", "fcleanup", "crossmode", "crossmatch", "crossscope", "fmutetime", "fbantime"):
                 return bot.flood_ui.callback(uid, cid, action, arg, mid, qid)
             if action == "word":
                 self.word_choice(uid, cid, arg)

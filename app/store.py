@@ -51,6 +51,7 @@ DEFAULTS = {
     "flood_mute_minutes": 10,
     "flood_ban_minutes": 1440,
     "cross_flood_mode": "off",
+    "cross_penalty_scope": "trigger",
     "cross_flood_limit": 5,
     "cross_flood_users": 3,
     "cross_flood_window": 60,
@@ -464,6 +465,8 @@ class Store:
             raise ValueError(_ui('跨账号检测模式只能为 off、observe、enforce'))
         if name == "cross_match" and value not in ("exact", "similar"):
             raise ValueError(_ui('未知跨账号检测模式。'))
+        if name == "cross_penalty_scope" and value not in ("trigger", "all"):
+            raise ValueError(_ui('未知防刷屏设置。'))
         if name == "promotion_mode" and value not in ("off", "observe", "enforce"):
             raise ValueError(_ui('未知设置'))
         if name == "word_notice_seconds" and (

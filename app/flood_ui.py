@@ -1,10 +1,25 @@
 """Preview-confirmed flood policies using the existing private admin controls."""
 from .i18n import msg as _ui, join_text
 from .cross_flood import SIMILAR
-from .flood_penalty import CLEANUP, FLOOD_SETTINGS, PENALTIES, penalty_label
+from .flood_penalty import CLEANUP, FLOOD_SETTINGS, MEMBER_PENALTIES, PENALTIES, penalty_label
 
 MODES = {"off": _ui('关闭'), "observe": _ui('仅观察'), "enforce": _ui('自动清理')}
 MATCHES = {"exact": _ui("仅精确匹配"), "similar": "＋ " + SIMILAR}
+SCOPES = {"trigger": _ui("只处罚当前触发者"), "all": _ui("处罚所有参与账号")}
+SCOPE_HINT = _ui("两种方式都清理命中的消息。选全部时，每轮每个账号最多处罚一次，原作者也可能被误罚。")
+
+
+def scope_label(settings):
+    return _ui("跨账号处罚对象") + " · " + SCOPES[settings["cross_penalty_scope"]]
+
+
+def scope_details(settings):
+    mode = settings["flood_penalty"]
+    action = penalty_label(settings) if mode != "delete" else _ui("沿用全局累计规则")
+    text = scope_label(settings) + "\n" + _ui("⚖️ 惩罚") + " · " + action + "\n" + SCOPE_HINT
+    if mode in ("none", "delete"):
+        text += "\n" + _ui("要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。")
+    return text
 
 
 def match_hint(settings):
@@ -35,20 +50,23 @@ class FloodUI:
 
     def cross(self, cid):
         s, b = self.bot.store.settings(cid), self.bot._button
-        text = (_ui('👥 跨账号重复消息\n模式：{p0} · 主防刷屏{p1}\n规则：同一群/话题 {p2} 秒内，至少{p3}个账号，累计{p4}条相同内容。文字至少{p5}个非空白字符。\n比较完整正文/说明、媒体标识、按钮与隐藏链接，统一大小写/全半角/零宽；不做谐音或语义相似合并。相同媒体也可检测，普通短回复默认不计。无参数成员命令（如/checkin）不计入本项，仍受其他防护。\n命中后清理窗口内缓存的同内容消息，之后继续发送也拦截，安静一个窗口后解除。仅当前触发者按防刷屏处罚，早先作者只撤回、不追罚。\n管理员/机器人豁免，清理前核验身份；每个内容最多缓存100条，仅保存摘要和ID，重启清空。无法读取群历史、无法撤销此前已经执行的签到/兑换。\n默认关闭，先观察；全局观察优先。处罚见「防刷屏 → 惩罚」。', p0=MODES[s['cross_flood_mode']], p1=_ui('开') if s['anti_flood'] else _ui('关'), p2=s['cross_flood_window'], p3=s['cross_flood_users'], p4=s['cross_flood_limit'], p5=s['cross_flood_min_chars']))
+        text = (_ui('👥 跨账号重复消息\n模式：{p0} · 主防刷屏{p1}\n规则：同一群/话题 {p2} 秒内，至少{p3}个账号，累计{p4}条相同内容。文字至少{p5}个非空白字符。\n比较完整正文/说明、媒体标识、按钮与隐藏链接，统一大小写/全半角/零宽；不做谐音或语义相似合并。相同媒体也可检测，普通短回复默认不计。无参数成员命令（如/checkin）不计入本项，仍受其他防护。\n命中后清理窗口内缓存的同内容消息，之后继续发送也拦截，安静一个窗口后解除。\n管理员/机器人豁免，清理前核验身份；每个内容最多缓存100条，仅保存摘要和ID，重启清空。无法读取群历史、无法撤销此前已经执行的签到/兑换。\n默认关闭，先观察；全局观察优先。处罚见「防刷屏 → 惩罚」。', p0=MODES[s['cross_flood_mode']], p1=_ui('开') if s['anti_flood'] else _ui('关'), p2=s['cross_flood_window'], p3=s['cross_flood_users'], p4=s['cross_flood_limit'], p5=s['cross_flood_min_chars']))
         if s["cross_match"] == "similar":
             text = match_hint(s) + "\n\n" + _ui("相同内容") + "\n" + text
+        text += "\n\n" + scope_details(s)
         kb = [[b(("✅ " if s["cross_flood_mode"] == mode else "")+label, _ui('ad:{p0}:crossmode:{p1}', p0=cid, p1=mode))
                for mode, label in MODES.items()]]
         kb.append([b(("✅ " if s["cross_match"] == mode else "") + label, f"ad:{cid}:crossmatch:{mode}")
                    for mode, label in MATCHES.items()])
+        kb.append([b(("✅ " if s["cross_penalty_scope"] == mode else "") + label, f"ad:{cid}:crossscope:{mode}")
+                   for mode, label in SCOPES.items()])
         kb += [[b(_ui('⚖️ 惩罚'), _ui('v:{p0}:floodpenalty', p0=cid)), b(_ui('🔍 防护记录'), _ui('v:{p0}:audit', p0=cid))],
                [b(_ui('⬅️ 返回防刷屏'), _ui('v:{p0}:flood', p0=cid))]]
         return text, kb
 
     def penalties(self, cid):
         s, b = self.bot.store.settings(cid), self.bot._button
-        text = (_ui('⚖️ 反刷屏惩罚\n\n当前：{p0}\n禁言时长：{p1} 分钟\n封禁时长：{p2}\n警告累计上限：{p3}次，与手动警告共用；达限成功禁言后清零。\n先成功撤回触发消息，再处罚当前发送者。跨账号回溯只清理同内容，不追罚早先作者。\n警告、禁言、踢出、封禁仅支持超级群，需删除消息和限制成员权限。踢出允许重进；封禁到期才可重进，0分钟为永久。Telegram在超级群封禁时会同时撤销该成员的其他历史消息。\n「仅撤回消息，不处罚」也不计全局累计禁言；其他明确处罚不叠加全局累计禁言。', p0=penalty_label(s), p1=s['flood_mute_minutes'], p2=str(s['flood_ban_minutes']) + _ui(' 分钟') if s['flood_ban_minutes'] else _ui('永久'), p3=s['warn_limit']))
+        text = (_ui('⚖️ 反刷屏惩罚\n\n当前：{p0}\n禁言时长：{p1} 分钟\n封禁时长：{p2}\n警告累计上限：{p3}次，与手动警告共用；达限成功禁言后清零。\n警告、禁言、踢出、封禁仅支持超级群，需删除消息和限制成员权限。踢出允许重进；封禁到期才可重进，0分钟为永久。Telegram在超级群封禁时会同时撤销该成员的其他历史消息。\n「仅撤回消息，不处罚」也不计全局累计禁言；其他明确处罚不叠加全局累计禁言。', p0=penalty_label(s), p1=s['flood_mute_minutes'], p2=str(s['flood_ban_minutes']) + _ui(' 分钟') if s['flood_ban_minutes'] else _ui('永久'), p3=s['warn_limit']))
         if s["flood_penalty"] == "delete" and s["auto_mute_enabled"]:
             text += _ui('\n⚠️ 全局累计违规禁言已开启；旧版「单次仅删除」仍沿用该累计规则，可选择「仅撤回消息，不处罚」退出。')
         options = (("warn", _ui('⚠️ 警告')), ("mute", _ui('🔇 禁言')), ("kick", _ui('🚪 踢出')), ("ban", _ui('⛔ 踢出＋封禁')), ("none", _ui('仅撤回消息，不处罚')))
@@ -59,6 +77,8 @@ class FloodUI:
               [b(_ui('⏱️ 设置禁言时长'), _ui('v:{p0}:floodmutetime', p0=cid)), b(_ui('⏱️ 设置封禁时长'), _ui('v:{p0}:floodbantime', p0=cid))],
               [b(_ui('⬅️ 返回防刷屏'), _ui('v:{p0}:flood', p0=cid))]]
         text += "\n\n🧹 " + cleanup_label(s) + "\n" + CLEANUP_HINT
+        text += "\n\n" + scope_label(s) + "\n" + SCOPE_HINT
+        kb.insert(-1, [b(_ui("👥 跨账号重复"), f"v:{cid}:crossflood")])
         kb.insert(-1, [b(("✅ " if s["flood_cleanup"] == mode else "")+label, f"ad:{cid}:fcleanup:{mode}")
                        for mode, label in CLEANUP.items()])
         return text, kb
@@ -92,13 +112,17 @@ class FloodUI:
                 summaries.append(_ui('跨账号重复 → ')+MODES[value])
             elif key == "cross_match":
                 summaries.append(_ui('跨账号重复 → ') + MATCHES[value])
+            elif key == "cross_penalty_scope":
+                summaries.append(_ui('跨账号重复 → ') + MODES[draft["values"]["expected"]["cross_flood_mode"]])
             else:
                 summaries.append((_ui('封禁时长') if key == "flood_ban_minutes" else _ui('禁言时长'))+_ui(' → {p0}分钟', p0=value)+(_ui('（永久）') if value == 0 else ""))
         effective = {**draft["values"]["expected"], **changes}
+        if "cross_penalty_scope" in changes or effective["cross_penalty_scope"] == "all":
+            summaries.append(scope_details(effective))
         if effective.get("cross_match") == "similar" and ("cross_match" in changes or "cross_flood_mode" in changes):
             summaries.append(match_hint(effective))
         summaries.append(_ui('确认后持续保存；十分钟只限制本次确认。已存在的禁言/封禁期限不会自动更改。'))
-        if changes.get("flood_penalty") == "ban":
+        if effective["flood_penalty"] == "ban" and ("flood_penalty" in changes or effective["cross_penalty_scope"] == "all"):
             summaries.append(_ui('⚠️ Telegram封禁会同时撤销该成员的其他历史消息。'))
         return admin._preview(uid, draft, join_text('\n', summaries), mid)
 
@@ -119,6 +143,10 @@ class FloodUI:
             if arg not in MATCHES:
                 raise ValueError(_ui('未知跨账号检测模式。'))
             changes = {"cross_match": arg}
+        elif action == "crossscope":
+            if arg not in SCOPES:
+                raise ValueError(_ui('未知防刷屏设置。'))
+            changes = {"cross_penalty_scope": arg}
         else:
             value = int(arg)
             if not (0 if action == "fbantime" else 1) <= value <= 525600:
@@ -130,12 +158,17 @@ class FloodUI:
     def commit(self, draft):
         cid, values = draft["cid"], draft["values"]
         changes = values["changes"]
+        effective = {**values["expected"], **changes}
+        enable_all = (effective["cross_penalty_scope"] == "all"
+                      and effective["cross_flood_mode"] == "enforce"
+                      and ("cross_penalty_scope" in changes or "cross_flood_mode" in changes))
         if (changes.get("cross_flood_mode") == "enforce" or "flood_penalty" in changes
+                or enable_all
                 or changes.get("cross_match") == "similar" and values["expected"]["cross_flood_mode"] == "enforce"
                 or changes.get("flood_cleanup") in ("same", "wave")):
             if not self.bot.bot_can(cid, "can_delete_messages"):
                 raise ValueError(_ui('机器人缺少删除消息权限。'))
-        if changes.get("flood_penalty") in ("warn", "mute", "kick", "ban"):
+        if (enable_all or "flood_penalty" in changes) and effective["flood_penalty"] in MEMBER_PENALTIES:
             if not self.bot.is_supergroup(cid) or not self.bot.bot_can(cid, "can_restrict_members"):
                 raise ValueError(_ui('成员处罚需要超级群和限制成员权限。'))
         self.bot.store.set_flood_settings(cid, changes, expected=values["expected"])

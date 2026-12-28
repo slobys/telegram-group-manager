@@ -212,6 +212,23 @@ class CleanupTests(unittest.TestCase):
 
 
 class AIOverlapTests(AIGuardFixture):
+    def test_participant_already_handled_by_ai_gets_no_second_penalty(self):
+        self.changes(observe_only=False)
+        for key, value in (("anti_flood", True), ("cross_flood_mode", "enforce"),
+                           ("cross_penalty_scope", "all"), ("flood_penalty", "warn")):
+            self.store.set(-1001, key, value)
+        for mid, uid in enumerate((2, 3, 2, 3, 4), 1):
+            self.group(LOCAL, mid=mid, uid=uid)
+            if mid == 1:
+                self.drain()
+        self.drain()
+        self.assertEqual([p["user_id"] for p in self.actions("restrictChatMember")], [2])
+        self.assertEqual([self.store.warning(-1001, uid, 0) for uid in (2, 3, 4)], [0, 1, 1])
+        deleted = [p["message_id"] for p in self.actions("deleteMessage")]
+        for batch in self.actions("deleteMessages"):
+            deleted.extend(batch["message_ids"])
+        self.assertCountEqual(deleted, range(1, 6))
+
     def test_similar_campaign_cleanup_retires_pending_ai_verdicts(self):
         self.changes(observe_only=False)
         for key, value in (("anti_flood", True), ("cross_match", "similar"),

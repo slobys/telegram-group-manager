@@ -6,7 +6,7 @@ from hashlib import sha256
 from itertools import islice
 
 from . import similar_ads
-from .flood_penalty import CROSS_KEYS
+from .flood_penalty import CROSS_KEYS, punish_all_participants
 from .moderation import normalize
 from .points import MEMBER_COMMANDS as POINT_COMMANDS
 from .economy_commands import MEMBER_COMMANDS as ECONOMY_COMMANDS
@@ -112,10 +112,19 @@ class CrossAccountGuard:
         if key is None:
             return None
         bucket = self.buckets[key]
-        active = self.active.get(key, 0) > row["time"]
+        active = key in self.active and self.active[key][0] > row["time"]
         if active or (len(bucket) >= settings["cross_flood_limit"]
                       and len({r["uid"] for r in bucket.values()}) >= settings["cross_flood_users"]):
-            return {"key": key, "rows": list(bucket.values()), "active": active,
+            rows = list(bucket.values())
+            if active:
+                # A failed trigger can leave earlier, individually deleted
+                # evidence waiting for the first successful cleanup.
+                handled = self.active[key][1]
+                punish_all = punish_all_participants(settings)
+                rows = [r for r in rows if not r["processed"] or (
+                    punish_all and r["uid"] not in handled
+                    and (r.get("confirmed") or r.get("handled")))]
+            return {"key": key, "rows": rows, "active": active,
                     "window": window, "match_kind": SIMILAR if name == "similar" else ""}
 
     def clear(self, cid):
@@ -124,12 +133,46 @@ class CrossAccountGuard:
                 self.invalidate(chat, mid)
         # Seen IDs remain to reject replayed messages after changing settings.
 
-    def mark_processed(self, cid, mid):
-        if (cid, mid) in self.records:
-            self.records[cid, mid]["processed"] = True
+    def mark_processed(self, cid, mid, *, handled=False):
+        row = self.records.get((cid, mid))
+        if row:
+            row["processed"] = True
+            if handled:
+                row["handled"] = True
+
+    def note_deletion(self, cid, mid, *, handled):
+        """Only individually confirmed text deletions can support a penalty."""
+        row = self.records.get((cid, mid))
+        if row:
+            row["confirmed"] = True
+            row["handled"] = handled
 
     def activate(self, event, window, now=None):
-        self.active[event["key"]] = (time.monotonic() if now is None else now)+window
+        until = (time.monotonic() if now is None else now) + window
+        key = event["key"]
+        handled = self.active[key][1] if event["active"] else set()
+        event["handled"] = handled
+        self.active[key] = (until, handled)
+
+    def merge_penalties(self, primary, secondary):
+        """Overlapping exact and similar detections share one action per author."""
+        handled = primary["handled"]
+        if handled is secondary["handled"]:
+            return
+        for uid in secondary["handled"]:
+            self.claim_author(primary, uid)
+        key = secondary["key"]
+        self.active[key] = (self.active[key][0], handled)
+
+    @staticmethod
+    def claim_author(event, uid):
+        # An indefinitely active campaign must not grow an unbounded user list.
+        # Keep deleting after saturation, without risking duplicate penalties.
+        handled = event["handled"]
+        if uid in handled or len(handled) >= 1000:
+            return False
+        handled.add(uid)
+        return True
 
     def check(self, message, settings, *, is_edit=False, now=None):
         now = time.monotonic() if now is None else now

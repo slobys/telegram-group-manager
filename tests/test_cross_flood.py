@@ -107,6 +107,25 @@ class CrossGuardTests(unittest.TestCase):
         self.assertEqual(sum(not r["processed"] for r in later["rows"]), 1)
         self.assertIsNone(self.check(9, 7, tick=126))
 
+    def test_shared_author_limit_stops_more_penalties_but_keeps_cleaning(self):
+        self.conf.update(cross_penalty_scope="all", flood_penalty="warn", cross_match="similar")
+        for mid in range(1, 6):
+            event = self.check(mid + 1, mid, AD)
+        exact = event["exact"]
+        for group in (event, exact):
+            self.guard.activate(group, group["window"], now=10)
+        event["handled"].update(range(2, 1001))
+        exact["handled"].update((1001, 1002))
+        self.guard.merge_penalties(event, exact)
+        for mid in range(1, 6):
+            self.guard.mark_processed(-1001, mid)
+        later = self.check(1003, 6, AD, tick=11)
+        for group in (later, later["exact"]):
+            self.assertEqual([r["mid"] for r in group["rows"]], [6])
+            self.guard.activate(group, group["window"], now=11)
+            self.assertEqual(len(group["handled"]), 1000)
+            self.assertFalse(self.guard.claim_author(group, 1003))
+
     def test_per_content_and_global_cache_bounds(self):
         for mid in range(1, 150):
             self.check(mid+1, mid)
@@ -277,6 +296,173 @@ class CrossFlowTests(unittest.TestCase):
     def similar_wave(self, start=1):
         for mid, (uid, tail) in enumerate(zip((2, 3, 2, 3, 4), TAILS), start):
             self.group(uid, mid, AD + tail)
+
+    def enable_all(self, penalty="warn", match="similar"):
+        for key, value in (("cross_flood_mode", "enforce"), ("cross_penalty_scope", "all"),
+                           ("cross_match", match), ("flood_penalty", penalty)):
+            self.store.set(-1001, key, value)
+
+    def test_scope_buttons_preview_conflict_rights_and_revert(self):
+        self.store.set(-1001, "cross_flood_mode", "enforce")
+        self.store.set(-1001, "flood_penalty", "ban")
+        self.click("v:-1001:crossflood")
+        def scopes():
+            return {b["callback_data"]: b["text"] for row in self.page()["reply_markup"]["inline_keyboard"]
+                    for b in row if "crossscope" in b.get("callback_data", "")}
+        self.assertEqual(scopes()["ad:-1001:crossscope:trigger"], "✅ 只处罚当前触发者")
+        self.click("ad:-1001:crossscope:all")
+        self.assertIn("原作者", self.page()["text"])
+        self.assertIn("其他历史消息", self.page()["text"])
+        self.assertEqual(self.store.settings(-1001)["cross_penalty_scope"], "trigger")
+        self.store.set(-1001, "flood_penalty", "mute")
+        self.confirm()
+        self.assertEqual(self.store.settings(-1001)["cross_penalty_scope"], "trigger")
+        self.click("ad:-1001:crossscope:all")
+        with patch.object(self.bot, "bot_can", side_effect=lambda cid, right: right == "can_delete_messages"):
+            self.confirm()
+        self.assertEqual(self.store.settings(-1001)["cross_penalty_scope"], "trigger")
+        self.click("ad:-1001:crossscope:all")
+        self.confirm()
+        self.assertEqual(scopes()["ad:-1001:crossscope:all"], "✅ 处罚所有参与账号")
+        self.assertEqual(self.store.settings(-1002)["cross_penalty_scope"], "trigger")
+        for route in ("v:-1001:flood", "v:-1001:floodpenalty", "fh:-1001:crossflood", "fh:-1001:floodpenalty"):
+            self.click(route)
+            self.assertIn("处罚所有参与账号", self.page()["text"])
+            self.assertNotIn("不追罚", self.page()["text"])
+        self.click("ad:-1001:crossscope:trigger")
+        with patch.object(self.bot, "bot_can", return_value=False):
+            self.confirm()
+        self.assertEqual(self.store.settings(-1001)["cross_penalty_scope"], "trigger")
+        self.click("ad:-1001:crossscope:everyone")
+        self.assertNotIn(1, self.bot.admin_ui.drafts)
+        with self.assertRaises(ValueError):
+            self.store.set(-1001, "cross_penalty_scope", "everyone")
+
+    def test_all_participants_own_confirmed_delete_and_one_warning_per_wave(self):
+        self.enable_all()
+        self.group(2, 20, "OpenWrt 24.10 能不能升级？")
+        self.group(3, 21, AD + " 112", message_thread_id=8)
+        self.group(3, 22, AD + " 113")
+        self.group(3, 22, "已改成普通消息", edit=True)
+        self.group(1, 23, AD + " 114")
+        self.similar_wave()
+        self.assertEqual([p["message_id"] for p in self.calls("deleteMessage")], [5, 1, 2])
+        self.assertEqual([p["message_ids"] for p in self.calls("deleteMessages")], [[3, 4]])
+        entries = self.store.audit_page(-1001)[0]
+        self.assertEqual({r["target_id"] for r in entries if r["penalty_result"] == "已警告 1/3"}, {2, 3, 4})
+        self.assertTrue(all(r["outcome"] == "deleted" for r in entries if r["penalty"]))
+        self.assertEqual(self.store.stats(-1001)["deleted"], 3)
+        self.assertEqual(self.store.stats(-1001)["cross_cleanup_requested"], 2)
+        self.group(2, 6, AD + " 876")
+        self.group(3, 7, AD + "💬")
+        self.group(4, 8, AD + " 877")
+        self.group(5, 9, AD + " 888")
+        self.group(5, 9, AD + " 888")
+        self.assertEqual([self.store.warning(-1001, uid, 0) for uid in (1, 2, 3, 4, 5)], [0, 1, 1, 1, 1])
+        self.assertEqual(len(self.calls("deleteMessage")), 7)
+        self.assertFalse(self.calls("restrictChatMember"))
+
+    def test_exact_and_similar_overlap_all_actions_once_and_new_wave(self):
+        self.enable_all("mute")
+        self.store.set(-1001, "auto_mute_enabled", True)
+        for tick, start in ((100, 1), (230, 10)):
+            with patch("app.cross_flood.time.monotonic", return_value=tick):
+                self.wave(start=start, text=AD)
+                self.group(2, start+5, AD+" 568")
+                self.group(3, start+6, AD)
+        self.assertCountEqual([p["user_id"] for p in self.calls("restrictChatMember")], [2, 3, 4, 5]*2)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM moderation_events").fetchone()[0], 0)
+
+    def test_exact_all_kick_ban_and_no_penalty(self):
+        for n, (mode, method) in enumerate((("kick", "unbanChatMember"), ("ban", "banChatMember"))):
+            self.enable_all(mode, "exact")
+            self.wave(start=1+10*n, text=f"同一段广告请联系我{n}")
+            self.assertCountEqual([p["user_id"] for p in self.calls(method)], [2, 3, 4, 5])
+        for idx, mode in enumerate(("none", "delete")):
+            self.enable_all(mode, "exact")
+            self.wave(start=31+10*idx, text=f"清理消息不追加处罚{idx}")
+        self.assertEqual(len(self.calls("banChatMember")), 4)
+        self.assertEqual(len(self.calls("unbanChatMember")), 4)
+        self.assertFalse(self.calls("restrictChatMember"))
+        self.assertEqual([p["message_ids"] for p in self.calls("deleteMessages")][-2:],
+                         [[31, 32, 33, 34], [41, 42, 43, 44]])
+
+    def test_all_failed_deletions_only_retry_unconfirmed_users(self):
+        self.enable_all("mute")
+        original = self.api.safe
+        def safe(method, **kw):
+            if method == "deleteMessage" and kw["message_id"] in (1, 3):
+                return None
+            return original(method, **kw)
+        with patch.object(self.api, "safe", side_effect=safe):
+            self.similar_wave()
+        self.assertCountEqual([p["user_id"] for p in self.calls("restrictChatMember")], [3, 4])
+        self.assertEqual([p["message_ids"] for p in self.calls("deleteMessages")], [[4]])
+        self.group(4, 6, AD + " 99")
+        self.assertCountEqual([p["user_id"] for p in self.calls("restrictChatMember")], [2, 3, 4])
+        self.assertEqual([p["message_ids"] for p in self.calls("deleteMessages")], [[4], [3]])
+
+    def test_all_abort_on_failed_trigger_or_observe(self):
+        self.enable_all("ban")
+        with patch.object(self.api, "safe", return_value=None):
+            self.similar_wave()
+        self.assertEqual(self.store.stats(-1001).get("actions", 0), 0)
+        for start, mode, global_observe in ((11, "observe", False), (21, "enforce", True)):
+            self.store.set(-1001, "cross_flood_mode", mode)
+            self.store.set(-1001, "observe_only", global_observe)
+            self.similar_wave(start)
+        self.assertFalse(self.calls("banChatMember") or self.calls("deleteMessages") or self.calls("deleteMessage"))
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM auto_flood_actions").fetchone()[0], 0)
+
+    def test_retry_keeps_confirmed_text_evidence_without_deleting_twice(self):
+        self.enable_all("warn")
+        self.store.add_filter(-1001, "word", "活动福利", "活动福利")
+        original = self.api.safe
+        def safe(method, **kw):
+            if method == "deleteMessage" and kw["message_id"] == 5:
+                return None
+            return original(method, **kw)
+        with patch.object(self.api, "safe", side_effect=safe):
+            self.similar_wave()
+        self.assertEqual([self.store.warning(-1001, uid, 0) for uid in (2, 3, 4)], [0, 0, 0])
+        self.group(5, 6, AD + " 999")
+        self.assertEqual([self.store.warning(-1001, uid, 0) for uid in (2, 3, 4, 5)], [1, 1, 1, 1])
+        self.assertCountEqual([p["message_id"] for p in self.calls("deleteMessage")], range(1, 7))
+        self.assertFalse(self.calls("deleteMessages"))
+
+    def test_all_rechecks_targets_after_deletion_and_handles_partial_failure(self):
+        self.enable_all("mute")
+        call = self.api.call
+        def api(method, **kw):
+            if method == "getChatMember" and kw["user_id"] == 2 and len(self.calls("deleteMessage")) >= 2:
+                return {"status": "administrator"}
+            if method == "restrictChatMember" and kw["user_id"] == 4:
+                return None
+            return call(method, **kw)
+        with patch.object(self.api, "call", side_effect=api):
+            self.similar_wave()
+        self.assertEqual([p["user_id"] for p in self.calls("restrictChatMember")], [3])
+        outcomes = {r["target_id"]:r["penalty_result"] for r in self.store.audit_page(-1001)[0] if r["penalty"]}
+        self.assertIn("失败", outcomes[4])
+        self.assertIn("失败", outcomes[2])
+        self.assertIn("已禁言", outcomes[3])
+        self.assertEqual(self.store.stats(-1001)["actions"], 1)
+
+    def test_all_already_deleted_text_can_count_but_not_double_punish(self):
+        self.enable_all("warn")
+        self.store.add_filter(-1001, "word", "活动福利", "活动福利")
+        self.similar_wave()
+        self.assertEqual(len(self.calls("deleteMessage")), 5)
+        self.assertFalse(self.calls("deleteMessages"))
+        self.assertEqual([self.store.warning(-1001, uid, 0) for uid in (2, 3, 4)], [1, 1, 1])
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM auto_flood_actions").fetchone()[0], 3)
+
+    def test_all_no_repunishment_of_already_muted_word_author(self):
+        self.enable_all("warn")
+        self.store.add_filter(-1001, "word", "活动福利", "活动福利")
+        self.store.set(-1001, "word_penalty", "mute")
+        self.similar_wave()
+        self.assertEqual([self.store.warning(-1001, uid, 0) for uid in (2, 3, 4)], [0, 0, 1])
 
     def test_similar_multi_account_cleanup_skips_chat_and_never_repeats_penalty(self):
         self.store.set(-1001, "cross_flood_mode", "enforce")
@@ -687,6 +873,7 @@ class FloodPersistenceTests(unittest.TestCase):
                 row = store.audit_page(-1)[0][0]
                 self.assertEqual((row["reason"], row["penalty"], row["penalty_result"]), ("旧记录", "", ""))
                 self.assertEqual(store.settings(-1)["flood_mute_minutes"], 35)
+                self.assertEqual(store.settings(-1)["cross_penalty_scope"], "trigger")
                 self.assertEqual(store.settings(-1)["cross_flood_mode"], "off")
                 self.assertTrue(store.claim_flood_penalty(-1, 2, 2, "mute"))
                 store.audit(-1, 3, 2, REASON, "cleared")
@@ -709,6 +896,7 @@ class FloodPersistenceTests(unittest.TestCase):
             store.add_filter(-1, "word", "旧词", "旧词")
             store.set(-1, "flood_penalty", "delete")
             store.set(-1, "flood_ban_minutes", 525600)
+            store.set(-1, "cross_penalty_scope", "all")
             self.assertTrue(store.claim_flood_penalty(-1, 2, 1, "warn"))
             store.close()
             store = Store(path)
@@ -717,6 +905,7 @@ class FloodPersistenceTests(unittest.TestCase):
                 self.assertEqual(store.settings(-1)["flood_penalty"], "delete")
                 self.assertEqual(store.settings(-1)["cross_flood_mode"], "off")
                 self.assertEqual(store.settings(-1)["flood_ban_minutes"], 525600)
+                self.assertEqual(store.settings(-1)["cross_penalty_scope"], "all")
                 self.assertEqual(store.filter_count(-1, "word"), 1)
                 snapshot = {"flood_penalty": "delete"}
                 with self.assertRaises(ValueError):
