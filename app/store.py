@@ -53,8 +53,7 @@ DEFAULTS = {
     "cross_flood_mode": "off",
     "cross_penalty_scope": "trigger",
     "cross_policy": "inherit",
-    "cross_first": True,
-    "cross_strong": True,
+    "cross_first_mode": "smart",
     "cross_tech": True,
     "cross_code": True,
     "cross_stickers": True,
@@ -96,7 +95,7 @@ TOGGLES = {"block_links", "block_forward", "anti_flood", "welcome_enabled",
            "word_loose_match", "word_filter_enabled",
            "auto_mute_enabled", "media_flood_enabled",
            "name_guard_enabled", "observe_only", "block_external_channels",
-           "album_single_enabled", "raid_enabled", "cross_first", "cross_strong",
+           "album_single_enabled", "raid_enabled",
            "cross_tech", "cross_code", "cross_stickers", "cross_edits"}
 
 NUMBER_LIMITS = {
@@ -425,7 +424,14 @@ class Store:
         row = self.db.execute("SELECT settings FROM chats WHERE chat_id=?", (int(chat_id),)).fetchone()
         if row is None:
             raise KeyError(_ui('该群尚未加入机器人'))
-        return {**DEFAULTS, **json.loads(row[0])}
+        data = json.loads(row[0])
+        # Old presets set cross_strong implicitly. Preserve an explicitly
+        # disabled first-post guard, otherwise use the new smart default.
+        if "cross_first_mode" not in data and data.get("cross_first") is False:
+            data["cross_first_mode"] = "off"
+        data.pop("cross_first", None)
+        data.pop("cross_strong", None)
+        return {**DEFAULTS, **data}
 
     def content_text(self, chat_id, key):
         """Translate untouched defaults; explicit administrator content stays literal."""
@@ -478,6 +484,8 @@ class Store:
         if name == "cross_penalty_scope" and value not in ("trigger", "all"):
             raise ValueError(_ui('未知防刷屏设置。'))
         if name == "cross_policy" and value not in ("inherit", "none", "day", "week"):
+            raise ValueError(_ui('未知防刷屏设置。'))
+        if name == "cross_first_mode" and value not in ("smart", "always", "off"):
             raise ValueError(_ui('未知防刷屏设置。'))
         if name == "promotion_mode" and value not in ("off", "observe", "enforce"):
             raise ValueError(_ui('未知设置'))

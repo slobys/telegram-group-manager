@@ -1144,7 +1144,6 @@
   "要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。": "Vælg advarsel, begrænsning af beskeder, udsmidning eller blokering.",
   "跨账号处理失败，请查看刷屏事件": "Handling mislykkedes. Se hændelser.",
   "刷屏事件": "Spambølger",
-  "保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。": "Beskyt første afsender ved ét opslag. Redigeringer slettes kun. Profiler for flere konti beholder tilstanden.",
   "脱敏样本": "Sløret eksempel",
   "参与账号": "Deltagere",
   "等待重试": "Afventer nyt forsøg",
@@ -1153,7 +1152,6 @@
   "需复核": "Gennemgå",
   "记录已变化，请刷新。": "Post ændret. Opdater.",
   "保护首发": "Beskyt første",
-  "明确广告除外": "Undtagen tydelige reklamer",
   "技术讨论": "Teknisk debat",
   "命令与代码": "Kommandoer og kode",
   "保护贴纸": "Beskyt stickers",
@@ -1170,5 +1168,15 @@
   "标记误判会停止本轮重试，已删消息无法恢复。解禁请单独操作。": "Stopper nye forsøg. Slettede beskeder kan ikke gendannes. Ophæv skriveforbud separat.",
   "仅记住本条广告指纹，不补罚。": "Gem kun fingeraftrykket uden efterfølgende straf.",
   "至少{p0}个账号": "Mindst {p0} konti",
-  "仅观察内容过滤": "Kun overvågning"
+  "仅观察内容过滤": "Kun overvågning",
+  "智能保护": "Smart beskyttelse",
+  "始终保护首发": "Behold altid den første",
+  "不保护首发": "Ingen beskyttelse",
+  "保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。": "Behold første besked ved tvivl. Fjern den ved tydelig reklame, kendt annonce i gruppen eller gentagelse fra afsenderen.",
+  "本轮保留第一条，即使是广告。后续副本照常处理。": "Behold første besked i serien, selv ved reklame. Håndter kopier som normalt.",
+  "首条也参与清理，正常发言被复制时可能误伤原作者。": "Medtag den første besked. Afsenderen kan blive straffet ved en fejl, hvis andre kopierer en normal samtale.",
+  "证据不足，保留首条": "For få beviser, første besked beholdt",
+  "明确推广": "Tydelig reklame",
+  "命中广告记忆": "Kendt annonce",
+  "原作者重复发送": "Afsenderen gentog beskeden"
 }

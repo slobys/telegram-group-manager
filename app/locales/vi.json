@@ -1144,7 +1144,6 @@
   "要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。": "Để xử phạt, hãy chọn cảnh cáo, cấm nhắn tin, mời ra hoặc cấm tham gia.",
   "跨账号处理失败，请查看刷屏事件": "Thao tác thất bại. Kiểm tra sự kiện spam.",
   "刷屏事件": "Đợt spam",
-  "保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。": "Bảo vệ người gửi đầu tiên nếu chỉ gửi một lần. Chỉ xóa khi sửa. Cấu hình nhiều tài khoản giữ chế độ hiện tại.",
   "脱敏样本": "Mẫu đã ẩn dữ liệu",
   "参与账号": "Người tham gia",
   "等待重试": "Chờ thử lại",
@@ -1153,7 +1152,6 @@
   "需复核": "Cần xem lại",
   "记录已变化，请刷新。": "Dữ liệu thay đổi. Tải lại.",
   "保护首发": "Bảo vệ người gửi đầu",
-  "明确广告除外": "Trừ quảng cáo rõ ràng",
   "技术讨论": "Trao đổi kỹ thuật",
   "命令与代码": "Lệnh và mã",
   "保护贴纸": "Bảo vệ nhãn dán",
@@ -1170,5 +1168,15 @@
   "标记误判会停止本轮重试，已删消息无法恢复。解禁请单独操作。": "Ngừng thử lại. Không thể khôi phục tin đã xóa. Bỏ cấm chat riêng.",
   "仅记住本条广告指纹，不补罚。": "Chỉ lưu dấu vân tay quảng cáo, không phạt hồi tố.",
   "至少{p0}个账号": "Tối thiểu {p0} tài khoản",
-  "仅观察内容过滤": "Chỉ quan sát"
+  "仅观察内容过滤": "Chỉ quan sát",
+  "智能保护": "Bảo vệ thông minh",
+  "始终保护首发": "Luôn giữ tin đầu",
+  "不保护首发": "Không bảo vệ",
+  "保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。": "Giữ tin đầu khi chưa chắc chắn. Xóa nếu quảng cáo rõ ràng, trùng quảng cáo đã xác nhận trong nhóm hoặc do chính tác giả gửi lại.",
+  "本轮保留第一条，即使是广告。后续副本照常处理。": "Giữ tin đầu của đợt này kể cả khi là quảng cáo. Xử lý các bản sao như thường lệ.",
+  "首条也参与清理，正常发言被复制时可能误伤原作者。": "Xử lý cả tin đầu. Người gửi ban đầu có thể bị phạt nhầm khi người khác sao chép trò chuyện bình thường.",
+  "证据不足，保留首条": "Thiếu bằng chứng, giữ tin đầu",
+  "明确推广": "Quảng cáo rõ ràng",
+  "命中广告记忆": "Trùng quảng cáo đã xác nhận",
+  "原作者重复发送": "Tác giả đã gửi lại"
 }

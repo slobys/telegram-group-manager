@@ -38,7 +38,11 @@ class CrossGuardTests(unittest.TestCase):
         event = self.check(4, 8)
         self.assertEqual(len(event["rows"]), 8)
         self.assertEqual({r["uid"] for r in event["rows"]}, {2, 3, 4})
-        self.assertTrue(all(set(r) == {"key", "cid", "mid", "uid", "time", "processed"} for r in event["rows"]))
+        for row in event["rows"]:
+            self.assertEqual(set(row), {"key","cid","mid","uid","time","processed","promotion","fingerprint"})
+            self.assertIsInstance(row["promotion"], bool)
+            self.assertRegex(row["fingerprint"], r"^[a-f0-9]{64}$")
+        self.assertNotIn("重复推广",repr(vars(self.guard)))
 
     def test_default_off_and_main_switch_gate(self):
         for conf in (DEFAULTS, {**self.conf, "anti_flood": False}):

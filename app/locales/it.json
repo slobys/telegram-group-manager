@@ -1144,7 +1144,6 @@
   "要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。": "Per sanzionare i partecipanti, scegli avviso, silenziamento, espulsione o blocco.",
   "跨账号处理失败，请查看刷屏事件": "Operazione fallita. Controlla gli incidenti.",
   "刷屏事件": "Episodi di spam",
-  "保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。": "Proteggi il primo autore se scrive una sola volta. Le modifiche vengono solo rimosse. I profili multiaccount mantengono la modalità.",
   "脱敏样本": "Esempio oscurato",
   "参与账号": "Partecipanti",
   "等待重试": "Nuovo tentativo in attesa",
@@ -1153,7 +1152,6 @@
   "需复核": "Da verificare",
   "记录已变化，请刷新。": "Dati cambiati. Aggiorna.",
   "保护首发": "Proteggi il primo",
-  "明确广告除外": "Tranne pubblicità certa",
   "技术讨论": "Discussioni tecniche",
   "命令与代码": "Comandi e codice",
   "保护贴纸": "Proteggi sticker",
@@ -1170,5 +1168,15 @@
   "标记误判会停止本轮重试，已删消息无法恢复。解禁请单独操作。": "Interrompe i tentativi. I messaggi eliminati sono persi. Revoca i silenzi separatamente.",
   "仅记住本条广告指纹，不补罚。": "Salva solo l’impronta senza sanzioni retroattive.",
   "至少{p0}个账号": "Almeno {p0} account",
-  "仅观察内容过滤": "Solo osservazione"
+  "仅观察内容过滤": "Solo osservazione",
+  "智能保护": "Protezione intelligente",
+  "始终保护首发": "Tieni sempre il primo",
+  "不保护首发": "Nessuna protezione",
+  "保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。": "Nel dubbio conserva il primo messaggio. Eliminalo in caso di promozione evidente, annuncio confermato nel gruppo o ripetizione da parte dell’autore.",
+  "本轮保留第一条，即使是广告。后续副本照常处理。": "Conserva il primo della serie, anche se pubblicitario. Gestisci le copie come di consueto.",
+  "首条也参与清理，正常发言被复制时可能误伤原作者。": "Includi il primo messaggio. Se viene copiata una conversazione normale, l’autore potrebbe essere punito per errore.",
+  "证据不足，保留首条": "Prove insufficienti, primo messaggio conservato",
+  "明确推广": "Promozione evidente",
+  "命中广告记忆": "Annuncio già confermato",
+  "原作者重复发送": "L’autore ha ripetuto il messaggio"
 }

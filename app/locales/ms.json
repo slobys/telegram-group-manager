@@ -1144,7 +1144,6 @@
   "要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。": "Pilih amaran, senyapkan, keluarkan atau sekat untuk mengambil tindakan.",
   "跨账号处理失败，请查看刷屏事件": "Tindakan gagal. Semak insiden.",
   "刷屏事件": "Gelombang spam",
-  "保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。": "Lindungi pengirim pertama yang hanya menghantar sekali. Suntingan hanya dipadam. Pratetap berbilang akaun mengekalkan mod.",
   "脱敏样本": "Sampel disamarkan",
   "参与账号": "Peserta",
   "等待重试": "Menunggu cubaan semula",
@@ -1153,7 +1152,6 @@
   "需复核": "Perlu semakan",
   "记录已变化，请刷新。": "Rekod berubah. Muat semula.",
   "保护首发": "Lindungi pengirim awal",
-  "明确广告除外": "Kecuali iklan jelas",
   "技术讨论": "Perbincangan teknikal",
   "命令与代码": "Arahan dan kod",
   "保护贴纸": "Lindungi pelekat",
@@ -1170,5 +1168,15 @@
   "标记误判会停止本轮重试，已删消息无法恢复。解禁请单独操作。": "Cubaan dihentikan. Mesej dipadam tidak boleh dipulihkan. Buka sekatan berasingan.",
   "仅记住本条广告指纹，不补罚。": "Simpan cap iklan sahaja tanpa hukuman terdahulu.",
   "至少{p0}个账号": "Sekurang-kurangnya {p0} akaun",
-  "仅观察内容过滤": "Pantau sahaja"
+  "仅观察内容过滤": "Pantau sahaja",
+  "智能保护": "Perlindungan pintar",
+  "始终保护首发": "Sentiasa simpan yang pertama",
+  "不保护首发": "Tanpa perlindungan",
+  "保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。": "Simpan mesej pertama jika ragu. Padam jika promosi jelas, sepadan dengan iklan yang disahkan dalam kumpulan atau diulang oleh pengirim.",
+  "本轮保留第一条，即使是广告。后续副本照常处理。": "Simpan mesej pertama siri ini walaupun iklan. Kendalikan salinan seterusnya seperti biasa.",
+  "首条也参与清理，正常发言被复制时可能误伤原作者。": "Sertakan mesej pertama. Pengirim asal mungkin tersalah hukum jika perbualan biasa disalin.",
+  "证据不足，保留首条": "Bukti kurang, mesej pertama disimpan",
+  "明确推广": "Promosi jelas",
+  "命中广告记忆": "Iklan disahkan sepadan",
+  "原作者重复发送": "Pengirim mengulangi mesej"
 }

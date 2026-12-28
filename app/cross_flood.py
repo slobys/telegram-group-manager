@@ -6,6 +6,7 @@ from hashlib import sha256
 from itertools import islice
 
 from . import similar_ads
+from .ai_guard.rules import prepare
 from .flood_penalty import CROSS_KEYS, punish_all_participants
 from .moderation import normalize, delivery_age
 from .points import MEMBER_COMMANDS as POINT_COMMANDS
@@ -219,6 +220,14 @@ class CrossAccountGuard:
             return None
         scope = (cid, message.get("message_thread_id", 0))
         row = {"cid": cid, "mid": mid, "uid": message["from"]["id"], "time": now-age, "processed": False}
+        # Store evidence, not content. The AI digest omits hidden paths and
+        # some media types, so never use it for those ambiguous candidates.
+        if settings["cross_first_mode"] == "smart":
+            evidence = similar_ads.first_signals(message)
+            row["promotion"] = evidence is True
+            if (evidence is not None and text and not metadata[1] and not metadata[2]
+                    and all(kind == "photo" for kind, _ in metadata[0])):
+                row["fingerprint"] = prepare(message, fingerprint_only=True)
         if is_edit:
             row["edited"] = True
         self.records[cid, mid] = row

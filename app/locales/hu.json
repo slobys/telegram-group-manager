@@ -1144,7 +1144,6 @@
   "要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。": "Válassz figyelmeztetést, némítást, eltávolítást vagy kitiltást.",
   "跨账号处理失败，请查看刷屏事件": "Sikertelen művelet. Nézd meg az eseményeket.",
   "刷屏事件": "Spamhullámok",
-  "保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。": "Az első egyszeri küldő védelme. A módosításokat csak törli. A többfiókos profilok megtartják az üzemmódot.",
   "脱敏样本": "Kitakart minta",
   "参与账号": "Résztvevők",
   "等待重试": "Újrapróbálásra vár",
@@ -1153,7 +1152,6 @@
   "需复核": "Ellenőrizendő",
   "记录已变化，请刷新。": "A bejegyzés változott. Frissíts.",
   "保护首发": "Első küldő védelme",
-  "明确广告除外": "Kivéve egyértelmű reklám",
   "技术讨论": "Műszaki témák",
   "命令与代码": "Parancsok és kód",
   "保护贴纸": "Matricák védelme",
@@ -1170,5 +1168,15 @@
   "标记误判会停止本轮重试，已删消息无法恢复。解禁请单独操作。": "Leállítja a próbálkozást. Törölt üzenetek nem állíthatók vissza. A némítást külön oldd fel.",
   "仅记住本条广告指纹，不补罚。": "Csak a lenyomatot tárolja utólagos büntetés nélkül.",
   "至少{p0}个账号": "Legalább {p0} fiók",
-  "仅观察内容过滤": "Csak megfigyelés"
+  "仅观察内容过滤": "Csak megfigyelés",
+  "智能保护": "Intelligens védelem",
+  "始终保护首发": "Első mindig megmarad",
+  "不保护首发": "Nincs védelem",
+  "保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。": "Kétség esetén az első üzenet megmarad. A rendszer törli egyértelmű reklám, a csoportban már megerősített hirdetés vagy a szerző ismétlése esetén.",
+  "本轮保留第一条，即使是广告。后续副本照常处理。": "A sorozat első üzenete akkor is megmarad, ha reklám. A másolatokra a szokásos szabályok érvényesek.",
+  "首条也参与清理，正常发言被复制时可能误伤原作者。": "Az első üzenetre is vonatkozik. Egy hétköznapi üzenet másolása miatt az eredeti szerző téves büntetést kaphat.",
+  "证据不足，保留首条": "Kevés bizonyíték, az első megmaradt",
+  "明确推广": "Egyértelmű reklám",
+  "命中广告记忆": "Ismert hirdetés",
+  "原作者重复发送": "A szerző megismételte"
 }

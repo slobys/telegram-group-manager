@@ -67,6 +67,240 @@ class Campaigns(unittest.TestCase):
         self.assertFalse(sample["text"])
         self.assertFalse(self.bot.campaigns.decide(-1001, 1, 1, "ad"))
 
+    def test_discussion_of_ad_filters_does_not_look_like_promotion(self):
+        self.enable_all("mute")
+        for i, text in enumerate(("我写了个去广告插件，欢迎私聊反馈",
+                                  "机器人拦截广告功能有问题，欢迎私聊我反馈",
+                                  "我来写个广告过滤器，有问题私聊我")):
+            self.wave(text, i*5+1)
+        self.assertFalse(self.deleted() or self.calls("restrictChatMember"))
+
+    def test_first_mode_buttons_confirm_persist_and_keep_presets_independent(self):
+        self.click("v:-1001:crossflood")
+        labels = {
+            b["callback_data"].split(":")[-1]: b["text"]
+            for row in self.page()["reply_markup"]["inline_keyboard"]
+            for b in row
+            if ":xfirst:" in b.get("callback_data", "")
+        }
+        self.assertEqual(set(labels), {"smart", "always", "off"})
+        self.assertIn("✅", labels["smart"])
+        self.click("ad:-1001:xfirst:always", uid=3)
+        self.click("ad:-1001:xfirst:invalid")
+        self.click("ad:-1001:xsafe:cross_first")
+        self.assertFalse(self.bot.admin_ui.drafts)
+        self.click("ad:-1001:xfirst:always")
+        self.assertIn("即使是广告", self.page()["text"])
+        self.assertEqual(self.store.settings(-1001)["cross_first_mode"], "smart")
+        self.confirm()
+        for preset in ("strict", "balanced", "relaxed"):
+            self.click("ad:-1001:preset:" + preset)
+            self.confirm()
+            self.assertEqual(self.store.settings(-1001)["cross_first_mode"], "always")
+        self.assertEqual(self.store.settings(-1002)["cross_first_mode"], "smart")
+        self.click("ad:-1001:xfirst:off")
+        self.store.set(-1001, "cross_first_mode", "smart")
+        self.confirm()
+        self.assertEqual(self.store.settings(-1001)["cross_first_mode"], "smart")
+        with self.assertRaises(ValueError):
+            self.store.set(-1001, "cross_first_mode", "invalid")
+
+    def test_legacy_first_protection_preserves_explicit_opt_out(self):
+        for old, mode in (
+            ({}, "smart"),
+            ({"cross_first": True, "cross_strong": False}, "smart"),
+            ({"cross_first": False, "cross_strong": True}, "off"),
+        ):
+            self.store.db.execute(
+                "UPDATE chats SET settings=? WHERE chat_id=-1001",
+                (json.dumps({**old, "cross_flood_mode": "observe", "flood_penalty": "warn"}),),
+            )
+            self.assertEqual(self.store.settings(-1001)["cross_first_mode"], mode)
+            self.store.set(-1001, "cross_code", False)
+            saved = json.loads(
+                self.store.db.execute("SELECT settings FROM chats WHERE chat_id=-1001").fetchone()[0]
+            )
+            self.assertEqual(
+                (saved["cross_flood_mode"], saved["flood_penalty"], saved["cross_first_mode"]),
+                ("observe", "warn", mode),
+            )
+            self.assertNotIn("cross_strong", saved)
+            self.assertNotIn("cross_first", saved)
+
+    def test_always_keeps_only_original_off_includes_even_normal_original(self):
+        self.enable_all("mute")
+        self.click("ad:-1001:xfirst:always")
+        self.confirm()
+        self.wave()
+        self.assertCountEqual(self.deleted(), [2, 3, 4, 5])
+        self.assertCountEqual([p["user_id"] for p in self.calls("restrictChatMember")], [3, 4])
+        self.group(2, 6, AD)
+        self.assertCountEqual(self.deleted(), range(2, 7))
+        self.assertCountEqual([p["user_id"] for p in self.calls("restrictChatMember")], [2, 3, 4])
+        self.click("ad:-1001:xfirst:off")
+        self.confirm()
+        self.wave("周末大家一起去海边看日落", 7)
+        self.assertCountEqual(self.deleted(), range(2, 12))
+        self.assertCountEqual([p["user_id"] for p in self.calls("restrictChatMember")], [2, 3, 4] * 2)
+
+    def test_smart_never_borrows_later_promotion_evidence_and_cleans_repeated_original(self):
+        self.enable_all("mute")
+        text = "私聊获取最新资料和完整文件 @ContactBot"
+        for n, uid in enumerate((2, 3, 4, 3, 4), 1):
+            self.group(uid, n, text if n == 1 else "优惠" + text)
+        self.assertCountEqual(self.deleted(), [2, 3, 4, 5])
+        self.click("ad:-1001:event:1")
+        self.assertIn("证据不足", self.page()["text"])
+        self.group(2, 6, "完全不同的正常聊天")
+        self.group(2, 7, text, message_thread_id=8)
+        self.group(2, 1, text)
+        self.assertCountEqual(self.deleted(), [2, 3, 4, 5])
+        self.group(2, 8, text + " 123")
+        self.group(2, 9, text + " 234")
+        self.assertCountEqual(self.deleted(), [1, 2, 3, 4, 5, 8, 9])
+        self.assertCountEqual([p["user_id"] for p in self.calls("restrictChatMember")], [2, 3, 4])
+        self.click("ad:-1001:event:1")
+        self.assertIn("原作者重复发送", self.page()["text"])
+        self.assertNotIn("已保护", self.page()["text"])
+
+    def test_smart_first_strong_and_trigger_only_scope(self):
+        self.enable_all("mute")
+        self.store.set(-1001, "cross_penalty_scope", "trigger")
+        for i, text in enumerate(
+            (
+                AD,
+                "投资理财保本高收益，私聊 @ServiceBot",
+                "成人福利群私聊领取邀请码",
+                "菠菜足球篮球包赢 日赚5千",
+                "限时you惠 jin群领取福利 @PromoBot",
+                "出租代理节点，现货月付20元，联系 @SaleBot",
+            )
+        ):
+            self.wave(text, i * 5 + 1)
+        self.assertCountEqual(self.deleted(), range(1, 31))
+        self.assertEqual([p["user_id"] for p in self.calls("restrictChatMember")], [4] * 6)
+
+    def test_smart_does_not_treat_a_contact_or_purchase_as_a_sales_pitch(self):
+        self.enable_all("mute")
+        for i, text in enumerate(
+            (
+                "购买树莓派以后联系我拿配置",
+                "请联系我领取文件 @ContactBot",
+                "今天的笔记 https://docs.abc.net/read",
+                "周末一起看足球和篮球比赛",
+            )
+        ):
+            self.wave(text, i * 5 + 1)
+        self.assertCountEqual(self.deleted(), [i for i in range(1, 21) if (i - 1) % 5])
+        self.assertNotIn(2, [p["user_id"] for p in self.calls("restrictChatMember")])
+
+    def test_repeat_after_limit_rechecks_original_edit_before_removal(self):
+        self.enable_all("mute")
+        text = "一起参加周末的读书会"
+        self.wave(text)
+        with self.limited("deleteMessage"):
+            self.group(2, 6, text)
+        self.assertNotIn(1, self.deleted())
+        self.group(2, 1, "早已修正的消息", edit=True)
+        self.retry_all()
+        self.assertCountEqual(self.deleted(), range(2, 7))
+
+    def test_marked_memory_is_group_specific_revocable_and_no_retroactive_punishment(self):
+        self.enable_all("warn")
+        text = "私聊获取最新资料和完整文件 @ContactBot"
+        self.wave(text)
+        self.assertNotIn(1, self.deleted())
+        self.assertTrue(self.bot.campaigns.decide(-1001, 1, 1, "ad"))
+        self.assertNotIn(1, self.deleted())
+        self.bot.cross_guard.clear(-1001)
+        self.wave(text, 6)
+        self.assertIn(6, self.deleted())
+        self.click("ad:-1001:event:2")
+        self.assertIn("命中广告记忆", self.page()["text"])
+        self.store.set(-1002, "cross_flood_mode", "enforce")
+        self.store.set(-1002, "cross_match", "similar")
+        self.wave(text, 11, cid=-1002)
+        self.assertNotIn(11, self.deleted())
+        self.assertTrue(self.bot.campaigns.decide(-1001, 1, 1, "normal"))
+        self.bot.cross_guard.clear(-1001)
+        self.wave(text, 16)
+        self.assertNotIn(16, self.deleted())
+
+    def test_pending_trigger_cannot_use_removed_memory(self):
+        self.enable_all("mute")
+        text = "私聊获取最新资料和完整文件 @ContactBot"
+        self.wave(text)
+        self.assertTrue(self.bot.campaigns.decide(-1001, 1, 1, "ad"))
+        self.bot.cross_guard.clear(-1001)
+        with self.limited("deleteMessage"):
+            self.wave(text, 6)
+        self.assertTrue(self.bot.campaigns.decide(-1001, 1, 1, "normal"))
+        self.retry_all()
+        self.assertCountEqual(self.deleted(), [2, 3, 4, 5, 7, 8, 9, 10])
+        self.assertNotIn(2, [p["user_id"] for p in self.calls("restrictChatMember")])
+        self.assertEqual(self.bot.campaigns.entries(2)[0]["outcome"], "protected")
+
+    def test_author_repeating_during_rate_limit_cannot_leave_protected_original(self):
+        self.enable_all("mute")
+        text = "周六一起去看展览吧"
+        self.wave(text)
+        with self.limited("deleteMessage"):
+            self.group(2, 6, text)
+        self.retry_all()
+        self.assertCountEqual(self.deleted(), range(1, 7))
+        self.assertCountEqual([p["user_id"] for p in self.calls("restrictChatMember")], [2, 3, 4])
+
+    def test_author_promotion_or_edited_copy_cannot_revoke_protection(self):
+        self.enable_all("mute")
+        text = "私聊获取最新资料和完整文件 @ContactBot"
+        self.wave(text)
+        self.group(2, 6, "今天的安排", edit=False)
+        self.group(2, 6, text, edit=True)
+        self.assertNotIn(1, self.deleted())
+        with self.limited("deleteMessage"):
+            self.group(2, 7, text)
+        original = self.api.call
+
+        def promote(method, **params):
+            if method == "getChatMember" and params["user_id"] == 2:
+                return {"status": "administrator"}
+            return original(method, **params)
+
+        with patch.object(self.api, "call", side_effect=promote):
+            self.retry_all()
+        self.assertNotIn(1, self.deleted())
+        self.assertNotIn(2, [p["user_id"] for p in self.calls("restrictChatMember")])
+
+    def test_confirmed_normal_or_whitelisted_single_sender_keeps_first(self):
+        self.enable_all("mute")
+        repo = self.bot.ai.repo
+        repo.list_change(-1001, "user_white", "2", 1)
+        self.wave()
+        self.assertNotIn(1, self.deleted())
+        repo.list_change(-1001, "user_white", "2", 1, remove=True)
+        sample = json.loads(self.bot.campaigns.get(-1001, 1)["sample"])
+        self.store.db.execute(
+            "INSERT INTO ai_lists VALUES(?,?,?,?,?)",
+            (-1001, "normal_fingerprint", sample["fingerprint"], 1, int(time.time())),
+        )
+        self.bot.cross_guard.clear(-1001)
+        self.wave(start=6)
+        self.assertNotIn(6, self.deleted())
+        self.assertNotIn(2, [p["user_id"] for p in self.calls("restrictChatMember")])
+
+    def test_observing_and_policy_changes_cancel_delayed_first_removal(self):
+        self.enable_all("mute")
+        self.store.set(-1001, "observe_only", True)
+        self.wave()
+        self.assertFalse(self.deleted())
+        self.store.set(-1001, "observe_only", False)
+        with self.limited("deleteMessage"):
+            self.wave(start=6)
+        self.click("ad:-1001:xfirst:always")
+        self.confirm()
+        self.retry_all()
+        self.assertFalse(self.deleted() or self.calls("restrictChatMember"))
+
     def test_sales_disguised_as_tech_group_but_questions_still_safe(self):
         self.enable_all("warn")
         ad = "免费节点限时领取，加入交流群联系 @ExampleBot "
@@ -332,7 +566,8 @@ class Campaigns(unittest.TestCase):
         self.confirm()
         conf = self.store.settings(-1001)
         self.assertEqual(
-            (conf["cross_policy"], conf["cross_flood_mode"], conf["cross_strong"]), ("day", "observe", False)
+            (conf["cross_policy"], conf["cross_flood_mode"], conf["cross_first_mode"]),
+            ("day", "observe", "smart"),
         )
         self.assertEqual(conf["flood_penalty"], "delete")
         self.assertEqual(self.store.settings(-1002)["cross_policy"], "inherit")
@@ -340,7 +575,8 @@ class Campaigns(unittest.TestCase):
         self.confirm()
         self.wave()
         limits = self.calls("restrictChatMember")
-        self.assertCountEqual([p["user_id"] for p in limits], [3, 4])
+        self.assertCountEqual([p["user_id"] for p in limits], [2, 3, 4])
+        self.assertCountEqual(self.deleted(), range(1, 6))
         for row in limits:
             self.assertAlmostEqual(row["until_date"], time.time() + 86400, delta=5)
         self.click("ad:-1001:xsafe:cross_code")

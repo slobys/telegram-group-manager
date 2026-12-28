@@ -1144,7 +1144,6 @@
   "要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。": "Ishtirokchilar uchun ogohlantirish, yozishni cheklash, chiqarish yoki bloklashni tanlang.",
   "跨账号处理失败，请查看刷屏事件": "Amal bajarilmadi. Hodisalarni tekshiring.",
   "刷屏事件": "Spam hodisalari",
-  "保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。": "Bir marta yozgan birinchi muallifni himoyalash. Tahrirlar faqat oʻchiriladi. Koʻp hisobli sozlamalar rejimni saqlaydi.",
   "脱敏样本": "Yashirilgan namuna",
   "参与账号": "Ishtirokchilar",
   "等待重试": "Qayta urinish kutilmoqda",
@@ -1153,7 +1152,6 @@
   "需复核": "Tekshirish kerak",
   "记录已变化，请刷新。": "Yozuv oʻzgardi. Yangilang.",
   "保护首发": "Birinchi muallifni himoyalash",
-  "明确广告除外": "Aniq reklama bundan mustasno",
   "技术讨论": "Texnik suhbat",
   "命令与代码": "Buyruqlar va kod",
   "保护贴纸": "Stikerlarni himoyalash",
@@ -1170,5 +1168,15 @@
   "标记误判会停止本轮重试，已删消息无法恢复。解禁请单独操作。": "Urinishlar toʻxtaydi. Oʻchirilgan xabarlar qaytmaydi. Cheklovni alohida oling.",
   "仅记住本条广告指纹，不补罚。": "Faqat reklama izi saqlanadi. Ortga qarab jazo yoʻq.",
   "至少{p0}个账号": "Kamida {p0} hisob",
-  "仅观察内容过滤": "Faqat kuzatish"
+  "仅观察内容过滤": "Faqat kuzatish",
+  "智能保护": "Aqlli himoya",
+  "始终保护首发": "Birinchisi doim qolsin",
+  "不保护首发": "Himoyasiz",
+  "保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。": "Shubha bo‘lsa, birinchi xabarni saqlang. Aniq reklama, guruhdagi tasdiqlangan reklamaga moslik yoki muallif takrorlaganda uni ham o‘chiring.",
+  "本轮保留第一条，即使是广告。后续副本照常处理。": "Reklama bo‘lsa ham, bu seriyadagi birinchi xabarni saqlang. Nusxalarga odatdagi qoidalarni qo‘llang.",
+  "首条也参与清理，正常发言被复制时可能误伤原作者。": "Birinchi xabarni ham qo‘shing. Oddiy suhbat ko‘chirilsa, muallif xato jazolanishi mumkin.",
+  "证据不足，保留首条": "Dalil yetarli emas, birinchi xabar saqlandi",
+  "明确推广": "Aniq reklama",
+  "命中广告记忆": "Tasdiqlangan reklama topildi",
+  "原作者重复发送": "Muallif xabarni takrorladi"
 }

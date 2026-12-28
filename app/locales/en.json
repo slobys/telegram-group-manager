@@ -1153,7 +1153,6 @@
   "要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。": "To penalize participants, select warn, mute, kick or ban under Penalty.",
   "跨账号处理失败，请查看刷屏事件": "Cross-account action failed. Check flood incidents.",
   "刷屏事件": "Flood incidents",
-  "保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。": "Protect one-time original senders. Edits only cause removal. Presets affect cross-account rules only and keep the current mode.",
   "脱敏样本": "Redacted sample",
   "参与账号": "Participants",
   "等待重试": "Retry pending",
@@ -1162,7 +1161,6 @@
   "需复核": "Review needed",
   "记录已变化，请刷新。": "Record changed. Refresh.",
   "保护首发": "Protect first sender",
-  "明确广告除外": "Except clear ads",
   "技术讨论": "Tech discussions",
   "命令与代码": "Commands and code",
   "保护贴纸": "Protect stickers",
@@ -1179,5 +1177,15 @@
   "标记误判会停止本轮重试，已删消息无法恢复。解禁请单独操作。": "Stops retries for this wave. Deleted posts cannot be restored. Unmute separately.",
   "仅记住本条广告指纹，不补罚。": "Remember only this ad fingerprint. No retroactive action.",
   "至少{p0}个账号": "At least {p0} accounts",
-  "仅观察内容过滤": "Observe content only"
+  "仅观察内容过滤": "Observe content only",
+  "智能保护": "Smart protection",
+  "始终保护首发": "Always keep first",
+  "不保护首发": "No protection",
+  "保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。": "Keep the first post if unsure. Include it in cleanup for clear promotions, confirmed ad matches in this group or a repeat by the author.",
+  "本轮保留第一条，即使是广告。后续副本照常处理。": "Keep the first post in this wave, even if it is an ad. Handle later copies as usual.",
+  "首条也参与清理，正常发言被复制时可能误伤原作者。": "Include the first post. Copied conversations may put the original author at risk.",
+  "证据不足，保留首条": "Insufficient evidence, first post kept",
+  "明确推广": "Clear promotion",
+  "命中广告记忆": "Confirmed ad match",
+  "原作者重复发送": "Original author posted again"
 }

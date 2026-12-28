@@ -14,9 +14,23 @@ SCOPES = {"trigger": _ui("只处罚当前触发者"), "all": _ui("处罚所有�
 SCOPE_HINT = _ui("两种方式都清理命中的消息。选全部时，每轮每个账号最多处罚一次，原作者也可能被误罚。")
 FAILED = _ui("跨账号处理失败，请查看刷屏事件")
 EVENTS = _ui("刷屏事件")
+FIRST_MODES = {
+    "smart": _ui("智能保护"),
+    "always": _ui("始终保护首发"),
+    "off": _ui("不保护首发"),
+}
+FIRST_HINTS = {
+    "smart": _ui("保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。"),
+    "always": _ui("本轮保留第一条，即使是广告。后续副本照常处理。"),
+    "off": _ui("首条也参与清理，正常发言被复制时可能误伤原作者。"),
+}
+FIRST_REASONS = {
+    "uncertain": _ui("证据不足，保留首条"),
+    "promotion": _ui("明确推广"),
+    "memory": _ui("命中广告记忆"),
+    "repeat": _ui("原作者重复发送"),
+}
 SAFE = {
-    "cross_first": _ui("保护首发"),
-    "cross_strong": _ui("明确广告除外"),
     "cross_tech": _ui("技术讨论"),
     "cross_code": _ui("命令与代码"),
     "cross_stickers": _ui("保护贴纸"),
@@ -34,7 +48,6 @@ POLICY = {
     "week": PENALTIES["mute"] + " 7d",
 }
 EVENT_ACTIONS = {"release": _ui("解除本轮禁言"), "normal": _ui("标记误判"), "ad": _ui("加入广告记忆")}
-HINT = _ui("保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。")
 SAMPLE = _ui("脱敏样本")
 PARTICIPANTS = _ui("参与账号")
 RETRY = _ui("等待重试")
@@ -69,8 +82,9 @@ def scope_details(settings):
 
 
 def safety_summary(settings):
+    mode = settings["cross_first_mode"]
     return (
-        HINT
+        _ui("保护首发") + " · " + FIRST_MODES[mode] + "\n" + FIRST_HINTS[mode]
         + "\n"
         + join_text(" · ", [("✅ " if settings[k] else "⭕ ") + label for k, label in SAFE.items()])
         + "\n"
@@ -161,6 +175,11 @@ class FloodUI:
         entries = events.entries(eid)
         sample = json.loads(event["sample"] or "{}") if int(time.time()) - event["started"] < 86400 else {}
         lines += [f"#{eid} · " + stamp(event) + " · " + kind(event)]
+        if sample.get("mode") in FIRST_MODES:
+            label = FIRST_MODES[sample["mode"]]
+            if sample.get("decision") in FIRST_REASONS:
+                label += " · " + FIRST_REASONS[sample["decision"]]
+            lines.append(label + f" · #{sample['first']}")
         if event["observing"]:
             lines.append(MODES["observe"])
         if event["decision"]:
@@ -311,8 +330,17 @@ class FloodUI:
             ]
         )
         kb.append([b(data[0], f"ad:{cid}:preset:{name}") for name, data in PRESETS.items()])
+        kb.append(
+            [
+                b(
+                    ("✅ " if s["cross_first_mode"] == "smart" else "") + "🛡 " + FIRST_MODES["smart"],
+                    f"ad:{cid}:xfirst:smart",
+                )
+            ]
+        )
+        kb.append([b(("✅ " if s["cross_first_mode"]==mode else "") + FIRST_MODES[mode],
+                     f"ad:{cid}:xfirst:{mode}") for mode in ("always","off")])
         for keys in (
-            ("cross_first", "cross_strong"),
             ("cross_tech", "cross_code"),
             ("cross_stickers", "cross_edits"),
         ):
@@ -375,7 +403,8 @@ class FloodUI:
         draft["values"]["changes"] = changes
         summaries = []
         effective = {**draft["values"]["expected"], **changes}
-        if "cross_policy" in changes or SAFE.keys() & changes.keys():
+        show_cross_summary = bool(({"cross_policy","cross_first_mode"} | SAFE.keys()) & changes.keys())
+        if show_cross_summary:
             summaries += [_ui("跨账号重复 → ")+MODES[effective["cross_flood_mode"]],
                           safety_summary(effective), match_hint(effective),scope_details(effective)]
         for key, value in (() if summaries else changes.items()):
@@ -391,7 +420,7 @@ class FloodUI:
                 summaries.append(_ui('跨账号重复 → ') + MODES[draft["values"]["expected"]["cross_flood_mode"]])
             else:
                 summaries.append((_ui('封禁时长') if key == "flood_ban_minutes" else _ui('禁言时长'))+_ui(' → {p0}分钟', p0=value)+(_ui('（永久）') if value == 0 else ""))
-        if ("cross_penalty_scope" in changes or effective["cross_penalty_scope"] == "all") and "cross_policy" not in changes and not SAFE.keys() & changes.keys():
+        if not show_cross_summary and ("cross_penalty_scope" in changes or effective["cross_penalty_scope"] == "all"):
             summaries.append(scope_details(effective))
         if effective.get("cross_match") == "similar" and ("cross_match" in changes or "cross_flood_mode" in changes) and "cross_policy" not in changes:
             summaries.append(match_hint(effective))
@@ -406,14 +435,15 @@ class FloodUI:
             _,window,users,total,ratio,scope,policy = PRESETS[arg]
             changes = dict(cross_flood_window=window,cross_sim_window=window,cross_flood_limit=total,
                            cross_flood_users=users,cross_match="similar",cross_similarity=ratio,
-                           cross_penalty_scope=scope,cross_policy=policy,cross_first=True,
-                           cross_strong=arg=="strict",cross_edits=True,cross_tech=True,
+                           cross_penalty_scope=scope,cross_policy=policy,cross_edits=True,cross_tech=True,
                            cross_stickers=True,cross_code=True)
+        elif action=="xfirst" and arg in FIRST_MODES:
+            changes = {"cross_first_mode":arg}
         elif action=="xsafe" and arg in SAFE:
             changes = {arg:not self.bot.store.settings(cid)[arg]}
         elif action=="xpolicy" and arg=="inherit":
             changes = {"cross_policy":arg}
-        elif action in ("preset","xsafe","xpolicy"):
+        elif action in ("preset","xsafe","xpolicy","xfirst"):
             raise ValueError(_ui("未知防刷屏设置。"))
         elif action == "fpenalty":
             if arg not in PENALTIES:
@@ -449,6 +479,7 @@ class FloodUI:
         effective = {**values["expected"], **changes}
         enforce = (effective["cross_flood_mode"] == "enforce"
                    and ("cross_policy" in changes or "cross_flood_mode" in changes
+                        or changes.get("cross_first_mode") in ("smart","off")
                         or changes.get("cross_penalty_scope") == "all"))
         if (enforce or "flood_penalty" in changes
                 or changes.get("cross_match") == "similar" and values["expected"]["cross_flood_mode"] == "enforce"

@@ -1144,7 +1144,6 @@
   "要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。": "Kies als straf waarschuwen, dempen, verwijderen of verbannen.",
   "跨账号处理失败，请查看刷屏事件": "Actie mislukt. Bekijk de incidenten.",
   "刷屏事件": "Spamgolven",
-  "保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。": "Bescherm de eerste afzender bij één bericht. Bewerkingen worden alleen verwijderd. Profielen voor meerdere accounts behouden de modus.",
   "脱敏样本": "Afgeschermd voorbeeld",
   "参与账号": "Deelnemers",
   "等待重试": "Nieuwe poging gepland",
@@ -1153,7 +1152,6 @@
   "需复核": "Controleren",
   "记录已变化，请刷新。": "Gegevens gewijzigd. Vernieuw.",
   "保护首发": "Bescherm eerste auteur",
-  "明确广告除外": "Behalve duidelijke reclame",
   "技术讨论": "Technische discussies",
   "命令与代码": "Opdrachten en code",
   "保护贴纸": "Bescherm stickers",
@@ -1170,5 +1168,15 @@
   "标记误判会停止本轮重试，已删消息无法恢复。解禁请单独操作。": "Stopt nieuwe pogingen. Verwijderde berichten blijven weg. Hef dempen apart op.",
   "仅记住本条广告指纹，不补罚。": "Bewaar alleen de vingerafdruk zonder straf achteraf.",
   "至少{p0}个账号": "Minstens {p0} accounts",
-  "仅观察内容过滤": "Alleen observeren"
+  "仅观察内容过滤": "Alleen observeren",
+  "智能保护": "Slimme bescherming",
+  "始终保护首发": "Eerste altijd bewaren",
+  "不保护首发": "Geen bescherming",
+  "保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。": "Bewaar bij twijfel het eerste bericht. Verwijder het bij duidelijke reclame, een bevestigde advertentie in de groep of herhaling door de auteur.",
+  "本轮保留第一条，即使是广告。后续副本照常处理。": "Bewaar het eerste bericht van de reeks, ook bij reclame. Verwerk kopieën zoals gewoonlijk.",
+  "首条也参与清理，正常发言被复制时可能误伤原作者。": "Neem ook het eerste bericht mee. De afzender van een gekopieerd normaal bericht kan onterecht worden bestraft.",
+  "证据不足，保留首条": "Onvoldoende bewijs, eerste bericht bewaard",
+  "明确推广": "Duidelijke reclame",
+  "命中广告记忆": "Bekende advertentie",
+  "原作者重复发送": "Auteur stuurde het opnieuw"
 }

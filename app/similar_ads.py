@@ -5,21 +5,25 @@ from hashlib import sha256
 from functools import lru_cache
 import re
 
-from .ai_guard.rules import _CTA, _SELL, _QUESTION, _WARNING
+from .ai_guard.rules import _CTA, _SELL, _QUESTION, _WARNING, _PRICE
 from .moderation import _LINK, _MENTION, _entities, _entity_text, compact
-from .promotion import detect
+from .promotion import _GUARANTEE, detect
 from .variants import aliases, simplify, join_short_gaps
 from .mixed_pinyin import readings
 
 
 _DISCUSSION = re.compile(
     r"别信|勿信|请勿|诈骗|骗子|避雷|举报|辟谣|不要|切勿|样本|示例|测试|截图|转述|有人发|"
+    r"(?:拦截|过滤|屏蔽|去除?|识别|清理|检测)广告|广告(?:拦截|过滤|屏蔽|识别|清理|检测|规则)|"
     r"教程|求助|求推荐|谁知道|能否|有没有|是不是|靠谱吗|是真的吗|问问|吗[啊呀呢]?(?:$|[?？\s])|"
     r"开源|源码|固件|报错|故障|配置文件|说明文档|使用说明|复现|求教|不建议|别买|别点|别加|"
     r"仓库|技术交流|安装包|参数设置|讨论群|互助群|[?？](?:\s|$)|"
     r"\b(?:scam|warning|spam report|example|is this|can anyone|open source|firmware)\b")
 _OFFER = re.compile(r"福利|红包|免费|返利|包赚|日入|推广|特惠|限时|招募|代理招商|\b(?:bonus|promo|free)\b")
 _INVITE = re.compile(r"联系客服|立即加入|点击加入|点击链接|马上加入|联系我|欢迎加入")
+_PITCH = re.compile(r"博彩|投注|下注|棋牌|赌场|裸聊|成人福利|成人视频|同城约炮|上门服务|刷单|代投|带单|资金盘|投资理财|兼职")
+_PROMISE = re.compile(r"包赢|包赚|稳赚|保本|返佣|返利|日赚|日结|零风险|高回报|高收益|送彩金|充值送|翻倍")
+_DIRECT = re.compile(r"出售|售卖|出租|接单|代购|限时优惠|特价|促销|现货|低价|折扣|订阅套餐|另售|裸聊|\b(?:for sale|selling|discount)\b",re.I)
 _TAIL = re.compile(r"(\d{1,8})$")
 _END = re.compile(r"(?:福利|领取|下单|加入|进群|加群|联系我|私聊|私信|加我|咨询|抢购|报名|推广|客服|点击这里|"
                   r"联系|名额有限|机会难得|手慢无|先到先得|等你来|错过不再|活动详情|详情|链接|红包|好礼|"
@@ -89,11 +93,52 @@ def _commercial(text):
                 or invite and contact and _OFFER.search(rest))
 
 
-def strong(message):
+def first_signals(message):
+    """Classify the original candidate, never a later author's near-copy."""
     text = message.get("text") or message.get("caption") or ""
     folded = _fold(text)
-    return bool(detect(message) or _commercial(folded)
-                or _CTA.search(folded) and ("广告" in folded or "推广" in folded))
+    if (
+        message.get("quote")
+        or _WARNING.search(folded)
+        or _QUESTION.search(folded)
+        or _DISCUSSION.search(folded)
+        or _ERROR.search(folded)
+        or re.search(
+            r"求购|想买|我买|我购买|购买过|有人用过|值得买吗|别上当|当心|提醒大家|帮忙看|[?？](?:\s|$)",
+            folded,
+        )
+    ):
+        return None
+    # Never count a word inside an @handle or URL as a sales pitch.
+    contact = bool(
+        _MENTION.search(folded)
+        or _LINK.search(folded)
+        or any(e.get("type") in ("text_link", "text_mention") for _, e in _entities(message))
+        or any(
+            b.get("url")
+            for row in (message.get("reply_markup") or {}).get("inline_keyboard", [])
+            for b in row
+            if isinstance(b, dict)
+        )
+    )
+    prose = _LINK.sub(" ", _MENTION.sub(" ", folded))
+    if ("能量" in folded or _GUARANTEE.search(folded)) and detect(message):
+        return True
+    for line in re.split(r"\n\s*\n", prose):
+        invite = _CTA.search(line) or _INVITE.search(line)
+        rest = line[: invite.start()] + " " + line[invite.end() :] if invite else line
+        pitch, promise = _PITCH.search(rest), _PROMISE.search(rest)
+        if (
+            (_DIRECT.search(rest) and (contact or invite or _PRICE.search(rest)))
+            or pitch
+            and (promise or invite or contact and _PRICE.search(rest))
+            or promise
+            and (invite or contact)
+            or invite
+            and ("优惠" in rest or "推广" in rest or contact and _OFFER.search(rest))
+        ):
+            return True
+    return False
 
 
 def _strip_tail(text):

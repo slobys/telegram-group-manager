@@ -1144,7 +1144,6 @@
   "要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。": "Vyberte varování, ztlumení, odebrání nebo zákaz.",
   "跨账号处理失败，请查看刷屏事件": "Akce selhala. Zkontrolujte události.",
   "刷屏事件": "Vlny spamu",
-  "保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。": "Chránit prvního autora jediné zprávy. Úpravy se jen mažou. Profily více účtů zachovávají režim.",
   "脱敏样本": "Anonymní ukázka",
   "参与账号": "Účastníci",
   "等待重试": "Čeká na opakování",
@@ -1153,7 +1152,6 @@
   "需复核": "Prověřit",
   "记录已变化，请刷新。": "Záznam se změnil. Obnovte.",
   "保护首发": "Chránit prvního",
-  "明确广告除外": "Kromě jasné reklamy",
   "技术讨论": "Technické diskuse",
   "命令与代码": "Příkazy a kód",
   "保护贴纸": "Chránit nálepky",
@@ -1170,5 +1168,15 @@
   "标记误判会停止本轮重试，已删消息无法恢复。解禁请单独操作。": "Zastaví pokusy. Smazané zprávy nelze vrátit. Ztišení zrušte zvlášť.",
   "仅记住本条广告指纹，不补罚。": "Uloží jen otisk bez zpětného trestu.",
   "至少{p0}个账号": "Alespoň {p0} účtů",
-  "仅观察内容过滤": "Jen sledovat"
+  "仅观察内容过滤": "Jen sledovat",
+  "智能保护": "Chytrá ochrana",
+  "始终保护首发": "Vždy ponechat první",
+  "不保护首发": "Bez ochrany",
+  "保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。": "V případě pochybností ponechat první zprávu. Smazat při zjevné propagaci, shodě s potvrzenou reklamou ve skupině nebo opakování autorem.",
+  "本轮保留第一条，即使是广告。后续副本照常处理。": "Ponechat první zprávu v sérii, i když jde o reklamu. Kopie řešit jako obvykle.",
+  "首条也参与清理，正常发言被复制时可能误伤原作者。": "Zahrnout i první zprávu. Autor zkopírované běžné zprávy může být neprávem potrestán.",
+  "证据不足，保留首条": "Málo důkazů, první zpráva ponechána",
+  "明确推广": "Zjevná propagace",
+  "命中广告记忆": "Známá reklama",
+  "原作者重复发送": "Autor zprávu zopakoval"
 }

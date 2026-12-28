@@ -55,6 +55,62 @@ class Campaigns:
     def entries(self, eid):
         return self.db.execute("SELECT * FROM flood_entries WHERE event_id=? ORDER BY mid", (eid,)).fetchall()
 
+    def first_decision(self, first, rows, mode):
+        if mode != "smart":
+            return mode
+        if any(r["uid"] == first["uid"] and r["mid"] != first["mid"] and not r.get("edited") for r in rows):
+            return "repeat"
+        cid, fingerprint = first["cid"], first.get("fingerprint")
+        repo = self.bot.ai.repo
+        if repo.has(cid, "user_white", first["uid"]) or (
+            fingerprint and repo.has(cid, "normal_fingerprint", fingerprint)
+        ):
+            return "uncertain"
+        if first.get("promotion"):
+            return "promotion"
+        if (
+            fingerprint
+            and self.db.execute(
+                "SELECT 1 FROM ai_memory WHERE chat_id=? AND fingerprint=? AND active=1 AND actor>0",
+                (cid, fingerprint),
+            ).fetchone()
+        ):
+            return "memory"
+        return "uncertain"
+
+    def _set_first_decision(self, state, decision):
+        state["decision"] = decision
+        if decision == "uncertain":
+            state["protected"] = state["first"]
+        else:
+            state.pop("protected", None)
+        saved = self.get(state["cid"], state["id"])
+        if saved and saved["sample"]:
+            sample = json.loads(saved["sample"])
+            sample["decision"] = decision
+            self.db.execute(
+                "UPDATE flood_events SET sample=? WHERE id=?",
+                (json.dumps(sample, ensure_ascii=False), state["id"]),
+            )
+
+    def _recheck_first(self, event):
+        """A revoked memory, corrected fingerprint or edited copy can only reduce enforcement."""
+        state = event["state"]
+        if state["decision"] not in ("promotion", "memory", "repeat"):
+            return
+        if state["decision"] == "repeat" and not state["requires_threshold"]:
+            return
+        records = self.bot.cross_guard.records
+        cid = state["cid"]
+        first = records.get((cid, state["first"]))
+        if first is None or first.get("edited"):
+            return
+        live = [r for r in event["rows"] if records.get((cid, r["mid"])) is r]
+        if self.first_decision(first, live, "smart") == "uncertain":
+            self._set_first_decision(state, "uncertain")
+            if not first["processed"]:
+                self.status(state["id"], [first], "protected")
+
     def start(self, event, message, settings, observing):
         cid = message["chat"]["id"]
         state = event["state"]
@@ -69,7 +125,18 @@ class Campaigns:
             ).fetchone():
                 state["corrected"] = True
                 return False
-            strong = similar_ads.strong(message)
+            # Only a previously received post can be the one copied by others.
+            first = min(
+                event["rows"],
+                key=lambda r: (r["mid"] == message["message_id"], r.get("edited", False), r["mid"]),
+            )
+            mode = settings["cross_first_mode"]
+            decision = self.first_decision(first, event["rows"], mode)
+            state.update(cid=cid, first=first["mid"], decision=decision)
+            if decision in ("always", "uncertain"):
+                state["protected"] = first["mid"]
+            trigger = next(r for r in event["rows"] if r["mid"] == message["message_id"])
+            strong = trigger.get("promotion") if mode == "smart" else similar_ads.first_signals(message)
             # Keep only a digest for ordinary copies. Sample promotional text only.
             item = prepare(message, 240) if strong or event["match_kind"] == SIMILAR else {}
             text = re.sub(
@@ -79,7 +146,14 @@ class Campaigns:
             )
             text = re.sub(r"(?i)[^\s@]+@[^\s@]+\.[a-z]{2,}|\b\d{6,}\b|\S+\?\S+=\S+", "[redacted]", text)
             sample = json.dumps(
-                {"digest": digest, "fingerprint": item.get("fingerprint", ""), "text": text[:240]},
+                {
+                    "digest": digest,
+                    "fingerprint": item.get("fingerprint", ""),
+                    "text": text[:240],
+                    "first": first["mid"],
+                    "mode": mode,
+                    "decision": decision,
+                },
                 ensure_ascii=False,
             )
             minimum = settings["cross_similarity"] if event["match_kind"] == SIMILAR else 100
@@ -97,19 +171,18 @@ class Campaigns:
                 "(SELECT id FROM flood_events WHERE chat_id=? ORDER BY id DESC LIMIT 100)",
                 (cid, cid),
             )
-            first = min(event["rows"], key=lambda r: (r.get("edited", False), r["mid"]))
-            if (
-                settings["cross_first"]
-                and not (settings["cross_strong"] and strong)
-                and sum(r["uid"] == first["uid"] for r in event["rows"]) == 1
-            ):
-                state["protected"] = first["mid"]
         if state.get("corrected"):
             return False
         eid = state["id"]
         saved = self.get(cid, eid)
         if not saved or saved["decision"] == "normal":
             return False
+        if (
+            not observing
+            and event["active"]
+            and any(r["mid"] == state["first"] and not r["processed"] for r in event["rows"])
+        ):
+            self._recheck_first(event)
         self.db.execute("UPDATE flood_events SET updated=? WHERE id=?", (int(time.time()), eid))
         entries = []
         for r in event["rows"]:
@@ -285,6 +358,24 @@ class Campaigns:
     def finish(self, event, trigger, settings):
         everyone = punish_all_participants(settings) and not (trigger and trigger.get("edited"))
         cid = event["key"][0]
+        state = event["state"]
+        # Only a successfully deleted fresh copy by the same author can revoke
+        # a decision already made. A failed/edited trigger never removes protection.
+        if (
+            trigger
+            and not trigger.get("edited")
+            and settings["cross_first_mode"] == "smart"
+            and "protected" in state
+        ):
+            original = self.bot.cross_guard.records.get((cid, state["protected"]))
+            if (
+                original
+                and not original.get("edited")
+                and original["uid"] == trigger["uid"]
+                and any(r is original for r in event["rows"])
+                and not original["processed"]
+            ):
+                self._set_first_decision(state, "repeat")
         confirmed = {}
         # Keep the long-poll loop responsive even at the maximum threshold.
         # Reserve a small slice for the trigger and first authors, then yield.
@@ -369,10 +460,12 @@ class Campaigns:
             ):
                 self.cancel(eid, job, rows)
                 continue
+            self._recheck_first(event)
             live = [
                 r
                 for r in rows
                 if self.bot.cross_guard.records.get((cid, r["mid"])) is r
+                and r["mid"] != event["state"].get("protected")
                 and (job in ("penalty", "deferred") or not r["processed"])
             ]
             self.cancel(eid, job, [r for r in rows if r not in live])

@@ -545,7 +545,7 @@ class AdminUI:
                 result = bot.flood_ui.event_page(uid,cid,action,arg,mid)
                 bot.answer(qid)
                 return result
-            if action in ("fpenalty", "fcleanup", "crossmode", "crossmatch", "crossscope", "fmutetime", "fbantime", "preset", "xsafe", "xpolicy"):
+            if action in ("fpenalty", "fcleanup", "crossmode", "crossmatch", "crossscope", "fmutetime", "fbantime", "preset", "xsafe", "xpolicy", "xfirst"):
                 return bot.flood_ui.callback(uid, cid, action, arg, mid, qid)
             if action == "word":
                 self.word_choice(uid, cid, arg)

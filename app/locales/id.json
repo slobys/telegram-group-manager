@@ -1144,7 +1144,6 @@
   "要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。": "Pilih peringatan, bisukan, keluarkan, atau blokir untuk menindak peserta.",
   "跨账号处理失败，请查看刷屏事件": "Tindakan gagal. Periksa insiden spam.",
   "刷屏事件": "Insiden spam",
-  "保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。": "Lindungi pengirim pertama yang hanya mengirim sekali. Suntingan hanya dihapus. Preset lintas akun mempertahankan mode saat ini.",
   "脱敏样本": "Contoh tersamarkan",
   "参与账号": "Peserta",
   "等待重试": "Menunggu percobaan ulang",
@@ -1153,7 +1152,6 @@
   "需复核": "Perlu ditinjau",
   "记录已变化，请刷新。": "Catatan berubah. Muat ulang.",
   "保护首发": "Lindungi pengirim awal",
-  "明确广告除外": "Kecuali iklan jelas",
   "技术讨论": "Diskusi teknis",
   "命令与代码": "Perintah dan kode",
   "保护贴纸": "Lindungi stiker",
@@ -1170,5 +1168,15 @@
   "标记误判会停止本轮重试，已删消息无法恢复。解禁请单独操作。": "Menghentikan percobaan ulang. Pesan terhapus tidak bisa dipulihkan. Cabut pembisuan terpisah.",
   "仅记住本条广告指纹，不补罚。": "Simpan sidik iklan ini saja tanpa hukuman susulan.",
   "至少{p0}个账号": "Minimal {p0} akun",
-  "仅观察内容过滤": "Hanya pantau"
+  "仅观察内容过滤": "Hanya pantau",
+  "智能保护": "Perlindungan cerdas",
+  "始终保护首发": "Selalu simpan yang pertama",
+  "不保护首发": "Tanpa perlindungan",
+  "保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。": "Jika ragu, simpan pesan pertama. Hapus jika promosi jelas, cocok dengan iklan terkonfirmasi di grup, atau diulang penulisnya.",
+  "本轮保留第一条，即使是广告。后续副本照常处理。": "Simpan pesan pertama dalam rangkaian ini meski berupa iklan. Tangani salinan berikutnya seperti biasa.",
+  "首条也参与清理，正常发言被复制时可能误伤原作者。": "Sertakan pesan pertama. Pengirim bisa terkena sanksi keliru jika obrolan biasa disalin.",
+  "证据不足，保留首条": "Bukti kurang, pesan pertama disimpan",
+  "明确推广": "Promosi jelas",
+  "命中广告记忆": "Cocok dengan iklan terkonfirmasi",
+  "原作者重复发送": "Pengirim mengulangi pesan"
 }

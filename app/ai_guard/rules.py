@@ -43,7 +43,7 @@ def compile_patterns(patterns):
     return tuple(_compile(p) for p in patterns)
 
 
-def prepare(message, limit=800):
+def prepare(message, limit=800, *, fingerprint_only=False):
     original=str(message.get('text') or message.get('caption') or '')[:4096]
     buttons=[b for row in (message.get('reply_markup') or {}).get('inline_keyboard',[])[:20]
              for b in row[:8] if isinstance(b,dict)]
@@ -60,6 +60,8 @@ def prepare(message, limit=800):
     photo_id=photo.get('file_unique_id') or photo.get('file_id') or ''
     body={'text':text,'targets':targets,'image':photo_id,'forward':bool(message.get('forward_origin') or message.get('forward_from'))}
     fingerprint=hashlib.sha256(json.dumps(body,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+    if fingerprint_only:
+        return fingerprint
     raw_urls=[m[0] for m in _LINK.finditer(text)]
     raw_urls += [e.get('url','') for _,e in _entities(message) if e.get('url')]
     raw_urls += [b.get('url','') for b in buttons if b.get('url')]

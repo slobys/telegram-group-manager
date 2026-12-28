@@ -1144,7 +1144,6 @@
   "要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。": "Pour sanctionner les participants, choisissez un avertissement, une mise en sourdine, une expulsion ou un bannissement.",
   "跨账号处理失败，请查看刷屏事件": "Échec du traitement. Consultez les incidents.",
   "刷屏事件": "Incidents de flood",
-  "保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。": "Protéger le premier auteur s’il ne publie qu’une fois. Modifications : retrait seul. Les profils multicomptes conservent le mode actif.",
   "脱敏样本": "Extrait masqué",
   "参与账号": "Participants",
   "等待重试": "Nouvel essai prévu",
@@ -1153,7 +1152,6 @@
   "需复核": "À vérifier",
   "记录已变化，请刷新。": "Données modifiées. Actualisez.",
   "保护首发": "Protéger le premier",
-  "明确广告除外": "Sauf pub évidente",
   "技术讨论": "Discussions techniques",
   "命令与代码": "Commandes et code",
   "保护贴纸": "Protéger les stickers",
@@ -1170,5 +1168,15 @@
   "标记误判会停止本轮重试，已删消息无法恢复。解禁请单独操作。": "Arrête les tentatives. Les messages supprimés sont irrécupérables. Rétablissez la parole séparément.",
   "仅记住本条广告指纹，不补罚。": "Mémorise uniquement cette empreinte sans sanction rétroactive.",
   "至少{p0}个账号": "Au moins {p0} comptes",
-  "仅观察内容过滤": "Observer seulement"
+  "仅观察内容过滤": "Observer seulement",
+  "智能保护": "Protection intelligente",
+  "始终保护首发": "Toujours garder le premier",
+  "不保护首发": "Sans protection",
+  "保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。": "En cas de doute, garder le premier message. Le supprimer en cas de promotion évidente, de publicité confirmée dans le groupe ou de répétition par l’auteur.",
+  "本轮保留第一条，即使是广告。后续副本照常处理。": "Garder le premier message de la série, même publicitaire. Traiter les copies normalement.",
+  "首条也参与清理，正常发言被复制时可能误伤原作者。": "Inclure le premier message. Son auteur risque une sanction si on copie une discussion légitime.",
+  "证据不足，保留首条": "Preuves insuffisantes, premier message conservé",
+  "明确推广": "Promotion évidente",
+  "命中广告记忆": "Publicité déjà confirmée",
+  "原作者重复发送": "Nouvel envoi par l’auteur"
 }

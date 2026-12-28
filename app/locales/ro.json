@@ -1144,7 +1144,6 @@
   "要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。": "Alege avertisment, restricționarea mesajelor, eliminare sau blocare.",
   "跨账号处理失败，请查看刷屏事件": "Acțiunea a eșuat. Verifică incidentele.",
   "刷屏事件": "Valuri de spam",
-  "保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。": "Protejează primul autor cu un singur mesaj. Editările doar se șterg. Profilurile pentru mai multe conturi păstrează modul.",
   "脱敏样本": "Mostră anonimizată",
   "参与账号": "Participanți",
   "等待重试": "Reîncercare în așteptare",
@@ -1153,7 +1152,6 @@
   "需复核": "De verificat",
   "记录已变化，请刷新。": "Date schimbate. Actualizează.",
   "保护首发": "Protejează primul autor",
-  "明确广告除外": "Exceptând reclame clare",
   "技术讨论": "Discuții tehnice",
   "命令与代码": "Comenzi și cod",
   "保护贴纸": "Protejează stickere",
@@ -1170,5 +1168,15 @@
   "标记误判会停止本轮重试，已删消息无法恢复。解禁请单独操作。": "Oprește reîncercările. Mesajele șterse nu se recuperează. Ridică restricțiile separat.",
   "仅记住本条广告指纹，不补罚。": "Memorează doar amprenta fără sancțiune retroactivă.",
   "至少{p0}个账号": "Cel puțin {p0} conturi",
-  "仅观察内容过滤": "Doar observare"
+  "仅观察内容过滤": "Doar observare",
+  "智能保护": "Protecție inteligentă",
+  "始终保护首发": "Păstrează primul mesaj",
+  "不保护首发": "Fără protecție",
+  "保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。": "În caz de dubiu, păstrează primul mesaj. Șterge-l la promovare evidentă, reclamă confirmată în grup sau repetare de către autor.",
+  "本轮保留第一条，即使是广告。后续副本照常处理。": "Păstrează primul mesaj din serie, chiar dacă este reclamă. Tratează copiile ca de obicei.",
+  "首条也参与清理，正常发言被复制时可能误伤原作者。": "Include primul mesaj. Dacă cineva copiază o discuție normală, autorul inițial poate fi sancționat pe nedrept.",
+  "证据不足，保留首条": "Dovezi insuficiente, primul mesaj păstrat",
+  "明确推广": "Promovare evidentă",
+  "命中广告记忆": "Reclamă cunoscută",
+  "原作者重复发送": "Autorul a repetat mesajul"
 }

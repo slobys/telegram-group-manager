@@ -1144,7 +1144,6 @@
   "要处罚参与账号，请在「惩罚」中选择警告、禁言、踢出或封禁。": "Välj varning, tystning, borttagning eller avstängning.",
   "跨账号处理失败，请查看刷屏事件": "Åtgärden misslyckades. Se händelser.",
   "刷屏事件": "Spamvågor",
-  "保护只发一次的首位成员。编辑命中只清理。预设只调整跨账号规则，保留当前开关。": "Skydda första avsändaren vid ett inlägg. Ändringar tas bara bort. Profiler för flera konton behåller läget.",
   "脱敏样本": "Maskerat exempel",
   "参与账号": "Deltagare",
   "等待重试": "Väntar på nytt försök",
@@ -1153,7 +1152,6 @@
   "需复核": "Granska",
   "记录已变化，请刷新。": "Posten ändrad. Uppdatera.",
   "保护首发": "Skydda första",
-  "明确广告除外": "Utom tydlig reklam",
   "技术讨论": "Teknikdiskussioner",
   "命令与代码": "Kommandon och kod",
   "保护贴纸": "Skydda dekaler",
@@ -1170,5 +1168,15 @@
   "标记误判会停止本轮重试，已删消息无法恢复。解禁请单独操作。": "Stoppar nya försök. Raderade meddelanden kan inte återställas. Häv skrivförbud separat.",
   "仅记住本条广告指纹，不补罚。": "Spara bara fingeravtrycket utan retroaktivt straff.",
   "至少{p0}个账号": "Minst {p0} konton",
-  "仅观察内容过滤": "Endast bevakning"
+  "仅观察内容过滤": "Endast bevakning",
+  "智能保护": "Smart skydd",
+  "始终保护首发": "Behåll alltid första",
+  "不保护首发": "Inget skydd",
+  "保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。": "Behåll första meddelandet vid osäkerhet. Radera det vid tydlig reklam, en bekräftad annons i gruppen eller upprepning från avsändaren.",
+  "本轮保留第一条，即使是广告。后续副本照常处理。": "Behåll första meddelandet i serien även vid reklam. Hantera kopior som vanligt.",
+  "首条也参与清理，正常发言被复制时可能误伤原作者。": "Ta med första meddelandet. Avsändaren kan drabbas av misstag om någon kopierar ett vanligt samtal.",
+  "证据不足，保留首条": "Otillräckliga belägg, första sparat",
+  "明确推广": "Tydlig reklam",
+  "命中广告记忆": "Känd annons",
+  "原作者重复发送": "Avsändaren upprepade meddelandet"
 }
