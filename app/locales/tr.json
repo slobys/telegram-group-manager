@@ -1205,5 +1205,9 @@
   "跨媒体广告识别": "Farklı biçimlerdeki reklamlar",
   "只比较图片中的广告文案，忽略背景和排版。图片说明不计入正文。": "Görseldeki reklam metnini karşılaştırır. Arka plan, düzen ve görsel açıklaması dikkate alınmaz.",
   "合并纯文字与图片中的广告文案。至少要有一条纯文字和一张图片。": "Metin mesajlarını ve görsellerdeki metni gruplar. En az bir metin mesajı ve bir görsel gerekir.",
-  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Koordineli reklamları etkinleştirin. Her mesajda tanıtım amacı bulunmalıdır. İletişim bilgileri ve noktalama işaretleri uzunluğa dahil edilmez. Otomatik temizlemeden önce izleme modunda kayıtları kontrol edin."
+  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Koordineli reklamları etkinleştirin. Her mesajda tanıtım amacı bulunmalıdır. İletişim bilgileri ve noktalama işaretleri uzunluğa dahil edilmez. Otomatik temizlemeden önce izleme modunda kayıtları kontrol edin.",
+  "低频刷屏": "Seyrek spam",
+  "检测窗口（小时）": "Süre (saat)",
+  "触发次数": "Tetikleme sayısı",
+  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Aynı hesap ve konudaki reklamlar metin değişse de en az 5 dakika arayla sayılır. Otomatik temizlik yalnızca bu süredeki reklamları siler, ek ceza vermez. Ayarlar değişince sayaç sıfırlanır."
 }

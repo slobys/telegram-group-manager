@@ -1214,5 +1214,9 @@
   "跨媒体广告识别": "Cross-media ads",
   "只比较图片中的广告文案，忽略背景和排版。图片说明不计入正文。": "Compares ad text inside images regardless of background or layout. Captions are excluded.",
   "合并纯文字与图片中的广告文案。至少要有一条纯文字和一张图片。": "Groups plain text and text in images. Requires at least one text post and one image.",
-  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Enable coordinated ads. Each post must show promotional intent. Length excludes contacts and punctuation. Observe and check the log before enabling cleanup."
+  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Enable coordinated ads. Each post must show promotional intent. Length excludes contacts and punctuation. Observe and check the log before enabling cleanup.",
+  "低频刷屏": "Low-frequency spam",
+  "检测窗口（小时）": "Window (hours)",
+  "触发次数": "Trigger count",
+  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Ads from one account in the same topic count even if the wording changes. Count at least 5 minutes apart. Auto-clean removes only ads in the window, with no extra penalty. Changing settings resets the count."
 }

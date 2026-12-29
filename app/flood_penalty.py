@@ -27,7 +27,8 @@ CROSS_KEYS = ("anti_flood", "cross_flood_mode", "cross_penalty_scope", "cross_fl
               "cross_img_prices", "cross_img_protect", "cross_img_ai", "cross_img_window",
               "cross_img_users", "cross_img_limit", "cross_img_similarity",
               "cross_first_mode", "cross_tech", "cross_code", "cross_stickers", "cross_edits", *COPY_KEYS)
-FLOOD_SETTINGS = ("flood_penalty", "flood_cleanup", "flood_mute_minutes", "flood_ban_minutes",
+SLOW_KEYS = ("slow_mode", "slow_hours", "slow_limit")
+FLOOD_SETTINGS = (*SLOW_KEYS, "flood_penalty", "flood_cleanup", "flood_mute_minutes", "flood_ban_minutes",
                   "warn_limit", "auto_mute_enabled", *CROSS_KEYS)
 
 

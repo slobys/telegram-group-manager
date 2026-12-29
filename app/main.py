@@ -51,6 +51,7 @@ def _run_bot(api, store, config, bot):
     while _running:
         try:
             bot.cleanup.retry(bot)
+            bot.slow.retry()
             bot.campaigns.retry()
         except Exception:
             LOG.exception("刷屏清理重试失败")
@@ -89,7 +90,7 @@ def _run_bot(api, store, config, bot):
             # configured 10-second expiration is not delayed by a 25s poll.
             effective_timeout = (
                 min(config.poll_timeout, 3)
-                if store.has_pending_notice_deletions() or bot.cleanup.pending or bot.campaigns.pending or bot.ai.active or bot.ai.server
+                if store.has_pending_notice_deletions() or bot.cleanup.pending or bot.slow.pending or bot.campaigns.pending or bot.ai.active or bot.ai.server
                 else config.poll_timeout)
             # Poll for edits and admin changes between ready slices without
             # adding three idle seconds for every five remaining accounts.

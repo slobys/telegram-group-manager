@@ -30,7 +30,9 @@ from .flood_penalty import COPY_RULES
 from .flood_penalty import penalty_label, apply_penalty, mute_covers, cross_settings
 from .campaigns import Campaigns
 from .flood_ui import FloodUI, TEMPLATE_PAGES, cleanup_label, CLEANUP_HINT, scope_label
+from .flood_ui import MODES, SLOW_TITLE, SLOW_HOURS, SLOW_LIMIT
 from .flood_cleanup import FloodCleanup
+from .slow_flood import SlowFlood
 from .feature_help import FeatureHelp, ADMIN_PAGES
 from . import promotion
 from .ai_guard.engine import Controller as AIController
@@ -92,6 +94,7 @@ PAGE_SWITCHES = {
     "raid": ((_ui('🚨 自动检测集中入群'), "raid_enabled"),),
 }
 PAGE_NUMBERS = {
+    "slowflood": (("slow_hours", SLOW_HOURS, 1), ("slow_limit", SLOW_LIMIT, 1)),
     **{"cross"+name: (
         (f"cross_{name}_users", _ui("不同账号数"), 1),
         (f"cross_{name}_limit", _ui("触发条数"), 1),
@@ -204,6 +207,7 @@ class GroupBot:
         # Rate-limit ALL public moderation reminders per group across modules.
         self._last_moderation_notice = {}
         self.ai = AIController(self)
+        self.slow = SlowFlood(self)
         self.campaigns = Campaigns(self)
         self.ai_ui = GuardUI(self)
 
@@ -426,6 +430,7 @@ class GroupBot:
             )
             text += "\n🧹 " + cleanup_label(conf)
             text += "\n👥 " + scope_label(conf)
+            text += "\n🕰 " + SLOW_TITLE + " → " + MODES[conf["slow_mode"]]
             if conf["auto_mute_enabled"] and conf["flood_penalty"] == "delete":
                 text += _ui('\n注：全局「累计违规禁言」已启用，累计达到阈值仍可能被禁言。')
             keyboard.extend([
@@ -437,7 +442,8 @@ class GroupBot:
                  self._button(_ui('🖼️ 媒体连发'), _ui('v:{p0}:floodmedia', p0=chat_id))],
                 [self._button(_ui('⚖️ 惩罚'), _ui('v:{p0}:floodpenalty', p0=chat_id)),
                  self._button(_ui('🕒 删除提醒'), _ui('v:{p0}:floodnotice', p0=chat_id))],
-                [self._button(_ui('👥 跨账号重复'), _ui('v:{p0}:crossflood', p0=chat_id))],
+                [self._button(_ui('👥 跨账号重复'), _ui('v:{p0}:crossflood', p0=chat_id)),
+                 self._button("🕰 " + SLOW_TITLE, f"v:{chat_id}:slowflood")],
             ])
         elif what in ("floodcount", "floodinterval", "floodrepeat", "floodmedia"):
             labels = {
@@ -472,6 +478,8 @@ class GroupBot:
         elif what == "floodpenalty":
             text, controls = self.flood_ui.penalties(chat_id)
             keyboard.extend(controls)
+        elif what == "slowflood":
+            text, keyboard = self.flood_ui.slow_page(chat_id, keyboard)
         elif what == "crossflood":
             text, controls = self.flood_ui.cross(chat_id)
             keyboard.extend(controls)
@@ -1532,6 +1540,7 @@ class GroupBot:
 
     def mark_removed(self, cid, ids, *, by_ai=False):
         """Stop late results from acting again, without losing flood counts."""
+        self.slow.removed(cid, ids)
         for mid in ids:
             self.cleanup.discard(cid, mid)
             # AI owns the corresponding sanction, including pending mute retries.
@@ -1634,6 +1643,10 @@ class GroupBot:
                 reason = promotion.REASON
         if not reason and cross:
             reason = CROSS_REASON
+        slow = None if is_edit else self.slow.record(message, settings, received[1])
+        if slow and not reason:
+            self.slow.process(slow)
+            return False
         if reason:
             # Refresh membership only before deletion. An administrator promoted
             # during the short admin-list cache window must never be auto-deleted.
@@ -1656,6 +1669,9 @@ class GroupBot:
                     or promotion_hit and promotion_hit["observe"]
                     or reason == CROSS_REASON and settings["cross_flood_mode"] == "observe"):
                 self.store.audit(chat_id, message["message_id"], user_id, reason, "observed", **details)
+                if slow:
+                    self.slow.process(slow)
+                    return False
                 return True
             if not self.bot_can(chat_id, "can_delete_messages"):
                 self.store.audit(chat_id, message["message_id"], user_id, reason, "failed", **details)
@@ -1673,6 +1689,8 @@ class GroupBot:
                     if reason in FLOOD_REASONS or reason == _ui('重复图片刷屏'):
                         self.cleanup.submit(self, message, settings, reason, received)
                     self.store.stat(chat_id, "deleted")
+                if slow:
+                    self.slow.process(slow)
                 self.log(chat_id, _ui('自动删除（{p0}）', p0=reason), target=user_id)
                 flood_reason = reason in FLOOD_REASONS
                 keyword_reason = reason == _ui('违禁词')
@@ -1895,6 +1913,8 @@ class GroupBot:
             return
         chat_id = chat["id"]
         self.store.ensure_chat(chat_id, chat.get("title"))
+        if "edited_message" in update:
+            self.slow.discard(chat_id, message.get("message_id"))
         if self.store.already_removed(
                 chat_id, message.get("message_id"), (message.get("from") or {}).get("id")):
             if "edited_message" in update:

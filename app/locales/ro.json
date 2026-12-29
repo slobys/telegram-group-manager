@@ -1205,5 +1205,9 @@
   "跨媒体广告识别": "Reclame în mai multe formate",
   "只比较图片中的广告文案，忽略背景和排版。图片说明不计入正文。": "Compară textul publicitar din imagini, ignorând fundalul, aranjarea și descrierea.",
   "合并纯文字与图片中的广告文案。至少要有一条纯文字和一张图片。": "Grupează mesajele text și textul din imagini. Este necesar cel puțin un mesaj text și o imagine.",
-  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Activează reclamele coordonate. Fiecare mesaj trebuie să aibă scop publicitar. Datele de contact și punctuația nu se numără la lungime. Verifică jurnalul în modul de observare înainte de ștergerea automată."
+  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Activează reclamele coordonate. Fiecare mesaj trebuie să aibă scop publicitar. Datele de contact și punctuația nu se numără la lungime. Verifică jurnalul în modul de observare înainte de ștergerea automată.",
+  "低频刷屏": "Spam la intervale mari",
+  "检测窗口（小时）": "Interval (ore)",
+  "触发次数": "Prag de activare",
+  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Reclamele aceluiași cont în același subiect se numără și dacă textul se schimbă, la cel puțin 5 minute distanță. Se șterg automat doar reclamele din interval, fără penalizare suplimentară. Modificarea setărilor resetează contorul."
 }

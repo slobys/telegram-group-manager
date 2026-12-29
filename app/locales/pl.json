@@ -1205,5 +1205,9 @@
   "跨媒体广告识别": "Reklamy w różnych formatach",
   "只比较图片中的广告文案，忽略背景和排版。图片说明不计入正文。": "Porównuje tekst reklam na obrazach, pomijając tło, układ i podpis.",
   "合并纯文字与图片中的广告文案。至少要有一条纯文字和一张图片。": "Łączy wiadomości tekstowe z tekstem na obrazach. Potrzeba co najmniej jednej wiadomości tekstowej i jednego obrazu.",
-  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Włącz skoordynowane reklamy. Każda wiadomość musi mieć charakter promocyjny. Dane kontaktowe i interpunkcja nie wliczają się do długości. Sprawdź dziennik w trybie obserwacji przed włączeniem usuwania."
+  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Włącz skoordynowane reklamy. Każda wiadomość musi mieć charakter promocyjny. Dane kontaktowe i interpunkcja nie wliczają się do długości. Sprawdź dziennik w trybie obserwacji przed włączeniem usuwania.",
+  "低频刷屏": "Sporadyczny spam",
+  "检测窗口（小时）": "Okres (godziny)",
+  "触发次数": "Próg wykrycia",
+  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Reklamy tego samego konta w tym samym wątku liczą się nawet po zmianie tekstu, w odstępach co najmniej 5 minut. Automatycznie usuwane są tylko reklamy z tego okresu, bez dodatkowej kary. Zmiana ustawień zeruje licznik."
 }

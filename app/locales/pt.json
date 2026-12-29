@@ -1205,5 +1205,9 @@
   "跨媒体广告识别": "Anúncios em vários formatos",
   "只比较图片中的广告文案，忽略背景和排版。图片说明不计入正文。": "Compara o texto dos anúncios nas imagens, ignorando fundo, disposição e legenda.",
   "合并纯文字与图片中的广告文案。至少要有一条纯文字和一张图片。": "Agrupa mensagens de texto e texto em imagens. É preciso pelo menos uma mensagem de texto e uma imagem.",
-  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Ative os anúncios coordenados. Cada mensagem deve ter intenção publicitária. Contactos e pontuação não contam para o tamanho. Observe e verifique os registos antes de ativar a limpeza."
+  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Ative os anúncios coordenados. Cada mensagem deve ter intenção publicitária. Contactos e pontuação não contam para o tamanho. Observe e verifique os registos antes de ativar a limpeza.",
+  "低频刷屏": "Spam espaçado",
+  "检测窗口（小时）": "Intervalo (horas)",
+  "触发次数": "Limite de ocorrências",
+  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Os anúncios da mesma conta no mesmo tópico contam mesmo que o texto mude, com pelo menos 5 minutos de intervalo. A limpeza automática só remove anúncios desse período, sem penalidade adicional. Alterar as configurações reinicia a contagem."
 }

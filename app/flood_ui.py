@@ -6,11 +6,22 @@ from collections import Counter
 
 from .i18n import msg as _ui, join_text
 from .cross_flood import COORDINATED, KIND_LABELS, MEDIA_KINDS, MEDIA_RULES, POSTER, SIMILAR, TEMPLATE
-from .flood_penalty import COPY_RULES
+from .flood_penalty import COPY_RULES, SLOW_KEYS
 from .ai_guard.images import capabilities
 from .flood_penalty import CLEANUP, FLOOD_SETTINGS, MEMBER_PENALTIES, PENALTIES, penalty_label, cross_settings
 
 MODES = {"off": _ui('关闭'), "observe": _ui('仅观察'), "enforce": _ui('自动清理')}
+SLOW_TITLE = _ui("低频刷屏")
+SLOW_HOURS = _ui("检测窗口（小时）")
+SLOW_LIMIT = _ui("触发次数")
+SLOW_HINT = _ui("同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。")
+
+
+def slow_summary(s):
+    return ("🕰 " + SLOW_TITLE + " → " + MODES[s["slow_mode"]] + "\n"
+            + SLOW_HOURS + " · " + str(s["slow_hours"]) + "  /  " + SLOW_LIMIT + " · " + str(s["slow_limit"]))
+
+
 MATCHES = {"exact": _ui("仅精确匹配"), "similar": "＋ " + SIMILAR}
 TRIGGERS = {
     "crossnormal": ("cross_regular_enabled", _ui("普通刷屏"), "cross_flood"),
@@ -422,6 +433,17 @@ class FloodUI:
         kb.append([b(_ui("👥 跨账号重复"), f"v:{cid}:crossflood")])
         return text, kb
 
+    def slow_page(self, cid, numbers):
+        s, b = self.bot.store.settings(cid), self.bot._button
+        text = slow_summary(s) + "\n\n" + SLOW_HINT
+        if not s["anti_flood"]:
+            text += "\n\n" + _ui("🚦 防刷屏") + " → " + _ui("关闭")
+        if s["observe_only"]:
+            text += "\n\n✅ " + _ui("仅观察内容过滤")
+        modes = [b(("✅ " if s["slow_mode"] == mode else "") + label, f"ad:{cid}:slowmode:{mode}")
+                 for mode, label in MODES.items()]
+        return text, [modes, *numbers, [b(_ui("⬅️ 返回防刷屏"), f"v:{cid}:flood")]]
+
     def template_page(self, cid, numbers, page="crosstpl"):
         s, b = self.bot.store.settings(cid), self.bot._button
         options, action = TEMPLATE_PAGES[page], "x" + page.removeprefix("cross")
@@ -539,7 +561,9 @@ class FloodUI:
         admin = self.bot.admin_ui
         page = "crossflood" if any(k.startswith("cross_") for k in changes) else "floodpenalty"
         template_page = next((p for p,opts in TEMPLATE_PAGES.items() if changes.keys() & opts.keys()), None)
-        if template_page:
+        if "slow_mode" in changes:
+            page = "slowflood"
+        elif template_page:
             page = template_page
         elif "cross_ad_enabled" in changes:
             page = "crossad"
@@ -550,6 +574,8 @@ class FloodUI:
         draft["values"]["changes"] = changes
         summaries = []
         effective = {**draft["values"]["expected"], **changes}
+        if page == "slowflood":
+            return admin._preview(uid, draft, slow_summary(effective) + "\n\n" + SLOW_HINT, mid)
         show_cross_summary = page in TRIGGERS or page in TEMPLATE_PAGES or bool(({"cross_policy","cross_first_mode"} | SAFE.keys()) & changes.keys())
         if page in TEMPLATE_PAGES:
             options = TEMPLATE_PAGES[page]
@@ -616,6 +642,8 @@ class FloodUI:
             if arg not in CLEANUP:
                 raise ValueError(_ui('未知防刷屏设置。'))
             changes = {"flood_cleanup": arg}
+        elif action == "slowmode" and arg in MODES:
+            changes = {"slow_mode": arg}
         elif action == "crossmode":
             if arg not in MODES:
                 raise ValueError(_ui('未知跨账号检测模式。'))
@@ -655,7 +683,7 @@ class FloodUI:
                         and any(changes.get(k) for k in TPL_OPTIONS)
                         or changes.get("cross_first_mode") in ("smart","off")
                         or changes.get("cross_penalty_scope") == "all"))
-        if (enforce or "flood_penalty" in changes
+        if (enforce or "flood_penalty" in changes or changes.get("slow_mode") == "enforce"
                 or changes.get("cross_match") == "similar" and values["expected"]["cross_flood_mode"] == "enforce"
                 or changes.get("flood_cleanup") in ("same", "wave")):
             if not self.bot.bot_can(cid, "can_delete_messages"):
@@ -665,6 +693,7 @@ class FloodUI:
             if not self.bot.is_supergroup(cid) or not self.bot.bot_can(cid, "can_restrict_members"):
                 raise ValueError(_ui('成员处罚需要超级群和限制成员权限。'))
         self.bot.store.set_flood_settings(cid, changes, expected=values["expected"])
-        self.bot.cross_guard.clear(cid)
-        self.bot.cleanup.clear(cid)
+        if not changes.keys() <= set(SLOW_KEYS):
+            self.bot.cross_guard.clear(cid)
+            self.bot.cleanup.clear(cid)
         return _ui('防刷屏设置已保存，持续生效。')

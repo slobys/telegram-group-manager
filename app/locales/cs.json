@@ -1205,5 +1205,9 @@
   "跨媒体广告识别": "Reklamy v různých formátech",
   "只比较图片中的广告文案，忽略背景和排版。图片说明不计入正文。": "Porovnává reklamní text na obrázcích bez ohledu na pozadí, rozložení a popisek.",
   "合并纯文字与图片中的广告文案。至少要有一条纯文字和一张图片。": "Spojuje textové zprávy s textem na obrázcích. Je potřeba alespoň jedna textová zpráva a jeden obrázek.",
-  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Zapněte koordinované reklamy. Každá zpráva musí mít propagační účel. Kontakty a interpunkce se do délky nepočítají. Před automatickým mazáním zkontrolujte záznamy v režimu sledování."
+  "需开启协同广告。每条都要有推广证据。去掉联系方式和标点后再算长度。先观察，核对记录后再开启自动清理。": "Zapněte koordinované reklamy. Každá zpráva musí mít propagační účel. Kontakty a interpunkce se do délky nepočítají. Před automatickým mazáním zkontrolujte záznamy v režimu sledování.",
+  "低频刷屏": "Občasný spam",
+  "检测窗口（小时）": "Okno (hodiny)",
+  "触发次数": "Počet výskytů",
+  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Reklamy stejného účtu ve stejném tématu se počítají i při změně textu, nejméně 5 minut od sebe. Automaticky se mažou jen reklamy v tomto okně bez dalšího trestu. Změna nastavení vynuluje počet."
 }
