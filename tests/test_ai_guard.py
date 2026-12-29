@@ -5,12 +5,11 @@ import tempfile
 import threading
 import time
 import unittest
-from concurrent.futures import Future
 from pathlib import Path
 from unittest.mock import patch
 
 from app.ai_guard.config import AIConfig, Profile
-from app.ai_guard.engine import Controller, RESTRICTED
+from app.ai_guard.engine import Controller
 from app.ai_guard import providers, rules
 from app.ai_guard.store import Repository
 from app.api import TelegramAPIError
@@ -93,6 +92,27 @@ class AIGuardTests(AIGuardFixture):
         self.drain(); self.assertFalse(self.calls); self.assertFalse(self.bot.ai.repo.cases(-1001))
         item=rules.prepare({'text':'请问购买20元的机场套餐后，怎么联系客服排查代理报错？','from':{'id':2},'chat':{'id':-1001},'message_id':99})
         self.assertFalse(rules.signals(item,self.bot.ai.repo.config(-1001))['local_ad'])
+
+    def test_video_pitch_is_local_and_replies_do_not_lose_their_context(self):
+        text = "看·这·就能铮！·唰/斗/音"
+        self.group(text, mid=1, quote={"text": "这是什么"})
+        self.group(text, mid=2, reply_to_message={"message_id": 1, "text": "请问这是什么"})
+        self.group("刷抖音就能赚钱吗？", mid=3)
+        self.group(text, mid=4)
+        self.drain()
+        self.assertEqual(
+            [(c["message_id"], c["source"]) for c in self.bot.ai.repo.cases(-1001)], [(4, "local")]
+        )
+        self.assertFalse(self.calls or self.actions("deleteMessage"))
+
+    def test_first_video_cleanup_does_not_trigger_an_extra_ai_sanction(self):
+        self.changes(observe_only=False)
+        self.store.set(-1001, "spam_guard_enabled", True)
+        self.store.set(-1001, "promotion_mode", "enforce")
+        self.group("看·这·就能铮！·唰/斗/音")
+        self.drain()
+        self.assertEqual(len(self.actions("deleteMessage")), 1)
+        self.assertFalse(self.calls or self.actions("restrictChatMember") or self.bot.ai.repo.cases(-1001))
 
     def test_local_combinations_and_admin_memory_use_no_tokens(self):
         self.group(LOCAL); self.drain()

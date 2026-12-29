@@ -2,16 +2,17 @@
 import re
 
 from .i18n import msg as _ui
-from .moderation import _entities, _entity_text, _MENTION, normalize
+from .moderation import _entities, _entity_text, _MENTION, compact, normalize
 from .variants import aliases, join_short_gaps, simplify
 
 REASON = _ui('广告组合命中')
 TITLE = _ui('📣 广告组合识别')
 MODES = {"off": _ui('关闭'), "observe": _ui('仅观察'), "enforce": _ui('自动清理')}
-DESCRIPTION = _ui('组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。')
+DESCRIPTION = _ui('识别能量租赁、博彩包赢和刷视频赚钱引流。引导查看、赚钱承诺和刷视频任务同时出现时，首条即可命中。')
 HINT = _ui('需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。')
 EFFECT = _ui('全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。')
-RULES = {"energy_rental": _ui('能量租赁推广'), "gambling_profit": _ui('博彩包赢招揽')}
+RULES = {"energy_rental": _ui('能量租赁推广'), "gambling_profit": _ui('博彩包赢招揽'),
+         "video_earnings": _ui('刷视频赚钱引流')}
 
 _CHAIN = re.compile(r"(?<![a-z])(?:trx|tron|usdt)(?![a-z])|波场")
 _PRICE = re.compile(r"\d{1,8}(?:\.\d{1,8})?\s*(?:trx|usdt)(?![a-z])")
@@ -25,6 +26,53 @@ _PROFIT = re.compile(r"(?:日赚|日入|日赢|每天赚|每日赚|日盈利|月
 # language model: obfuscated warnings or adversarial prose can still evade it.
 _DISCUSSION = re.compile(r"警惕|谨防|不要相信|不要参与|别信|勿信|切勿|骗局|诈骗|骗子|反诈|举报|辟谣|广告样本|诈骗示例|风险提示|教程|科普|请问|谁知道")
 
+# Only fold ambiguous characters inside a complete, short video pitch.
+# Full matching prevents a report, negation or unrelated sentence from
+# providing the missing context. Never combine the body with a button.
+_SCROLL = re.compile(r"(?:刷|唰|涮|shua)")
+_DOUYIN = re.compile(r"(?:抖|斗|dou)(?:音|yin)")
+_EARN = re.compile(r"(?:赚|挣|铮|争|zheng|zhuan)(?:到?钱)?")
+_WATCH = r"(?:刷(?:抖音|快手|短?视频)|看短?视频)"
+_HOOK = r"(?:(?:看|点|点击)这(?:里|个)?|(?:看|点|点开|点击)我(?:的)?(?:头像|简介|主页)|私信我)"
+_CLAIM = r"(?:就能|就可以|也能|就可|即可)赚"
+_VIDEO_PITCH = re.compile(
+    rf"(?:{_HOOK}{_CLAIM}{_WATCH}|{_WATCH}{_HOOK}{_CLAIM}|{_WATCH}{_CLAIM}{_HOOK}|{_HOOK}{_WATCH}{_CLAIM})"
+)
+_QUOTED = re.compile(r"""[?❓❔⁉'"“”‘’「」『』«»<>\x60]|\n\s*\n|^\s*/""")
+_TAG = re.compile(r"(?:[\s#·|_-]+\d{1,8})[!。]*$")
+
+
+def quoted_or_reply(message):
+    """A topic root reference alone is not a reply to another member."""
+    reply = message.get("reply_to_message") or {}
+    return bool(
+        message.get("quote")
+        or message.get("external_reply")
+        or reply
+        and reply.get("message_id") != message.get("message_thread_id")
+    )
+
+
+def video_pitch(message):
+    """Canonicalize only a complete solicitation. Do not consult a sender's profile."""
+    raw = message.get("text") or message.get("caption") or ""
+    if not 8 <= len(raw) <= 128 or not any(c in raw for c in ("看", "点", "點", "私")):
+        return None
+    if quoted_or_reply(message) or any(
+        e.get("type") in ("pre", "code", "blockquote", "expandable_blockquote", "bot_command")
+        for _, e in _entities(message)
+    ):
+        return None
+    text = simplify(raw)
+    if _QUOTED.search(text):
+        return None
+    # Keep attached digits, amounts and identifiers. Only ignore isolated counters.
+    text = _TAG.sub("", text)
+    body = _SCROLL.sub("刷", compact(text))
+    body = _DOUYIN.sub("抖音", body)
+    body = _EARN.sub("赚", body)
+    return body if _VIDEO_PITCH.fullmatch(body) else None
+
 
 def detect(message, *, has_contact=False):
     """Return a stable rule ID, without retaining text or reading sender names.
@@ -32,6 +80,8 @@ def detect(message, *, has_contact=False):
     Features must co-occur in a bounded paragraph/window. A lone link/contact,
     price, crypto token, sports term or homophone is never sufficient.
     """
+    if video_pitch(message):
+        return "video_earnings"
     content = message.get("text") or message.get("caption") or ""
     buttons = [b for row in (message.get("reply_markup") or {}).get("inline_keyboard", [])[:20]
                for b in row[:8] if isinstance(b, dict)]

@@ -517,6 +517,16 @@ class Campaigns(unittest.TestCase):
         self.click("v:-1001:audit")
         self.assertIn("识别：协同广告", self.page()["text"])
 
+    def test_coordinated_video_pitch_checks_each_short_post_before_folding(self):
+        self.coordinated(only=True)
+        self.group(2, 1, "看·这·就能铮！·唰/斗/音")
+        self.group(3, 2, "看这就能挣，刷抖音")
+        self.group(4, 3, "看这就能挣？刷抖音")
+        self.assertFalse(self.deleted())
+        self.group(5, 4, "看这就能赚，刷/dou/音")
+        self.assertCountEqual(self.deleted(), [1, 2, 4])
+        self.assertCountEqual([p["user_id"] for p in self.calls("restrictChatMember")], [2, 3, 5])
+
     def test_dual_clear_ads_including_short_sales_homophones_and_counters(self):
         self.coordinated(only=True, cross_match="exact")
         for i, text in enumerate(

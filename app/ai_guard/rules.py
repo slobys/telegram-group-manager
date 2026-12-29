@@ -7,7 +7,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 
 from ..moderation import normalize, compact, extract_domains, obfuscated_domains, _MENTION, _entities, _LINK
-from ..promotion import detect as promotion_detect
+from ..promotion import detect as promotion_detect, quoted_or_reply
 from ..variants import aliases, simplify, join_short_gaps
 
 _CTA = re.compile(r"私聊|私信|加我|加群|进群|入群|扫码|联系(?:我|客服)|立即(?:购买|下单)|领取|欢迎订阅|加入.{0,8}群|\b(?:dm me|pm me|buy now|join us|contact me)\b", re.I)
@@ -80,7 +80,9 @@ def prepare(message, limit=800, *, fingerprint_only=False):
             'targets':targets,'urls':sorted(set(urls))[:20],'photo_id':photo.get('file_id'),'image_id':photo_id,
             'image_id_hash':hashlib.sha256(photo_id.encode()).hexdigest() if photo_id else '',
             'forwarded':body['forward'],'has_contact':bool(mentions or domains or any(e.get('type') in ('text_link','text_mention') for _,e in _entities(message))),
+            # Preserve the quote/reply veto locally without copying another user's message.
             'message':{'text':original,'caption':message.get('caption',''),'entities':message.get('entities',[]),
+                       'quote':quoted_or_reply(message),
                        'caption_entities':message.get('caption_entities',[]),'reply_markup':message.get('reply_markup',{})}}
 
 

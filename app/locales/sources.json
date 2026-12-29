@@ -365,11 +365,11 @@
   ],
   "🧪 测试文字规则": [
     "app/admin_ui.py:344",
-    "app/promotion.py:75"
+    "app/promotion.py:125"
   ],
   "🔍 查看防护记录": [
     "app/admin_ui.py:344",
-    "app/promotion.py:75"
+    "app/promotion.py:125"
   ],
   "➕ 批量添加域名": [
     "app/admin_ui.py:407"
@@ -768,7 +768,7 @@
   "开": [
     "app/admin_ui.py:380",
     "app/commands.py:265",
-    "app/promotion.py:72",
+    "app/promotion.py:122",
     "app/service.py:417",
     "app/service.py:417",
     "app/service.py:417",
@@ -780,7 +780,7 @@
   "关": [
     "app/admin_ui.py:380",
     "app/commands.py:265",
-    "app/promotion.py:72",
+    "app/promotion.py:122",
     "app/service.py:417",
     "app/service.py:417",
     "app/service.py:417",
@@ -1913,7 +1913,7 @@
   "📣 广告组合识别": [
     "app/promotion.py:9"
   ],
-  "组合检查能量租赁广告与博彩包赢招揽；不单凭币种、体育或一个@账号拦截。": [
+  "识别能量租赁、博彩包赢和刷视频赚钱引流。引导查看、赚钱承诺和刷视频任务同时出现时，首条即可命中。": [
     "app/promotion.py:11"
   ],
   "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": [
@@ -1928,9 +1928,12 @@
   "博彩包赢招揽": [
     "app/promotion.py:14"
   ],
+  "刷视频赚钱引流": [
+    "app/promotion.py:15"
+  ],
   "🛡️ 智能反垃圾": [
-    "app/promotion.py:72",
-    "app/promotion.py:76",
+    "app/promotion.py:122",
+    "app/promotion.py:126",
     "app/service.py:54",
     "app/service.py:71"
   ],

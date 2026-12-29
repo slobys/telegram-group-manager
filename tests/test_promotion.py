@@ -1,4 +1,5 @@
 """Real reported ad text, conservative counterexamples and private UI flow."""
+import time
 import unittest
 from unittest.mock import patch
 
@@ -15,9 +16,85 @@ ENERGY = ("⚡ 转 USDT 别再烧 TRX!\n"
           "🌍 另售 eSIM：东南亚 5 地 300GB 只要 20.9 USDT\n"
           "👉 @TRXGO_APP")
 GAMBLING = "菠莱足球篮球包赢 日赚5千"
+VIDEO = "看·这·就能铮！·唰/斗/音"
 
 
 class PromotionRulesTests(unittest.TestCase):
+    def test_video_pitch_requires_a_direct_hook_profit_and_video_task(self):
+        for text in (
+            VIDEO,
+            "看·这·就能铮！·刷/斗/音",
+            "看·这·就能挣！·刷/斗/音",
+            "看这里就能赚钱，刷抖音",
+            "看·这·就能铮！·涮/抖/音",
+            "看這就能錚！唰/鬥/音",
+            "看这就能zheng！shua dou yin",
+            "👉 看\u200b這就能掙！刷／鬥／音",
+            "刷抖音，看这就能赚",
+            "看 这 就 能 zheng！刷/dou/音",
+            "看这就能赚！刷/抖/yin #23",
+            "刷短视频就能赚钱，点我头像",
+            "刷抖音就能挣，看我简介",
+            "看这就能争 · 刷/斗/音 358",
+            "看这就能挣\n刷抖音",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(detect({"text": text}), "video_earnings")
+                self.assertEqual(detect({"caption": text}), "video_earnings")
+
+    def test_video_pitch_excludes_discussion_quotes_and_non_visible_signals(self):
+        for text in (
+            "刷抖音",
+            "唰/斗/音",
+            "涮火锅",
+            "刷斗音就能赚钱",
+            "看这就能挣",
+            "看我简介",
+            "看这就能赚，刷牙",
+            "你真的觉得刷抖音能赚钱吗",
+            "我刷抖音看这就能学会",
+            "看这就能挣脱，刷抖音",
+            "看这就能挣？刷抖音",
+            "“" + VIDEO + "”",
+            VIDEO + "❓",
+            VIDEO + "靠谱吗",
+            "反诈提醒\n\n" + VIDEO,
+            "举报：" + VIDEO,
+            "别信" + VIDEO,
+            "广告样本 " + VIDEO,
+            "如何过滤" + VIDEO,
+            VIDEO + "是假的",
+            "https://example.org/" + VIDEO,
+            "看这就能挣\n\n刷抖音",
+            "看这就能挣。这里讨论 OpenWrt。刷抖音",
+            "看这就能挣！刷斗音 20元",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(detect({"text": text}))
+        for extra in (
+            {"reply_to_message": {"message_id": 123}},
+            {"quote": {"text": "广告"}},
+            {"external_reply": {"message_id": 1}},
+            *(
+                {"entities": [entity(VIDEO, VIDEO, kind)]}
+                for kind in ("code", "pre", "blockquote", "expandable_blockquote")
+            ),
+        ):
+            self.assertIsNone(detect({"text": VIDEO, **extra}))
+        self.assertIsNone(
+            detect(
+                {
+                    "text": "看这就能赚",
+                    "reply_markup": {"inline_keyboard": [[{"text": "刷抖音", "callback_data": "test"}]]},
+                }
+            )
+        )
+        self.assertIsNone(detect({"text": "大家好", "from": {"first_name": VIDEO}}))
+        self.assertEqual(
+            detect({"text": VIDEO, "message_thread_id": 9, "reply_to_message": {"message_id": 9}}),
+            "video_earnings",
+        )
+
     def test_reported_ads_and_contextual_homophones(self):
         self.assertEqual(detect({"text": ENERGY}), "energy_rental")
         self.assertEqual(detect({"text": GAMBLING}), "gambling_profit")
@@ -118,6 +195,59 @@ class PromotionWorkflowTests(unittest.TestCase):
 
     def deletes(self):
         return [p["message_id"] for m, p in self.api.calls if m == "deleteMessage"]
+
+    def test_slow_video_pitch_is_removed_on_first_post_and_after_long_gaps(self):
+        self.store.set(-1001, "promotion_mode", "enforce")
+        self.store.set(-1001, "cross_flood_mode", "enforce")
+        self.store.set(-1001, "cross_ad_enabled", True)
+        start = int(time.time()) - 161 * 60
+        for mid, minutes in enumerate((0, 42, 83, 122, 161), 1):
+            stamp = start + minutes * 60
+            with patch("time.time", return_value=stamp), patch("time.monotonic", return_value=stamp):
+                self.group(VIDEO, mid, uid=2 if mid <= 3 else mid, date=stamp)
+                self.assertEqual(self.deletes(), list(range(1, mid + 1)))
+        self.assertFalse(any(m in ("restrictChatMember", "banChatMember") for m, _ in self.api.calls))
+        records = self.store.audit_page(-1001)[0]
+        self.assertEqual(len(records), 5)
+        self.assertEqual({(r["rule_key"], r["outcome"]) for r in records}, {("刷视频赚钱引流", "deleted")})
+
+    def test_video_settings_audit_and_text_preview(self):
+        self.group(VIDEO)
+        self.store.set(-1001, "promotion_mode", "observe")
+        self.group(VIDEO, mid=2)
+        event = self.store.audit_page(-1001)[0][0]
+        self.assertEqual((event["outcome"], event["rule_key"]), ("observed", "刷视频赚钱引流"))
+        self.store.set(-1001, "promotion_mode", "enforce")
+        self.click("ad:-1001:begin:spam_test")
+        self.bot.handle_update(
+            {
+                "message": {
+                    "message_id": 10,
+                    "text": VIDEO,
+                    "from": {"id": 1},
+                    "chat": {"id": 1, "type": "private"},
+                }
+            }
+        )
+        self.assertIn("刷视频赚钱引流", self.page()["text"])
+        self.assertFalse(self.deletes())
+        self.group(VIDEO, mid=3, uid=1)
+        self.store.set(-1001, "observe_only", True)
+        self.group(VIDEO, mid=4)
+        self.store.set(-1001, "observe_only", False)
+        self.group(VIDEO, mid=5, edit=True)
+        self.group(VIDEO, mid=5, edit=True)
+        self.assertEqual(self.deletes(), [5])
+
+    def test_video_pitch_label_in_guide_and_localized_audit(self):
+        self.store.set_ui_language(1, "en")
+        self.store.set(-1001, "promotion_mode", "observe")
+        self.group(VIDEO)
+        for page in ("v:-1001:promotion", "fh:-1001:promotion"):
+            self.click(page)
+            self.assertIn("video earnings pitches", self.page()["text"])
+        self.click("v:-1001:audit")
+        self.assertIn("Earn money by watching videos", self.page()["text"])
 
     def test_observe_does_not_mask_enforce_and_preserves_other_modules(self):
         self.store.set(-1001, "promotion_mode", "observe")

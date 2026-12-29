@@ -7,7 +7,7 @@ import re
 
 from .ai_guard.rules import _CTA, _SELL, _QUESTION, _WARNING, _PRICE
 from .moderation import _LINK, _MENTION, _entities, _entity_text, compact
-from .promotion import _GUARANTEE, detect
+from .promotion import _GUARANTEE, detect, video_pitch
 from .variants import aliases, simplify, join_short_gaps
 from .mixed_pinyin import readings
 
@@ -124,7 +124,8 @@ def first_signals(message, *, has_contact=False):
         )
     )
     prose = _LINK.sub(" ", _MENTION.sub(" ", folded))
-    if ("能量" in folded or _GUARANTEE.search(folded)) and detect(message, has_contact=has_contact):
+    if video_pitch(message) or (("能量" in folded or _GUARANTEE.search(folded))
+                                and detect(message, has_contact=has_contact)):
         return True
     for line in re.split(r"\n\s*\n", prose):
         invite = _CTA.search(line) or _INVITE.search(line)
@@ -185,7 +186,11 @@ def candidate(message, text, minimum, metadata):
     folded = "".join(parts)
     body = _strip_tail(folded)
     core = compact(body)
-    known = detect(message) if "能量" in body or "包赢" in body or "稳赚" in body else None
+    video = video_pitch(message)
+    if video:
+        # A homophone or a pinyin spelling must not create a different bucket.
+        body = core = video
+    known = video or (detect(message) if "能量" in body or "包赢" in body or "稳赚" in body else None)
     if (len(core) < minimum
             or _QUESTION.search(text) or _WARNING.search(text)
             or _QUESTION.search(core) or _WARNING.search(core)
