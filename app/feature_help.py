@@ -5,6 +5,7 @@ from .i18n import msg as _ui
 from .flood_ui import cleanup_label, CLEANUP_HINT, match_hint, scope_details, safety_summary, template_summary, trigger_summary
 from . import promotion
 from .flood_ui import SLOW_HINT, slow_summary
+from .flood_ui import ROTATION_HINT, ROTATION_HELP, rotation_summary
 
 
 DOCS_URL = "https://slobys.github.io/telegram-group-manager/"
@@ -443,12 +444,13 @@ GUIDES["aiguard"] = (_ui('📖 功能说明') + "\n" + _ui('🧠 AI 智能群管
 # Route names are allowlisted independently of content keys. Help cannot jump
 # to arbitrary callbacks, or turn a member's back button into a write action.
 ADMIN_PAGES = {key: key for key in (
-    "spam", "promotion", "aiguard", "links", "forward", "flood", "floodrepeat", "floodmedia", "crossflood", "slowflood",
+    "spam", "promotion", "aiguard", "links", "forward", "flood", "floodrepeat", "floodmedia", "crossflood", "slowflood", "rotation",
     "words", "wordpacks", "wordpenalty", "verify", "raid", "members", "bots", "photo", "ocr", "domains",
     "manage", "welcome", "replies", "schedules", "stats", "activity", "overview",
     "audit", "logs", "permissions", "points", "shop", "orders", "raffle", "language", "help",
 )}
 GUIDES["slowflood"] = (SLOW_HINT, "moderation/anti-flood.html#低频刷屏")
+GUIDES["rotation"] = (ROTATION_HINT + "\n\n" + ROTATION_HELP, "cross-account-flood.html#跨账号低频广告")
 GUIDES["crossimg"] = (GUIDES["crossflood"][0], "cross-account-flood.html#图片广告模板识别")
 GUIDES["crosscopy"] = (GUIDES["crossflood"][0], "cross-account-flood.html#图片广告文案识别")
 GUIDES["crossmixed"] = (GUIDES["crossflood"][0], "cross-account-flood.html#跨媒体广告识别")
@@ -493,6 +495,8 @@ class FeatureHelp:
                           flood_trigger=values["flood_limit"]+1,
                           media_trigger=values["media_flood_limit"]+1)
         text = template.format(**values)
+        if topic == "rotation":
+            text = _ui("📖 功能说明") + "\n\n" + rotation_summary(values) + "\n\n" + text
         if topic == "slowflood":
             text = _ui("📖 功能说明") + "\n\n" + slow_summary(values) + "\n\n" + text
         if topic in ("crosstpl","crossimg","crosscopy","crossmixed"):

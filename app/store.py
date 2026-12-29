@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from .moderation import WORD_MODES, normalize
 from .word_library import WordPolicy, catalog, PACK_MODES
 from .variants import VARIANT_SETTINGS
-from .flood_penalty import CLEANUP, COPY_NUMBERS, COPY_RULES, COPY_SWITCHES, FLOOD_SETTINGS, PENALTIES, SLOW_KEYS
+from .flood_penalty import CLEANUP, COPY_NUMBERS, COPY_RULES, COPY_SWITCHES, FLOOD_SETTINGS, PENALTIES, SLOW_KEYS, ROTATION_KEYS
 
 DEFAULTS = {
     **{f"cross_{rule}_{name}": value for rule in COPY_RULES for name, value in COPY_SWITCHES.items()},
@@ -56,6 +56,16 @@ DEFAULTS = {
     "slow_mode": "off",
     "slow_hours": 3,
     "slow_limit": 3,
+    "rotation_mode": "off",
+    "rotation_hours": 6,
+    "rotation_users": 3,
+    "rotation_limit": 3,
+    "rotation_semantic": True,
+    "rotation_cadence": True,
+    "rotation_history": True,
+    "rotation_scope": "trigger",
+    "rotation_first": "smart",
+    "rotation_minutes": 10,
     "cross_regular_enabled": True,
     "cross_ad_enabled": False,
     "cross_ad_users": 3,
@@ -128,6 +138,7 @@ DEFAULTS = {
     "welcome_limit": 10,
 }
 TOGGLES = {"block_links", "block_forward", "anti_flood", "welcome_enabled",
+           "rotation_semantic", "rotation_cadence", "rotation_history",
            "verify_enabled", "block_new_bots", "points_enabled",
            "repeat_photo_enabled", "spam_guard_enabled",
            "word_loose_match", "word_filter_enabled",
@@ -161,6 +172,10 @@ NUMBER_LIMITS = {
     "cross_flood_limit": (3, 30),
     "slow_hours": (1, 24),
     "slow_limit": (2, 12),
+    "rotation_hours": (1, 24),
+    "rotation_users": (3, 12),
+    "rotation_limit": (3, 12),
+    "rotation_minutes": (10, 1440),
     "cross_flood_users": (2, 30),
     "cross_flood_window": (5, 300),
     "cross_flood_min_chars": (2, 200),
@@ -410,6 +425,15 @@ class Store:
             );
             CREATE INDEX IF NOT EXISTS idx_slow_sender ON slow_promotions(chat_id,uid,topic,sent,mid);
             CREATE INDEX IF NOT EXISTS idx_slow_expiry ON slow_promotions(expires);
+            CREATE TABLE IF NOT EXISTS rotation_ads (
+              chat_id INTEGER NOT NULL, mid INTEGER NOT NULL, uid INTEGER NOT NULL,
+              topic INTEGER NOT NULL, sent INTEGER NOT NULL, expires INTEGER NOT NULL,
+              fingerprint TEXT NOT NULL, category TEXT NOT NULL, grade INTEGER NOT NULL,
+              ai_revision INTEGER, removed INTEGER NOT NULL DEFAULT 0, punished INTEGER NOT NULL DEFAULT 0,
+              PRIMARY KEY(chat_id,mid)
+            );
+            CREATE INDEX IF NOT EXISTS idx_rotation_group ON rotation_ads(chat_id,topic,category,sent,mid);
+            CREATE INDEX IF NOT EXISTS idx_rotation_expiry ON rotation_ads(expires);
             CREATE TABLE IF NOT EXISTS auto_flood_actions (
               chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
               mode TEXT NOT NULL, created_at INTEGER NOT NULL,
@@ -549,6 +573,10 @@ class Store:
             raise ValueError(_ui('未知防刷屏设置。'))
         if name == "slow_mode" and value not in ("off", "observe", "enforce"):
             raise ValueError(_ui('未知防刷屏设置。'))
+        if (name == "rotation_mode" and value not in ("off", "observe", "enforce", "mute")
+                or name == "rotation_scope" and value not in ("trigger", "all")
+                or name == "rotation_first" and value not in ("smart", "always", "off")):
+            raise ValueError(_ui('未知防刷屏设置。'))
         if name == "cross_flood_mode" and value not in ("off", "observe", "enforce"):
             raise ValueError(_ui('跨账号检测模式只能为 off、observe、enforce'))
         if name == "cross_match" and value not in ("exact", "similar"):
@@ -579,7 +607,9 @@ class Store:
             settings["cleanup_epoch"] = settings.get("cleanup_epoch", 0) + 1
         if settings[name] != value and name in (*SLOW_KEYS, "anti_flood", "observe_only"):
             self.db.execute("DELETE FROM slow_promotions WHERE chat_id=?", (int(chat_id),))
-        if settings[name] != value and name in FLOOD_SETTINGS and name not in SLOW_KEYS:
+        if settings[name] != value and name in (*ROTATION_KEYS, "anti_flood", "observe_only"):
+            self.db.execute("DELETE FROM rotation_ads WHERE chat_id=?", (int(chat_id),))
+        if settings[name] != value and name in FLOOD_SETTINGS and name not in (*SLOW_KEYS, *ROTATION_KEYS):
             settings["cross_epoch"] = settings.get("cross_epoch", 0) + 1
         settings[name] = value
         if name in ("welcome_text", "rules_text"):

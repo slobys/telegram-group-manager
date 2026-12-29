@@ -41,8 +41,8 @@ _REPORT = re.compile(
 _SALE = re.compile(r"出售|售卖|接单|出租|代购|另售|现货|限时抢购|\b(?:selling|for sale)\b", re.I)
 
 
-def promotional(message):
-    """Require an independent commercial signal in every message, never just a timer."""
+def promotion_evidence(message):
+    """Return only vetted visible prose and contact evidence, never URL contents."""
     text = message.get("text") or message.get("caption") or ""
     if (
         not text
@@ -79,20 +79,29 @@ def promotional(message):
     if not prose.strip():
         return False
     # Use visible prose only. A sale keyword inside a link or handle is not an offer.
-    visible = {"text": prose}
-    if promotion.detect(visible, has_contact=bool(parts)):
-        return True
     body = compact(similar_ads._fold(prose)) if parts else compact(folded)
-    if _TASK_PITCH.fullmatch(body) and not promotion._QUOTED.search(text):
+    return prose, body, bool(parts)
+
+
+def promotional(message):
+    """Require an independent commercial signal in every message, never just a timer."""
+    evidence = promotion_evidence(message)
+    if not evidence:
+        return False
+    prose, body, contact = evidence
+    visible = {"text": prose}
+    if promotion.detect(visible, has_contact=contact):
         return True
-    invite = parts or _INVITE.search(body) or similar_ads._INVITE.search(prose)
+    if _TASK_PITCH.fullmatch(body) and not promotion._QUOTED.search(message.get("text") or message.get("caption")):
+        return True
+    invite = contact or _INVITE.search(body) or similar_ads._INVITE.search(prose)
     # “免费领取” by itself is one benefit, never both a benefit and an invitation.
     if not invite:
         invite = any(m[0] != "领取" for m in similar_ads._CTA.finditer(prose))
     if not invite and not _SALE.search(prose):
         return False
     return bool(
-        similar_ads.first_signals(visible, has_contact=bool(parts)) or invite and _REWARD.search(body)
+        similar_ads.first_signals(visible, has_contact=contact) or invite and _REWARD.search(body)
     )
 
 

@@ -31,8 +31,10 @@ from .flood_penalty import penalty_label, apply_penalty, mute_covers, cross_sett
 from .campaigns import Campaigns
 from .flood_ui import FloodUI, TEMPLATE_PAGES, cleanup_label, CLEANUP_HINT, scope_label
 from .flood_ui import MODES, SLOW_TITLE, SLOW_HOURS, SLOW_LIMIT
+from .flood_ui import ROTATION_TITLE, ROTATION_MODES
 from .flood_cleanup import FloodCleanup
 from .slow_flood import SlowFlood
+from .rotation import RotationGuard
 from .feature_help import FeatureHelp, ADMIN_PAGES
 from . import promotion
 from .ai_guard.engine import Controller as AIController
@@ -94,6 +96,8 @@ PAGE_SWITCHES = {
     "raid": ((_ui('🚨 自动检测集中入群'), "raid_enabled"),),
 }
 PAGE_NUMBERS = {
+    "rotation": (("rotation_hours", SLOW_HOURS, 1), ("rotation_users", _ui("不同账号数"), 1),
+                 ("rotation_limit", SLOW_LIMIT, 1)),
     "slowflood": (("slow_hours", SLOW_HOURS, 1), ("slow_limit", SLOW_LIMIT, 1)),
     **{"cross"+name: (
         (f"cross_{name}_users", _ui("不同账号数"), 1),
@@ -162,6 +166,8 @@ def number_controls(page, settings):
     if page == "crossnormal":
         page = "crossflood"  # Keep callbacks on existing panels working.
     controls = PAGE_NUMBERS.get(page, ())
+    if page == "rotation" and settings["rotation_mode"] == "mute":
+        return controls + (("rotation_minutes", _ui("刷屏禁言分钟"), 10),)
     if page == "crossflood" and settings["cross_match"] == "similar":
         return controls + SIMILAR_NUMBERS
     return controls
@@ -208,6 +214,7 @@ class GroupBot:
         self._last_moderation_notice = {}
         self.ai = AIController(self)
         self.slow = SlowFlood(self)
+        self.rotation = RotationGuard(self)
         self.campaigns = Campaigns(self)
         self.ai_ui = GuardUI(self)
 
@@ -444,6 +451,8 @@ class GroupBot:
                  self._button(_ui('🕒 删除提醒'), _ui('v:{p0}:floodnotice', p0=chat_id))],
                 [self._button(_ui('👥 跨账号重复'), _ui('v:{p0}:crossflood', p0=chat_id)),
                  self._button("🕰 " + SLOW_TITLE, f"v:{chat_id}:slowflood")],
+                [self._button("🔄 " + ROTATION_TITLE + " · " + ROTATION_MODES[conf["rotation_mode"]],
+                              f"v:{chat_id}:rotation")],
             ])
         elif what in ("floodcount", "floodinterval", "floodrepeat", "floodmedia"):
             labels = {
@@ -478,6 +487,8 @@ class GroupBot:
         elif what == "floodpenalty":
             text, controls = self.flood_ui.penalties(chat_id)
             keyboard.extend(controls)
+        elif what == "rotation":
+            text, keyboard = self.flood_ui.rotation_page(chat_id, keyboard)
         elif what == "slowflood":
             text, keyboard = self.flood_ui.slow_page(chat_id, keyboard)
         elif what == "crossflood":
@@ -1541,6 +1552,7 @@ class GroupBot:
     def mark_removed(self, cid, ids, *, by_ai=False):
         """Stop late results from acting again, without losing flood counts."""
         self.slow.removed(cid, ids)
+        self.rotation.removed(cid, ids)
         for mid in ids:
             self.cleanup.discard(cid, mid)
             # AI owns the corresponding sanction, including pending mute retries.
@@ -1554,6 +1566,13 @@ class GroupBot:
         result = apply_penalty(self, cid, uid, mid, settings, is_edit=is_edit)
         if result is not None:
             self.store.audit_penalty(cid, mid, uid, settings["flood_penalty"], result)
+
+    def _process_long_windows(self, slow, rotation):
+        if rotation:
+            self.rotation.process(rotation)
+        # If both rules fire, never issue a second trigger deletion on failure.
+        if slow and (not rotation or self.store.already_removed(slow[0], slow[3], slow[1])):
+            self.slow.process(slow)
 
     def _moderate(self, message, *, is_edit=False):
         chat = message["chat"]
@@ -1644,8 +1663,9 @@ class GroupBot:
         if not reason and cross:
             reason = CROSS_REASON
         slow = None if is_edit else self.slow.record(message, settings, received[1])
-        if slow and not reason:
-            self.slow.process(slow)
+        rotation = None if is_edit else self.rotation.record(message, settings, received[1])
+        if (slow or rotation) and not reason:
+            self._process_long_windows(slow, rotation)
             return False
         if reason:
             # Refresh membership only before deletion. An administrator promoted
@@ -1669,8 +1689,8 @@ class GroupBot:
                     or promotion_hit and promotion_hit["observe"]
                     or reason == CROSS_REASON and settings["cross_flood_mode"] == "observe"):
                 self.store.audit(chat_id, message["message_id"], user_id, reason, "observed", **details)
-                if slow:
-                    self.slow.process(slow)
+                if slow or rotation:
+                    self._process_long_windows(slow, rotation)
                     return False
                 return True
             if not self.bot_can(chat_id, "can_delete_messages"):
@@ -1689,8 +1709,7 @@ class GroupBot:
                     if reason in FLOOD_REASONS or reason == _ui('重复图片刷屏'):
                         self.cleanup.submit(self, message, settings, reason, received)
                     self.store.stat(chat_id, "deleted")
-                if slow:
-                    self.slow.process(slow)
+                self._process_long_windows(slow, rotation)
                 self.log(chat_id, _ui('自动删除（{p0}）', p0=reason), target=user_id)
                 flood_reason = reason in FLOOD_REASONS
                 keyword_reason = reason == _ui('违禁词')
@@ -1915,6 +1934,7 @@ class GroupBot:
         self.store.ensure_chat(chat_id, chat.get("title"))
         if "edited_message" in update:
             self.slow.discard(chat_id, message.get("message_id"))
+            self.rotation.discard(chat_id, message.get("message_id"))
         if self.store.already_removed(
                 chat_id, message.get("message_id"), (message.get("from") or {}).get("id")):
             if "edited_message" in update:

@@ -1209,5 +1209,11 @@
   "低频刷屏": "Seyrek spam",
   "检测窗口（小时）": "Süre (saat)",
   "触发次数": "Tetikleme sayısı",
-  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Aynı hesap ve konudaki reklamlar metin değişse de en az 5 dakika arayla sayılır. Otomatik temizlik yalnızca bu süredeki reklamları siler, ek ceza vermez. Ayarlar değişince sayaç sıfırlanır."
+  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Aynı hesap ve konudaki reklamlar metin değişse de en az 5 dakika arayla sayılır. Otomatik temizlik yalnızca bu süredeki reklamları siler, ek ceza vermez. Ayarlar değişince sayaç sıfırlanır.",
+  "跨账号低频广告": "Birden çok hesaptan seyrek reklam",
+  "关联同类文案": "Benzer reklamları grupla",
+  "要求间隔相近": "Benzer aralıklar gerektir",
+  "回删此前广告": "Önceki reklamları sil",
+  "同一话题内多个账号轮流发同类广告，人数和次数都达标才处理。每次至少相隔 5 分钟。只回删匹配广告，更改设置后重新计数。": "Hesaplar aynı konuda sırayla aynı tür reklam gönderir. İki eşiğe de ulaşılmalı ve arada en az 5 dakika olmalı. Yalnız eşleşen reklamlar silinir. Ayarlar değişince sayaç sıfırlanır.",
+  "关联关闭时要求内容指纹一致。间隔检查允许约 25% 偏差。智能保护保留存疑首条。仅观察不删帖，禁言只针对本规则确认删帖的账号。": "Gruplama kapalıysa parmak izleri eşleşmelidir. Aralıklar %25 değişebilir. Akıllı koruma şüpheli ilk mesajı tutar. İzleme hiçbir şeyi silmez. Yalnızca bu kuralın sildiği mesajların yazarları susturulabilir."
 }

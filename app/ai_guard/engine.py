@@ -102,6 +102,14 @@ class Controller:
         if self.repo.has(cid,'normal_fingerprint',item['fingerprint']):
             return
         gate=rules.signals(item,config,self.repo.listed(cid,'domain_black'),self.repo.listed(cid,'domain_white'))
+        if (config['enabled'] and config['semantic_enabled'] and settings['anti_flood']
+                and settings['rotation_mode']!='off' and self.bot.rotation.wants_review(item)):
+            item['rotation_review']=True
+            if gate['normal'] and not item.get('photo_id'):
+                # Classify only the flagged text. Do not grant this extra path
+                # the independent AI module's single-message punishment rights.
+                item['rotation_only']=True
+                gate={**gate,'normal':False,'suspect':True}
         if gate['normal']:
             return
         try:
@@ -193,6 +201,8 @@ class Controller:
 
     def _valid(self,item):
         config=self.repo.config(item['cid'])
+        if item.get('rotation_only') and not self.bot.rotation.wants_review(item):
+            return False
         if item.get('poster_only'):
             return (self.bot.cross_guard.poster_live(item,self.bot.store.settings(item['cid']))
                     and not self.repo.has(item['cid'],'user_white',item['uid'])
@@ -324,6 +334,11 @@ class Controller:
     def _apply_verdict(self,item,verdict,source):
         if not self._valid(item): return
         config=self.repo.config(item['cid'])
+        if (item.get('rotation_review') or verdict['label']=='normal') and source in ('ai','cache'):
+            self.bot.rotation.review(item,config,verdict)
+            if not self._valid(item): return
+        if item.get('rotation_only'):
+            return
         if (item.get('poster_candidate') and source in ('ai','cache') and item.get('jpeg')
                 and verdict['label']=='ad' and verdict['confidence']>=max(.95,config['threshold'])):
             settings=self.bot.store.settings(item['cid'])

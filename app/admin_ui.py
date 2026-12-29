@@ -510,7 +510,7 @@ class AdminUI:
                     bot.answer(qid,result,alert=True)
                     bot.log(cid,result+f" #{draft['values']['eid']}",actor=uid)
                     return bot.flood_ui.event_page(uid,cid,"event",str(draft["values"]["eid"]),mid)
-                if draft["op"] == "flood_config" and (draft["page"] in ("slowflood", "crossflood", "crossad", "crossnormal", "crosstpl", "crossimg", "crosscopy", "crossmixed")
+                if draft["op"] == "flood_config" and (draft["page"] in ("rotation", "slowflood", "crossflood", "crossad", "crossnormal", "crosstpl", "crossimg", "crosscopy", "crossmixed")
                         or "flood_cleanup" in draft["values"]["changes"]):
                     bot.answer(qid, _ui('✅ 操作完成'))
                     bot.log(cid, _ui('按钮操作 {p0}', p0=draft['op']), actor=uid)
@@ -547,7 +547,8 @@ class AdminUI:
                 result = bot.flood_ui.event_page(uid,cid,action,arg,mid)
                 bot.answer(qid)
                 return result
-            if action in ("fpenalty", "fcleanup", "slowmode", "crossmode", "crossmatch", "crossscope", "fmutetime", "fbantime", "preset", "xsafe", "xpolicy", "xfirst", "xtrigger", "xtpl", "ximg", "xcopy", "xmixed"):
+            if action in ("rotmode", "rotopt", "rotscope", "rotfirst",
+                          "fpenalty", "fcleanup", "slowmode", "crossmode", "crossmatch", "crossscope", "fmutetime", "fbantime", "preset", "xsafe", "xpolicy", "xfirst", "xtrigger", "xtpl", "ximg", "xcopy", "xmixed"):
                 return bot.flood_ui.callback(uid, cid, action, arg, mid, qid)
             if action == "word":
                 self.word_choice(uid, cid, arg)

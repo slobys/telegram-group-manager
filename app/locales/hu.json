@@ -1209,5 +1209,11 @@
   "低频刷屏": "Ritkán küldött spam",
   "检测窗口（小时）": "Időablak (óra)",
   "触发次数": "Észlelési küszöb",
-  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Ugyanazon fiók hirdetései ugyanabban a témában eltérő szöveggel is számítanak, legalább 5 perc különbséggel. Az automatikus törlés csak az időablak hirdetéseit érinti, további büntetés nélkül. A beállítás módosítása nullázza a számlálót."
+  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Ugyanazon fiók hirdetései ugyanabban a témában eltérő szöveggel is számítanak, legalább 5 perc különbséggel. Az automatikus törlés csak az időablak hirdetéseit érinti, további büntetés nélkül. A beállítás módosítása nullázza a számlálót.",
+  "跨账号低频广告": "Ritka hirdetések több fiókból",
+  "关联同类文案": "Hasonló hirdetések társítása",
+  "要求间隔相近": "Hasonló időközök szükségesek",
+  "回删此前广告": "Korábbi hirdetések törlése",
+  "同一话题内多个账号轮流发同类广告，人数和次数都达标才处理。每次至少相隔 5 分钟。只回删匹配广告，更改设置后重新计数。": "Több fiók felváltva küld azonos típusú hirdetéseket egy témában. Mindkét küszöb és legalább 5 perc különbség szükséges. Csak az egyező hirdetések törlődnek. A módosítás nullázza a számlálót.",
+  "关联关闭时要求内容指纹一致。间隔检查允许约 25% 偏差。智能保护保留存疑首条。仅观察不删帖，禁言只针对本规则确认删帖的账号。": "Társítás nélkül egyező ujjlenyomat kell. Az időközök 25%-kal eltérhetnek. Az intelligens védelem megtartja a bizonytalan első bejegyzést. A megfigyelés nem töröl. Csak az e szabállyal törölt üzenetek szerzői némíthatók."
 }

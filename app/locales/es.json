@@ -1209,5 +1209,11 @@
   "低频刷屏": "Spam espaciado",
   "检测窗口（小时）": "Intervalo (horas)",
   "触发次数": "Umbral de detección",
-  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Se cuentan anuncios de la misma cuenta en el mismo tema aunque cambie el texto, con al menos 5 minutos de separación. La limpieza automática solo borra anuncios de ese intervalo, sin sanción adicional. Cambiar los ajustes reinicia el recuento."
+  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Se cuentan anuncios de la misma cuenta en el mismo tema aunque cambie el texto, con al menos 5 minutos de separación. La limpieza automática solo borra anuncios de ese intervalo, sin sanción adicional. Cambiar los ajustes reinicia el recuento.",
+  "跨账号低频广告": "Anuncios espaciados de varias cuentas",
+  "关联同类文案": "Agrupar anuncios similares",
+  "要求间隔相近": "Exigir intervalos similares",
+  "回删此前广告": "Borrar anuncios anteriores",
+  "同一话题内多个账号轮流发同类广告，人数和次数都达标才处理。每次至少相隔 5 分钟。只回删匹配广告，更改设置后重新计数。": "Varias cuentas se turnan con anuncios del mismo tipo en un tema. Se exigen ambos umbrales y al menos 5 minutos entre envíos. Solo se borran los anuncios coincidentes. Los cambios reinician el recuento.",
+  "关联关闭时要求内容指纹一致。间隔检查允许约 25% 偏差。智能保护保留存疑首条。仅观察不删帖，禁言只针对本规则确认删帖的账号。": "Sin agrupar se exigen huellas idénticas. Los intervalos admiten un 25 % de variación. La protección inteligente conserva el primer mensaje dudoso. Observar no borra. Solo se silencia a quienes esta regla haya borrado un mensaje."
 }

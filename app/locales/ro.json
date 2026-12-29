@@ -1209,5 +1209,11 @@
   "低频刷屏": "Spam la intervale mari",
   "检测窗口（小时）": "Interval (ore)",
   "触发次数": "Prag de activare",
-  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Reclamele aceluiași cont în același subiect se numără și dacă textul se schimbă, la cel puțin 5 minute distanță. Se șterg automat doar reclamele din interval, fără penalizare suplimentară. Modificarea setărilor resetează contorul."
+  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Reclamele aceluiași cont în același subiect se numără și dacă textul se schimbă, la cel puțin 5 minute distanță. Se șterg automat doar reclamele din interval, fără penalizare suplimentară. Modificarea setărilor resetează contorul.",
+  "跨账号低频广告": "Reclame rare de la mai multe conturi",
+  "关联同类文案": "Grupează reclame similare",
+  "要求间隔相近": "Cere intervale similare",
+  "回删此前广告": "Șterge reclamele anterioare",
+  "同一话题内多个账号轮流发同类广告，人数和次数都达标才处理。每次至少相隔 5 分钟。只回删匹配广告，更改设置后重新计数。": "Conturile trimit pe rând reclame de același tip în același subiect. Sunt necesare ambele praguri și cel puțin 5 minute între mesaje. Se șterg doar reclamele potrivite. Modificările resetează contorul.",
+  "关联关闭时要求内容指纹一致。间隔检查允许约 25% 偏差。智能保护保留存疑首条。仅观察不删帖，禁言只针对本规则确认删帖的账号。": "Fără grupare, amprentele trebuie să coincidă. Intervalele pot varia cu 25%. Protecția inteligentă păstrează primul mesaj incert. Observarea nu șterge nimic. Numai autorii mesajelor șterse de această regulă pot fi restricționați."
 }

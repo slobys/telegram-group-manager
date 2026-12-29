@@ -1209,5 +1209,11 @@
   "低频刷屏": "Spam a intervalli lunghi",
   "检测窗口（小时）": "Intervallo (ore)",
   "触发次数": "Soglia di intervento",
-  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Si contano gli annunci dello stesso account nello stesso argomento anche se il testo cambia, a distanza di almeno 5 minuti. La pulizia automatica rimuove solo gli annunci nell’intervallo, senza altre sanzioni. Modificare le impostazioni azzera il conteggio."
+  "同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。": "Si contano gli annunci dello stesso account nello stesso argomento anche se il testo cambia, a distanza di almeno 5 minuti. La pulizia automatica rimuove solo gli annunci nell’intervallo, senza altre sanzioni. Modificare le impostazioni azzera il conteggio.",
+  "跨账号低频广告": "Annunci distanziati da più account",
+  "关联同类文案": "Raggruppa annunci simili",
+  "要求间隔相近": "Richiedi intervalli simili",
+  "回删此前广告": "Elimina annunci precedenti",
+  "同一话题内多个账号轮流发同类广告，人数和次数都达标才处理。每次至少相隔 5 分钟。只回删匹配广告，更改设置后重新计数。": "Più account pubblicano a turno annunci dello stesso tipo nello stesso argomento. Servono entrambe le soglie e almeno 5 minuti tra gli invii. Si eliminano solo gli annunci corrispondenti. Le modifiche azzerano il conteggio.",
+  "关联关闭时要求内容指纹一致。间隔检查允许约 25% 偏差。智能保护保留存疑首条。仅观察不删帖，禁言只针对本规则确认删帖的账号。": "Senza raggruppamento le impronte devono coincidere. Gli intervalli possono variare del 25%. La protezione intelligente conserva il primo messaggio dubbio. L’osservazione non elimina nulla. Solo gli autori di messaggi eliminati da questa regola possono essere silenziati."
 }

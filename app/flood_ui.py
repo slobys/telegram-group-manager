@@ -6,7 +6,7 @@ from collections import Counter
 
 from .i18n import msg as _ui, join_text
 from .cross_flood import COORDINATED, KIND_LABELS, MEDIA_KINDS, MEDIA_RULES, POSTER, SIMILAR, TEMPLATE
-from .flood_penalty import COPY_RULES, SLOW_KEYS
+from .flood_penalty import COPY_RULES, SLOW_KEYS, ROTATION_KEYS
 from .ai_guard.images import capabilities
 from .flood_penalty import CLEANUP, FLOOD_SETTINGS, MEMBER_PENALTIES, PENALTIES, penalty_label, cross_settings
 
@@ -14,6 +14,12 @@ MODES = {"off": _ui('关闭'), "observe": _ui('仅观察'), "enforce": _ui('自�
 SLOW_TITLE = _ui("低频刷屏")
 SLOW_HOURS = _ui("检测窗口（小时）")
 SLOW_LIMIT = _ui("触发次数")
+ROTATION_TITLE = _ui("跨账号低频广告")
+ROTATION_MODES = {**MODES, "mute": _ui("🔇 删除并禁言")}
+ROTATION_OPTIONS = {"semantic": _ui("关联同类文案"), "cadence": _ui("要求间隔相近"),
+                    "history": _ui("回删此前广告")}
+ROTATION_HINT = _ui("同一话题内多个账号轮流发同类广告，人数和次数都达标才处理。每次至少相隔 5 分钟。只回删匹配广告，更改设置后重新计数。")
+ROTATION_HELP = _ui("关联关闭时要求内容指纹一致。间隔检查允许约 25% 偏差。智能保护保留存疑首条。仅观察不删帖，禁言只针对本规则确认删帖的账号。")
 SLOW_HINT = _ui("同一账号在同一话题发广告，换文案也计数。两次至少间隔 5 分钟。自动清理只删窗口内的广告，不追加处罚。更改设置后重新计数。")
 
 
@@ -79,6 +85,25 @@ FIRST_MODES = {
     "always": _ui("始终保护首发"),
     "off": _ui("不保护首发"),
 }
+
+
+def rotation_summary(s):
+    lines = ["🔄 " + ROTATION_TITLE + " → " + ROTATION_MODES[s["rotation_mode"]],
+             SLOW_HOURS + " · " + str(s["rotation_hours"]) + "  /  " + _ui("不同账号数") + " · "
+             + str(s["rotation_users"]) + "  /  " + SLOW_LIMIT + " · " + str(s["rotation_limit"]),
+             join_text("  ", [("✅ " if s["rotation_"+k] else "⭕ ") + label
+                               for k,label in ROTATION_OPTIONS.items()]),
+             _ui("保护首发") + " → " + FIRST_MODES[s["rotation_first"]]]
+    if s["rotation_mode"] == "mute":
+        scope = s["rotation_scope"] if s["rotation_history"] else "trigger"
+        lines.append(SCOPES[scope] + " · " + _ui("禁言 {p0} 分钟", p0=s["rotation_minutes"]))
+    if not s["anti_flood"]:
+        lines.append(_ui("🚦 防刷屏") + " → " + _ui("关闭"))
+    if s["observe_only"]:
+        lines.append("✅ " + _ui("仅观察内容过滤"))
+    return join_text("\n", lines)
+
+
 FIRST_HINTS = {
     "smart": _ui("保留存疑首条。明确推广、命中本群广告记忆或原作者再次刷屏时，首条一起清理。"),
     "always": _ui("本轮保留第一条，即使是广告。后续副本照常处理。"),
@@ -433,6 +458,24 @@ class FloodUI:
         kb.append([b(_ui("👥 跨账号重复"), f"v:{cid}:crossflood")])
         return text, kb
 
+    def rotation_page(self, cid, numbers):
+        s, b = self.bot.store.settings(cid), self.bot._button
+
+        def choices(key, options):
+            return [b(("✅ " if s["rotation_"+key] == value else "") + label,
+                      f"ad:{cid}:rot{key}:{value}") for value,label in options.items()]
+
+        modes = choices("mode", ROTATION_MODES)
+        options = [b(("✅ " if s["rotation_"+k] else "⭕ ") + label, f"ad:{cid}:rotopt:{k}")
+                   for k,label in ROTATION_OPTIONS.items()]
+        keyboard = [modes[:2], modes[2:], options[:2], options[2:], *numbers]
+        if s["rotation_history"]:
+            keyboard.append(choices("first", FIRST_MODES))
+        if s["rotation_mode"] == "mute" and s["rotation_history"]:
+            keyboard.append(choices("scope", SCOPES))
+        keyboard.append([b(_ui("⬅️ 返回防刷屏"), f"v:{cid}:flood")])
+        return rotation_summary(s) + "\n\n" + ROTATION_HINT, keyboard
+
     def slow_page(self, cid, numbers):
         s, b = self.bot.store.settings(cid), self.bot._button
         text = slow_summary(s) + "\n\n" + SLOW_HINT
@@ -561,7 +604,9 @@ class FloodUI:
         admin = self.bot.admin_ui
         page = "crossflood" if any(k.startswith("cross_") for k in changes) else "floodpenalty"
         template_page = next((p for p,opts in TEMPLATE_PAGES.items() if changes.keys() & opts.keys()), None)
-        if "slow_mode" in changes:
+        if changes.keys() & set(ROTATION_KEYS):
+            page = "rotation"
+        elif "slow_mode" in changes:
             page = "slowflood"
         elif template_page:
             page = template_page
@@ -574,6 +619,8 @@ class FloodUI:
         draft["values"]["changes"] = changes
         summaries = []
         effective = {**draft["values"]["expected"], **changes}
+        if page == "rotation":
+            return admin._preview(uid, draft, rotation_summary(effective) + "\n\n" + ROTATION_HINT + "\n" + ROTATION_HELP, mid)
         if page == "slowflood":
             return admin._preview(uid, draft, slow_summary(effective) + "\n\n" + SLOW_HINT, mid)
         show_cross_summary = page in TRIGGERS or page in TEMPLATE_PAGES or bool(({"cross_policy","cross_first_mode"} | SAFE.keys()) & changes.keys())
@@ -642,6 +689,15 @@ class FloodUI:
             if arg not in CLEANUP:
                 raise ValueError(_ui('未知防刷屏设置。'))
             changes = {"flood_cleanup": arg}
+        elif action == "rotmode" and arg in ROTATION_MODES:
+            changes = {"rotation_mode":arg}
+        elif action == "rotopt" and arg in ROTATION_OPTIONS:
+            key = "rotation_"+arg
+            changes = {key:not self.bot.store.settings(cid)[key]}
+        elif action == "rotscope" and arg in SCOPES:
+            changes = {"rotation_scope":arg}
+        elif action == "rotfirst" and arg in FIRST_MODES:
+            changes = {"rotation_first":arg}
         elif action == "slowmode" and arg in MODES:
             changes = {"slow_mode": arg}
         elif action == "crossmode":
@@ -683,17 +739,19 @@ class FloodUI:
                         and any(changes.get(k) for k in TPL_OPTIONS)
                         or changes.get("cross_first_mode") in ("smart","off")
                         or changes.get("cross_penalty_scope") == "all"))
+        rotation = effective["rotation_mode"] if changes.keys() & set(ROTATION_KEYS) else "off"
         if (enforce or "flood_penalty" in changes or changes.get("slow_mode") == "enforce"
+                or rotation in ("enforce", "mute")
                 or changes.get("cross_match") == "similar" and values["expected"]["cross_flood_mode"] == "enforce"
                 or changes.get("flood_cleanup") in ("same", "wave")):
             if not self.bot.bot_can(cid, "can_delete_messages"):
                 raise ValueError(_ui('机器人缺少删除消息权限。'))
-        if ("flood_penalty" in changes and effective["flood_penalty"] in MEMBER_PENALTIES
+        if (rotation == "mute" or "flood_penalty" in changes and effective["flood_penalty"] in MEMBER_PENALTIES
                 or enforce and cross_settings(effective)["flood_penalty"] in MEMBER_PENALTIES):
             if not self.bot.is_supergroup(cid) or not self.bot.bot_can(cid, "can_restrict_members"):
                 raise ValueError(_ui('成员处罚需要超级群和限制成员权限。'))
         self.bot.store.set_flood_settings(cid, changes, expected=values["expected"])
-        if not changes.keys() <= set(SLOW_KEYS):
+        if not changes.keys() <= set(SLOW_KEYS + ROTATION_KEYS):
             self.bot.cross_guard.clear(cid)
             self.bot.cleanup.clear(cid)
         return _ui('防刷屏设置已保存，持续生效。')
