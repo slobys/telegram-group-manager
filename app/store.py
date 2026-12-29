@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from .moderation import WORD_MODES, normalize
 from .word_library import WordPolicy, catalog, PACK_MODES
 from .variants import VARIANT_SETTINGS
-from .flood_penalty import CLEANUP, COPY_NUMBERS, COPY_RULES, COPY_SWITCHES, FLOOD_SETTINGS, PENALTIES, SLOW_KEYS, ROTATION_KEYS, GROUPAD_KEYS
+from .flood_penalty import CLEANUP, COPY_NUMBERS, COPY_RULES, COPY_SWITCHES, FLOOD_SETTINGS, PENALTIES, SLOW_KEYS, ROTATION_KEYS, GROUPAD_KEYS, GROUPAD_SWITCHES
 
 DEFAULTS = {
     **{f"cross_{rule}_{name}": value for rule in COPY_RULES for name, value in COPY_SWITCHES.items()},
@@ -57,6 +57,14 @@ DEFAULTS = {
     "slow_hours": 3,
     "slow_limit": 3,
     "groupad_mode": "off",
+    "groupad_text": True,
+    "groupad_images": True,
+    "groupad_ocr": True,
+    "groupad_qr": True,
+    "groupad_mixed": True,
+    "groupad_protect": True,
+    "groupad_ai": False,
+    "groupad_confidence": 85,
     "groupad_hours": 6,
     "groupad_users": 3,
     "groupad_limit": 4,
@@ -148,7 +156,7 @@ DEFAULTS = {
     "welcome_limit": 10,
 }
 TOGGLES = {"block_links", "block_forward", "anti_flood", "welcome_enabled",
-           "groupad_history", "groupad_topics",
+           *GROUPAD_SWITCHES, "groupad_history", "groupad_topics",
            "rotation_semantic", "rotation_cadence", "rotation_history",
            "verify_enabled", "block_new_bots", "points_enabled",
            "repeat_photo_enabled", "spam_guard_enabled",
@@ -183,6 +191,7 @@ NUMBER_LIMITS = {
     "cross_flood_limit": (3, 30),
     "slow_hours": (1, 24),
     "slow_limit": (2, 12),
+    "groupad_confidence": (70, 100),
     "groupad_hours": (1, 24),
     "groupad_users": (3, 12),
     "groupad_limit": (3, 12),
@@ -239,6 +248,7 @@ class Store:
             self.db.execute("PRAGMA journal_mode=WAL")
         self.tz = ZoneInfo(timezone)
         self._word_cache = OrderedDict()
+        self.groupad_epochs = {}
         self._init()
 
     def _init(self):
@@ -471,6 +481,13 @@ class Store:
               UNIQUE(chat_id,user_id,token)
             );
         """)
+        # Existing groups keep their text evidence and enforcement scope.
+        columns = {r[1] for r in self.db.execute("PRAGMA table_info(group_ads)")}
+        for column, definition in (("media", "TEXT NOT NULL DEFAULT 'text'"),
+                                   ("image_fp", "TEXT NOT NULL DEFAULT ''"),
+                                   ("ai_revision", "INTEGER")):
+            if column not in columns:
+                self.db.execute(f"ALTER TABLE group_ads ADD COLUMN {column} {definition}")
         pending_columns = {r[1] for r in self.db.execute("PRAGMA table_info(pending)")}
         if "attempts" not in pending_columns:
             self.db.execute("ALTER TABLE pending ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
@@ -544,6 +561,8 @@ class Store:
         if row is None:
             raise KeyError(_ui('该群尚未加入机器人'))
         data = json.loads(row[0])
+        if "groupad_images" not in data and data.get("groupad_mode") in ("enforce", "mute"):
+            data["groupad_images"] = False
         # Old presets set cross_strong implicitly. Preserve an explicitly
         # disabled first-post guard, otherwise use the new smart default.
         if "cross_first_mode" not in data and data.get("cross_first") is False:
@@ -635,7 +654,7 @@ class Store:
         if settings[name] != value and name in (*ROTATION_KEYS, "anti_flood", "observe_only"):
             self.db.execute("DELETE FROM rotation_ads WHERE chat_id=?", (int(chat_id),))
         if settings[name] != value and name in (*GROUPAD_KEYS, "anti_flood", "observe_only"):
-            self.db.execute("DELETE FROM group_ads WHERE chat_id=?", (int(chat_id),))
+            self.reset_group_ads(chat_id)
         if settings[name] != value and name in FLOOD_SETTINGS and name not in (*SLOW_KEYS, *ROTATION_KEYS, *GROUPAD_KEYS):
             settings["cross_epoch"] = settings.get("cross_epoch", 0) + 1
         settings[name] = value
@@ -644,6 +663,11 @@ class Store:
         self.db.execute("UPDATE chats SET settings=?,updated_at=? WHERE chat_id=?",
                         (json.dumps(settings, ensure_ascii=False), int(time.time()), int(chat_id)))
         return settings
+
+    def reset_group_ads(self, chat_id):
+        # Jobs running during a change must not reappear after off -> on.
+        self.db.execute("DELETE FROM group_ads WHERE chat_id=?", (int(chat_id),))
+        self.groupad_epochs[int(chat_id)] = self.groupad_epochs.get(int(chat_id), 0) + 1
 
     def add_filter(self, chat_id, kind, key, value):
         if kind not in ("word", "domain", "word_exception"):
@@ -662,7 +686,7 @@ class Store:
 
         # The evidence window intentionally retains no URLs to reclassify.
         if kind == "domain":
-            self.db.execute("DELETE FROM group_ads WHERE chat_id=?", (int(chat_id),))
+            self.reset_group_ads(chat_id)
 
     def del_filter(self, chat_id, kind, key):
         cursor = self.db.execute("DELETE FROM filters WHERE chat_id=? AND kind=? AND key=?",
@@ -726,7 +750,7 @@ class Store:
         self.db.execute("BEGIN IMMEDIATE")
         try:
             if kind == "domain":
-                self.db.execute("DELETE FROM group_ads WHERE chat_id=?", (int(chat_id),))
+                self.reset_group_ads(chat_id)
                 existing = {r[0] for r in self.db.execute(
                     "SELECT key FROM filters WHERE chat_id=? AND kind=?",
                     (int(chat_id), kind))}

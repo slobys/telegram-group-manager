@@ -134,6 +134,9 @@ class Campaigns:
             (cid, digest, now),
         ).fetchone() for digest in digests)
 
+    def media_corrected(self, cid, row):
+        return self._corrected(cid, {_signature(row[k]) for k in MEDIA_RULES if k in row})
+
     def start(self, event, message, settings, observing):
         cid = message["chat"]["id"]
         state = event["state"]
@@ -661,6 +664,9 @@ class Campaigns:
                     "INSERT OR REPLACE INTO flood_corrections VALUES(?,?,?)",
                     [(cid, d, now + 86400) for d in sample.get("digests", [sample["digest"]])],
                 )
+            if label == "normal":
+                for entry in self.entries(eid):
+                    self.bot.group_ads.discard(cid, entry["mid"])
             if label == "normal" and event["memory_id"]:
                 self.db.execute(
                     "UPDATE ai_memory SET active=0 WHERE chat_id=? AND id=? AND case_id=?",

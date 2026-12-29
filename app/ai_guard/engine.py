@@ -66,7 +66,7 @@ class Controller:
                 "UPDATE ai_cases SET stage='none',status='cancelled',strike=0 "
                 f"WHERE chat_id=? AND message_id IN ({marks}) AND stage='delete_wait'", (cid,*ids))
 
-    def ingest(self,message,eligible=True):
+    def ingest(self,message,eligible=True, *, is_edit=False):
         if self.closed or message.get('sender_chat') or (message.get('from') or {}).get('is_bot'):
             return
         cid=message['chat']['id']; uid=(message.get('from') or {}).get('id')
@@ -76,7 +76,12 @@ class Controller:
         job=self.bot.cross_guard.poster_jobs.get((cid,message['message_id']))
         if job and job.get('claimed'):
             job=None
-        if not config['enabled'] and not job:
+        settings=None
+        group_job=None
+        if eligible and not is_edit and (message.get('photo') or message.get('document')):
+            settings=self.bot.store.settings(cid)
+            group_job=self.bot.group_ads.image_job(message, settings)
+        if not config['enabled'] and not job and not group_job:
             return
         if not eligible:
             # A blocked edit also invalidates any classification of the old
@@ -84,7 +89,7 @@ class Controller:
             self.repo.db.execute("DELETE FROM ai_seen WHERE chat_id=? AND message_id=?", (cid,message['message_id']))
             return  # The original handler invalidates removed messages.
         item=rules.prepare(message,config['content_chars'])
-        settings=self.bot.store.settings(cid)
+        settings=settings or self.bot.store.settings(cid)
         item['observing']=settings['observe_only']
         item['thread']=message.get('message_thread_id',0)
         item['received']=int(time.time())
@@ -112,39 +117,72 @@ class Controller:
                 gate={**gate,'normal':False,'suspect':True}
         if gate['normal']:
             return
-        try:
-            if not self._member(cid,uid): return
-        except TelegramAPIError:
-            return
-        if job and item.get('photo_id'):
-            job['claimed']=True
+        # Local group-only inspection already passed the admin-list check.
+        # Avoid a network lookup per ordinary photo. Recheck a positive hit
+        # individually before storing evidence and again before enforcement.
+        if job or config['enabled'] or not group_job:
+            try:
+                if not self._member(cid,uid): return
+            except TelegramAPIError:
+                return
+        if (job or group_job) and item.get('photo_id'):
+            if job:
+                job['claimed']=True
             photo=(message.get('photo') or [message.get('document') or {}])[-1]
             if ((photo.get('file_size') or 0)<=3_000_000 and
                     (self.image_reader is not images.inspect or all(images.capabilities().values()))):
-                item['poster_job']=job
-                if self.bot.cross_guard.poster_live(item,settings):
+                if job:
+                    item['poster_job']=job
+                    if not self.bot.cross_guard.poster_live(item,settings):
+                        item.pop('poster_job')
+                if group_job:
+                    item['group_job']=group_job
+                    if not item.get('poster_job') and not (config['enabled'] and config['images_enabled']):
+                        if self.bot.group_ads.cached(item):
+                            if self.bot.store.already_removed(cid,item['mid'],uid):
+                                return
+                            item.pop('group_job')
+                if item.get('poster_job') or item.get('group_job'):
                     if (config['enabled'] and config['images_enabled'] and
                             not (config['local_enabled'] and (gate['local_ad'] or
                                  rules.remembered(item,self.repo.memory(cid))))):
                         return self._queue_image(item,config)
                     # Local templates do not opt the chat into AI or external image transfer.
                     self._queue_image({**item,'poster_only':True},config)
-                    item.pop('poster_job')
+                    item.pop('poster_job',None)
+                    item.pop('group_job',None)
         if not config['enabled']:
             return
         self._route(item,config,gate)
 
     def _queue_image(self,item,config):
         poster=bool(item.get('poster_job'))
-        key=f"image:{item['cid']}:{item['fingerprint']}:{config['revision']}:{poster}"
+        local=bool(item.get('group_job') and item.get('poster_only') and not poster)
+        ocr=not local or self.bot.store.settings(item['cid'])['groupad_ocr']
+        key=f"image:{item['cid']}:{item['fingerprint']}:{config['revision']}:{poster}:{ocr}"
         if key in self.flights:
-            if len(self.flights[key]['items'])<100:
-                self.flights[key]['items'].append(item)
+            items=self.flights[key]['items']
+            if len(items)<100 and not any(i['mid']==item['mid'] and i.get('group_job') is item.get('group_job') for i in items):
+                items.append(item)
+            return
+        if local and sum(f['kind']=='image' for f in self.flights.values())>=8:
             return
         if len(self.flights)+len(self.waiting)>=self.config.queue_size:
             return self._unavailable(item,'queue_full')
-        future=self._image_pool().submit(self._inspect,item['photo_id'],poster)
-        self.flights[key]={'kind':'image','future':future,'items':[item]}
+        future=self._image_pool().submit(self._inspect,item['photo_id'],poster,ocr)
+        self.flights[key]={'kind':'image','future':future,'items':[item],'ocr':ocr}
+
+    def share_ocr(self, context):
+        # The independent keyword filter still runs its own policy on the
+        # polling thread. Only share the expensive photo read and OCR pass.
+        for flight in self.flights.values():
+            if flight.get('ocr'):
+                for item in flight['items']:
+                    if (item.get('group_job') and item['cid']==context['chat_id']
+                            and item['mid']==context['message_id'] and item['uid']==context['user_id']):
+                        item['keyword_context']=context
+                        return True
+        return False
 
     def _route(self,item,config,gate=None):
         gate=gate or rules.signals(item,config,self.repo.listed(item['cid'],'domain_black'),self.repo.listed(item['cid'],'domain_white'))
@@ -188,10 +226,10 @@ class Controller:
             return self._unavailable(item,'queue_full')
         self.waiting.append({'key':key,'kind':'model','profile':profile,'items':[item]})
 
-    def _inspect(self,file_id,poster=False):
+    def _inspect(self,file_id,poster=False,ocr=True):
         data=self.bot.api.fetch_photo(file_id,max_bytes=3_000_000)
-        if poster and self.image_reader is images.inspect:
-            return images.inspect(data,poster=True)
+        if self.image_reader is images.inspect:
+            return images.inspect(data,poster=poster,ocr_enabled=ocr)
         return self.image_reader(data)
 
     def _unavailable(self,item,reason):
@@ -204,7 +242,7 @@ class Controller:
         if item.get('rotation_only') and not self.bot.rotation.wants_review(item):
             return False
         if item.get('poster_only'):
-            return (self.bot.cross_guard.poster_live(item,self.bot.store.settings(item['cid']))
+            return ((self.bot.group_ads.live(item) or self.bot.cross_guard.poster_live(item,self.bot.store.settings(item['cid'])))
                     and not self.repo.has(item['cid'],'user_white',item['uid'])
                     and not self.repo.has(item['cid'],'normal_fingerprint',item['version']))
         if item.get('memory_id') and not self.repo.db.execute('SELECT 1 FROM ai_memory WHERE chat_id=? AND id=? AND active=1',(item['cid'],item['memory_id'])).fetchone():
@@ -227,7 +265,7 @@ class Controller:
             if time.monotonic()>control_deadline: break
         for key,flight in list(self.flights.items()):
             future=flight['future']
-            if not future.running() and not future.done() and not any(self._valid(i) for i in flight['items']) and future.cancel():
+            if not future.running() and not future.done() and not any(i.get('keyword_context') or self._valid(i) for i in flight['items']) and future.cancel():
                 del self.flights[key]
                 if flight['kind']=='model': self.repo.settle(flight['request_id'],{'input':0,'output':0,'total':0},cancelled=True)
                 continue
@@ -240,10 +278,17 @@ class Controller:
                     self.repo.settle(flight['request_id'],getattr(exc,'usage',None),error=True)
                     self.cooldown[flight['profile'].name]=time.monotonic()+30
                 for item in flight['items']:
+                    if flight['kind']=='image' and item.get('keyword_context'):
+                        self.bot.ocr.submit(item['photo_id'],item['keyword_context'])
                     if self._valid(item): self._unavailable(item,'image_inspection_failed' if flight['kind']=='image' else 'ai_request_failed')
                 continue
             if flight['kind']=='image':
                 for item in flight['items']:
+                    if item.get('keyword_context'):
+                        if result.get('ocr_truncated'):
+                            self.bot.ocr.submit(item['photo_id'],item['keyword_context'])
+                        else:
+                            self.bot.ocr.publish(item['keyword_context'],result.get('ocr',''),result.get('ocr_confidence',0))
                     if not self._valid(item): continue
                     enriched=dict(item); enriched.update({k:v for k,v in result.items() if k not in ('ocr',)})
                     # QR data is never fetched. Only its domains/intent text are used.
@@ -277,6 +322,11 @@ class Controller:
                                 self.bot.poster_result({**enriched,'copy_candidates':copies},candidate)
                         except Exception:
                             LOG.warning("Poster inspection skipped")
+                    if item.get('group_job'):
+                        try:
+                            self.bot.group_ads.inspect(enriched,result)
+                        except Exception:
+                            LOG.warning("Group image inspection skipped")
                     if not item.get('poster_only') and self._valid(enriched):
                         self._route(enriched,self.repo.config(item['cid']))
             else:
@@ -341,6 +391,9 @@ class Controller:
             if not self._valid(item): return
         if item.get('rotation_only'):
             return
+        if item.get('group_review') and source in ('ai','cache'):
+            self.bot.group_ads.assist(item,config,verdict)
+            if not self._valid(item): return
         if (item.get('poster_candidate') and source in ('ai','cache') and item.get('jpeg')
                 and verdict['label']=='ad' and verdict['confidence']>=max(.95,config['threshold'])):
             settings=self.bot.store.settings(item['cid'])

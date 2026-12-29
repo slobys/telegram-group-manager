@@ -5,7 +5,7 @@ from .i18n import msg as _ui
 from .flood_ui import cleanup_label, CLEANUP_HINT, match_hint, scope_details, safety_summary, template_summary, trigger_summary
 from . import promotion
 from .flood_ui import SLOW_HINT, slow_summary
-from .flood_ui import ROTATION_HINT, ROTATION_HELP, rotation_summary, GROUPAD_HINT, GROUPAD_HELP
+from .flood_ui import ROTATION_HINT, ROTATION_HELP, rotation_summary, GROUPAD_HINT, GROUPAD_HELP, GROUPAD_AI, GROUPAD_MEDIA
 
 
 DOCS_URL = "https://slobys.github.io/telegram-group-manager/"
@@ -450,7 +450,7 @@ ADMIN_PAGES = {key: key for key in (
     "audit", "logs", "permissions", "points", "shop", "orders", "raffle", "language", "help",
 )}
 GUIDES["slowflood"] = (SLOW_HINT, "moderation/anti-flood.html#低频刷屏")
-GUIDES["groupads"] = (GROUPAD_HINT + "\n\n" + GROUPAD_HELP, "cross-account-flood.html#全群广告行为检测")
+GUIDES["groupads"] = (GROUPAD_HINT + "\n\n" + GROUPAD_MEDIA + "\n" + GROUPAD_AI + "\n\n" + GROUPAD_HELP, "cross-account-flood.html#全群广告行为检测")
 GUIDES["rotation"] = (ROTATION_HINT + "\n\n" + ROTATION_HELP, "cross-account-flood.html#跨账号低频广告")
 GUIDES["crossimg"] = (GUIDES["crossflood"][0], "cross-account-flood.html#图片广告模板识别")
 GUIDES["crosscopy"] = (GUIDES["crossflood"][0], "cross-account-flood.html#图片广告文案识别")

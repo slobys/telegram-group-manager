@@ -1220,5 +1220,11 @@
   "最少广告类别数": "Reklámkategóriák minimuma",
   "跨话题统计": "Témák összesítése",
   "不要求间隔相近。最近 12 条明确广告中，账号数、次数和类别数都达标才处理。更改设置后重新计数。": "Nem kell szabályos időköz. A legutóbbi 12 egyértelmű reklámnak el kell érnie a fiókok, üzenetek és kategóriák küszöbét. A módosítás nullázza a számlálót.",
-  "默认按话题分开。仅观察不删帖。仅回删匹配广告，关闭回删只处理当前消息。只对本项成功删帖的账号禁言。": "Alapból témánként számol. A megfigyelés nem töröl semmit. Csak az egyező reklámok törlődnek. Visszamenőleges törlés nélkül csak a kiváltó üzenetet kezeli. Csak az némítható, akinek ez a szabály törölte az üzenetét."
+  "默认按话题分开。仅观察不删帖。仅回删匹配广告，关闭回删只处理当前消息。只对本项成功删帖的账号禁言。": "Alapból témánként számol. A megfigyelés nem töröl semmit. Csak az egyező reklámok törlődnek. Visszamenőleges törlés nélkül csak a kiváltó üzenetet kezeli. Csak az némítható, akinek ez a szabály törölte az üzenetét.",
+  "文字和图片说明": "Szöveg és képaláírás",
+  "图片广告检测": "Képes reklámok",
+  "二维码推广": "QR-reklámok",
+  "跨媒体联合统计": "Közös számlálás",
+  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "A képellenőrzés OCR-t és QR-olvasást használ. Közös számlálás nélkül a szöveg és a kép külön számít. Minden üzenet egyszer számít. Egy link vagy QR-kód önmagában nem reklám.",
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "Az AI a bekapcsolt képmodell eredményeit használja újabb kérés nélkül."
 }

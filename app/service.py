@@ -98,7 +98,8 @@ PAGE_SWITCHES = {
 }
 PAGE_NUMBERS = {
     "groupads": (("groupad_hours", SLOW_HOURS, 1), ("groupad_users", _ui("不同账号数"), 1),
-                 ("groupad_limit", SLOW_LIMIT, 1), ("groupad_types", GROUPAD_TYPES, 1)),
+                 ("groupad_limit", SLOW_LIMIT, 1), ("groupad_types", GROUPAD_TYPES, 1),
+                 ("groupad_confidence", "OCR " + _ui("最低可信度"), 5)),
     "rotation": (("rotation_hours", SLOW_HOURS, 1), ("rotation_users", _ui("不同账号数"), 1),
                  ("rotation_limit", SLOW_LIMIT, 1)),
     "slowflood": (("slow_hours", SLOW_HOURS, 1), ("slow_limit", SLOW_LIMIT, 1)),
@@ -1121,7 +1122,7 @@ class GroupBot:
             return self._private_schedule(user_id, chat_id, task_id,
                                           parts[0], message.get("message_id"), qid)
         action = parts[2] if len(parts) >= 3 else ""
-        if action not in TOGGLES or action.startswith("cross_"):
+        if action not in TOGGLES or action.startswith(("cross_", "groupad_", "rotation_")):
             self.answer(qid, _ui('不允许修改这个设置。'), alert=True)
             return
         if parts[0] != "t" or len(parts) not in (3, 4):
@@ -1827,11 +1828,13 @@ class GroupBot:
         file_id = photo.get("file_id")
         if not file_id or (photo.get("file_size") or 0) > MAX_OCR_FILE_BYTES:
             return
-        self.ocr.submit(file_id, {
+        context = {
             "chat_id": chat_id, "user_id": uid,
             "message_id": message.get("message_id"),
             "created_at": int(time.time()),
-        })
+        }
+        if not self.ai.share_ocr(context):
+            self.ocr.submit(file_id, context)
 
     def drain_ocr(self):
         """Called on polling thread: SQLite and Telegram moderation are never in OCR thread."""
@@ -1976,7 +1979,7 @@ class GroupBot:
         # command can reply, create an order, or bypass the flood counters.
         allowed = self._moderate(message, is_edit="edited_message" in update)
         try:
-            self.ai.ingest(message, eligible=allowed is not False)
+            self.ai.ingest(message, eligible=allowed is not False, is_edit="edited_message" in update)
         except Exception:
             # Optional AI failure must not poison the existing message handler.
             LOG.warning("AI群管本轮消息已跳过，原有防护继续运行")

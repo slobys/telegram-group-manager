@@ -1220,5 +1220,11 @@
   "最少广告类别数": "Mín. de categorias de anúncios",
   "跨话题统计": "Contar entre tópicos",
   "不要求间隔相近。最近 12 条明确广告中，账号数、次数和类别数都达标才处理。更改设置后重新计数。": "Não são necessários intervalos regulares. Os últimos 12 anúncios claros devem atingir os limites de contas, mensagens e categorias. Alterações reiniciam a contagem.",
-  "默认按话题分开。仅观察不删帖。仅回删匹配广告，关闭回删只处理当前消息。只对本项成功删帖的账号禁言。": "Por padrão, cada tópico é contado em separado. Observar não apaga nada. Só os anúncios correspondentes são removidos. Sem remoção retroativa, só a mensagem que ativa a regra é tratada. Só é possível silenciar autores de mensagens apagadas por esta regra."
+  "默认按话题分开。仅观察不删帖。仅回删匹配广告，关闭回删只处理当前消息。只对本项成功删帖的账号禁言。": "Por padrão, cada tópico é contado em separado. Observar não apaga nada. Só os anúncios correspondentes são removidos. Sem remoção retroativa, só a mensagem que ativa a regra é tratada. Só é possível silenciar autores de mensagens apagadas por esta regra.",
+  "文字和图片说明": "Texto e legendas",
+  "图片广告检测": "Anúncios em imagens",
+  "二维码推广": "Promoções QR",
+  "跨媒体联合统计": "Contagem conjunta",
+  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "A análise de imagens inclui OCR e QR. Sem contagem conjunta, textos e imagens contam em separado. Cada mensagem conta uma vez. Um link ou código QR por si só não é um anúncio.",
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "A IA reutiliza os resultados do modelo de imagem ativo sem pedidos adicionais."
 }

@@ -1,5 +1,6 @@
 """Group update, callback and retry regressions using an isolated Telegram API."""
 
+from datetime import datetime
 import time
 import unittest
 from unittest.mock import patch
@@ -24,7 +25,9 @@ class SlowTests(unittest.TestCase):
 
     def setUp(self):
         base.CleanupTests.setUp(self)
-        self.epoch = int(time.time())
+        # Keep simulated multi-hour scenarios on the same local statistics
+        # day even when the suite runs near midnight.
+        self.epoch = int(datetime.now(self.store.tz).replace(hour=9, minute=0, second=0).timestamp())
         self.minute = 0
         for name in ("time.time", "time.monotonic"):
             clock = patch(name, side_effect=lambda: self.epoch + self.minute * 60)

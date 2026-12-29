@@ -1220,5 +1220,11 @@
   "最少广告类别数": "Min. kategori iklan",
   "跨话题统计": "Hitung lintas topik",
   "不要求间隔相近。最近 12 条明确广告中，账号数、次数和类别数都达标才处理。更改设置后重新计数。": "Tidak perlu jeda tetap. 12 iklan jelas terakhir harus memenuhi ambang akun, pesan, dan kategori sekaligus. Perubahan mengatur ulang hitungan.",
-  "默认按话题分开。仅观察不删帖。仅回删匹配广告，关闭回删只处理当前消息。只对本项成功删帖的账号禁言。": "Secara bawaan topik dihitung terpisah. Pemantauan tidak menghapus apa pun. Hanya iklan yang cocok dihapus. Jika penghapusan sebelumnya dimatikan, hanya pesan pemicu diproses. Hanya pengirim pesan yang dihapus oleh aturan ini yang bisa dibisukan."
+  "默认按话题分开。仅观察不删帖。仅回删匹配广告，关闭回删只处理当前消息。只对本项成功删帖的账号禁言。": "Secara bawaan topik dihitung terpisah. Pemantauan tidak menghapus apa pun. Hanya iklan yang cocok dihapus. Jika penghapusan sebelumnya dimatikan, hanya pesan pemicu diproses. Hanya pengirim pesan yang dihapus oleh aturan ini yang bisa dibisukan.",
+  "文字和图片说明": "Teks dan keterangan",
+  "图片广告检测": "Deteksi iklan gambar",
+  "二维码推广": "Promosi QR",
+  "跨媒体联合统计": "Hitung lintas media",
+  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "Pemeriksaan gambar mencakup OCR dan QR. Jika hitungan gabungan mati, teks dan gambar dihitung terpisah. Setiap pesan dihitung sekali. Tautan atau kode QR saja bukan iklan.",
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI memakai hasil model gambar yang aktif tanpa permintaan tambahan."
 }

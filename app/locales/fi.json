@@ -1220,5 +1220,11 @@
   "最少广告类别数": "Mainosluokkien vähimmäismäärä",
   "跨话题统计": "Laske aiheet yhteen",
   "不要求间隔相近。最近 12 条明确广告中，账号数、次数和类别数都达标才处理。更改设置后重新计数。": "Säännöllisiä välejä ei tarvita. Viimeisten 12 selvän mainoksen pitää täyttää tilien, viestien ja luokkien rajat. Muutokset nollaavat laskurin.",
-  "默认按话题分开。仅观察不删帖。仅回删匹配广告，关闭回删只处理当前消息。只对本项成功删帖的账号禁言。": "Aiheet lasketaan oletuksena erikseen. Seuranta ei poista mitään. Vain vastaavat mainokset poistetaan. Ilman aiempien poistoa käsitellään vain laukaiseva viesti. Vain tämän säännön poistamien viestien lähettäjiä voi mykistää."
+  "默认按话题分开。仅观察不删帖。仅回删匹配广告，关闭回删只处理当前消息。只对本项成功删帖的账号禁言。": "Aiheet lasketaan oletuksena erikseen. Seuranta ei poista mitään. Vain vastaavat mainokset poistetaan. Ilman aiempien poistoa käsitellään vain laukaiseva viesti. Vain tämän säännön poistamien viestien lähettäjiä voi mykistää.",
+  "文字和图片说明": "Teksti ja kuvatekstit",
+  "图片广告检测": "Kuvamainosten tunnistus",
+  "二维码推广": "QR-mainokset",
+  "跨媒体联合统计": "Laske mediat yhteen",
+  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "Kuvista luetaan teksti ja QR-koodit. Ilman yhteislaskentaa teksti ja kuvat lasketaan erikseen. Viesti lasketaan kerran. Pelkkä linkki tai QR-koodi ei ole mainos.",
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "Tekoäly käyttää aktiivisen kuvamallin tuloksia ilman lisäpyyntöjä."
 }

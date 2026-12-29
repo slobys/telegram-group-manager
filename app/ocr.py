@@ -8,6 +8,7 @@ import csv
 import io
 import logging
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -38,7 +39,8 @@ def extract_tesseract(data):
     try:
         proc = subprocess.run(
             ["tesseract", "stdin", "stdout", "-l", "chi_sim+eng", "tsv"],
-            input=data, capture_output=True, timeout=8, check=False)
+            input=data, capture_output=True, timeout=8, check=False,
+            env={**os.environ, "OMP_THREAD_LIMIT": "1"})
     except (OSError, subprocess.TimeoutExpired):
         return ("", 0.0)
     if proc.returncode or len(proc.stdout) > 160_000:
@@ -148,7 +150,7 @@ class OCRWorker:
         def complete(fut):
             try:
                 text, confidence = fut.result()
-                self._ready.put((dict(context), str(text)[:4000], float(confidence)))
+                self.publish(context, text, confidence)
             except Exception:
                 self._ready.put((dict(context), "", 0.0))
             finally:
@@ -156,6 +158,9 @@ class OCRWorker:
 
         future.add_done_callback(complete)
         return True
+
+    def publish(self, context, text, confidence):
+        self._ready.put((dict(context), str(text)[:4000], float(confidence)))
 
     def results(self, limit=10):
         for _ in range(limit):

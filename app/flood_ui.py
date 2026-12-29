@@ -20,7 +20,6 @@ ROTATION_OPTIONS = {"semantic": _ui("关联同类文案"), "cadence": _ui("要�
                     "history": _ui("回删此前广告")}
 GROUPAD_TITLE = _ui("全群广告行为检测")
 GROUPAD_TYPES = _ui("最少广告类别数")
-GROUPAD_OPTIONS = {"topics": _ui("跨话题统计"), "history": ROTATION_OPTIONS["history"]}
 GROUPAD_HINT = _ui("不要求间隔相近。最近 12 条明确广告中，账号数、次数和类别数都达标才处理。更改设置后重新计数。")
 GROUPAD_HELP = _ui("默认按话题分开。仅观察不删帖。仅回删匹配广告，关闭回删只处理当前消息。只对本项成功删帖的账号禁言。")
 ROTATION_HINT = _ui("同一话题内多个账号轮流发同类广告，人数和次数都达标才处理。每次至少相隔 5 分钟。只回删匹配广告，更改设置后重新计数。")
@@ -61,6 +60,15 @@ IMG_OPTIONS = {
     "cross_img_protect": _ui("保护技术截图"),
     "cross_img_ai": _ui("AI 辅助判断"),
 }
+GROUPAD_OPTIONS = {
+    "text": _ui("文字和图片说明"), "images": _ui("图片广告检测"),
+    "ocr": IMG_OPTIONS["cross_img_ocr"], "qr": _ui("二维码推广"),
+    "mixed": _ui("跨媒体联合统计"), "protect": IMG_OPTIONS["cross_img_protect"],
+    "ai": IMG_OPTIONS["cross_img_ai"], "topics": _ui("跨话题统计"),
+    "history": ROTATION_OPTIONS["history"],
+}
+GROUPAD_MEDIA = _ui("图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。")
+GROUPAD_AI = _ui("AI 辅助只复用已启用的图片模型结果，不额外请求。")
 IMG_HINT = _ui("需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。")
 IMG_SETUP = _ui("缺少图片工具。在服务器运行 gg images on。")
 IMG_REQUIRED = _ui("请至少保留一种图片比对方式。")
@@ -99,11 +107,17 @@ def rotation_summary(s, *, group=False):
     lines = [title + " → " + ROTATION_MODES[s[prefix + "mode"]],
              SLOW_HOURS + " · " + str(s[prefix + "hours"]) + "  /  " + _ui("不同账号数") + " · "
              + str(s[prefix + "users"]) + "  /  " + SLOW_LIMIT + " · " + str(s[prefix + "limit"]),
-             join_text("  ", [("✅ " if s[prefix + k] else "⭕ ") + label
-                               for k,label in options.items()]),
+             join_text("\n" if group else "  ", [
+                 join_text("  ", [("✅ " if s[prefix + k] else "⭕ ") + label
+                                  for k,label in list(options.items())[i:i+2]])
+                 for i in range(0,len(options),2)]),
              _ui("保护首发") + " → " + FIRST_MODES[s[prefix + "first"]]]
     if group:
-        lines.insert(2, GROUPAD_TYPES + " · " + str(s["groupad_types"]))
+        lines.insert(2, GROUPAD_TYPES + " · " + str(s["groupad_types"]) + f"  /  OCR ≥ {s['groupad_confidence']}%")
+        if s["groupad_images"] and (s["groupad_ocr"] or s["groupad_qr"]) and not all(capabilities().values()):
+            lines.append("⚠️ " + IMG_SETUP)
+        if s["groupad_ai"]:
+            lines.append(GROUPAD_AI)
     if s[prefix + "mode"] == "mute":
         scope = s[prefix + "scope"] if s[prefix + "history"] else "trigger"
         lines.append(SCOPES[scope] + " · " + _ui("禁言 {p0} 分钟", p0=s[prefix + "minutes"]))
@@ -488,7 +502,7 @@ class FloodUI:
         if s[prefix + "mode"] == "mute" and s[prefix + "history"]:
             keyboard.append(choices("scope", SCOPES))
         keyboard.append([b(_ui("⬅️ 返回防刷屏"), f"v:{cid}:flood")])
-        return rotation_summary(s, group=group) + "\n\n" + (GROUPAD_HINT if group else ROTATION_HINT), keyboard
+        return rotation_summary(s, group=group) + "\n\n" + (GROUPAD_HINT + "\n" + GROUPAD_MEDIA if group else ROTATION_HINT), keyboard
 
     def slow_page(self, cid, numbers):
         s, b = self.bot.store.settings(cid), self.bot._button
@@ -636,7 +650,7 @@ class FloodUI:
         summaries = []
         effective = {**draft["values"]["expected"], **changes}
         if page == "groupads":
-            return admin._preview(uid, draft, rotation_summary(effective, group=True) + "\n\n" + GROUPAD_HINT + "\n" + GROUPAD_HELP, mid)
+            return admin._preview(uid, draft, rotation_summary(effective, group=True) + "\n\n" + GROUPAD_HINT + "\n" + GROUPAD_MEDIA + "\n" + GROUPAD_HELP, mid)
         if page == "rotation":
             return admin._preview(uid, draft, rotation_summary(effective) + "\n\n" + ROTATION_HINT + "\n" + ROTATION_HELP, mid)
         if page == "slowflood":

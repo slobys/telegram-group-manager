@@ -128,7 +128,7 @@ class Repository:
                 raise ValueError("list_full")
             self.db.execute("INSERT OR IGNORE INTO ai_lists VALUES(?,?,?,?,?)", (cid,kind,value,actor,int(time.time())))
             if kind == 'domain_white':
-                self.db.execute("DELETE FROM group_ads WHERE chat_id=?", (cid,))
+                self.store.reset_group_ads(cid)
         self.db.execute("DELETE FROM ai_cache WHERE chat_id=?", (cid,))
         return value
 

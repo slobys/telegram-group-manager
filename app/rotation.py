@@ -46,8 +46,8 @@ _FAMILIES = (
 _FAMILIES = tuple((name, re.compile(subject), re.compile(offer)) for name, subject, offer in _FAMILIES)
 
 
-def vetted(message):
-    evidence = promotion_evidence(message)
+def vetted(message, *, protect=True):
+    evidence = promotion_evidence(message, protect=protect)
     if not evidence:
         return None
     prose, body, contact = evidence
@@ -178,6 +178,10 @@ class RotationGuard:
         if self.bot.ai.repo.has(cid, "normal_fingerprint", fp):
             return None
         scope = cid, self.topic(message, s), category
+        return self.insert(scope, uid, mid, sent, fp, grade, s)
+
+    def insert(self, scope, uid, mid, sent, fp, grade, s):
+        cid, _, category = scope
         added = self.db.execute(
             f"INSERT OR IGNORE INTO {self.table}(chat_id,topic,category,uid,mid,sent,expires,fingerprint,grade) "
             "VALUES(?,?,?,?,?,?,?,?,?)",
@@ -239,14 +243,19 @@ class RotationGuard:
         if key:
             self.process(key)
 
+    def _match_kind(self, row):
+        return row["category"]
+
     def _trigger(self, cid, mid, s):
         key = cid, mid
         rows = self._matches(key, s)
         if not rows:
             return None
+        # A queued photo can finish after a newer message was already counted.
+        mid = rows[-1]["mid"]
         if s[self.prefix + "mode"] == "observe" or s["observe_only"]:
             self.bot.store.audit(
-                cid, mid, rows[-1]["uid"], self.reason, "observed", match_kind=rows[-1]["category"]
+                cid, mid, rows[-1]["uid"], self.reason, "observed", match_kind=self._match_kind(rows[-1])
             )
             return None
         # Freeze the original selection. Retries may lose evidence but may
@@ -294,10 +303,10 @@ class RotationGuard:
         try:
             ok = self.bot.api.call("deleteMessage", chat_id=cid, message_id=mid) is True
         except TelegramAPIError:
-            self.bot.store.audit(cid, mid, uid, self.reason, "failed", match_kind=row["category"])
+            self.bot.store.audit(cid, mid, uid, self.reason, "failed", match_kind=self._match_kind(row))
             raise
         self.bot.store.audit(
-            cid, mid, uid, self.reason, "deleted" if ok else "failed", match_kind=row["category"]
+            cid, mid, uid, self.reason, "deleted" if ok else "failed", match_kind=self._match_kind(row)
         )
         if ok:
             self.bot.mark_removed(cid, [mid])

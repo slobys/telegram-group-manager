@@ -41,7 +41,7 @@ _REPORT = re.compile(
 _SALE = re.compile(r"出售|售卖|接单|出租|代购|另售|现货|限时抢购|\b(?:selling|for sale)\b", re.I)
 
 
-def promotion_evidence(message):
+def promotion_evidence(message, *, protect=True):
     """Return only vetted visible prose and contact evidence, never URL contents."""
     text = message.get("text") or message.get("caption") or ""
     if (
@@ -66,7 +66,7 @@ def promotion_evidence(message):
     surrounding = _LINK.sub(" ", text)
     folded = similar_ads._fold(surrounding)
     if (
-        ad_copy._protected(surrounding, True, folded)
+        ad_copy._protected(surrounding, protect, folded)
         or _REPORT.search(folded)
         or _REPORT.search(compact(folded))
     ):

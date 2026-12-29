@@ -1229,5 +1229,11 @@
   "最少广告类别数": "Min. ad categories",
   "跨话题统计": "Count across topics",
   "不要求间隔相近。最近 12 条明确广告中，账号数、次数和类别数都达标才处理。更改设置后重新计数。": "No fixed interval is needed. The latest 12 clear ads must meet all three thresholds for accounts, posts and categories. Changes reset the count.",
-  "默认按话题分开。仅观察不删帖。仅回删匹配广告，关闭回删只处理当前消息。只对本项成功删帖的账号禁言。": "Topics are separate by default. Observe mode never deletes. Only matching ads are removed. Turn off earlier removal to handle just the trigger. Only authors of posts this rule deleted can be muted."
+  "默认按话题分开。仅观察不删帖。仅回删匹配广告，关闭回删只处理当前消息。只对本项成功删帖的账号禁言。": "Topics are separate by default. Observe mode never deletes. Only matching ads are removed. Turn off earlier removal to handle just the trigger. Only authors of posts this rule deleted can be muted.",
+  "文字和图片说明": "Text and captions",
+  "图片广告检测": "Image ad detection",
+  "二维码推广": "QR promotions",
+  "跨媒体联合统计": "Count across media",
+  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "Image checks include OCR and QR. With combined counting off, text and images count separately. Each post counts once. A URL or QR code alone is not an ad.",
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI assistance reuses results from an enabled image model without extra requests."
 }
