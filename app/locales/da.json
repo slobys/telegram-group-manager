@@ -1225,6 +1225,19 @@
   "图片广告检测": "Billedannoncer",
   "二维码推广": "QR-reklamer",
   "跨媒体联合统计": "Tæl medier sammen",
-  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "Billeder tjekkes med OCR og QR. Uden fælles optælling tælles tekst og billeder hver for sig. Hvert opslag tæller én gang. Et link eller en QR-kode alene er ikke en annonce.",
-  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI genbruger resultater fra den aktiverede billedmodel uden ekstra kald."
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI genbruger resultater fra den aktiverede billedmodel uden ekstra kald.",
+  "视频广告检测": "Registrer videoreklamer",
+  "大小上限": "Maks. størrelse",
+  "时长上限": "Maks. varighed",
+  "抽帧数量": "Antal billeder",
+  "默认需两处画面印证。教程、举报和单独的链接不计。语音仅辅助，不单独处罚。": "Som standard kræves to matchende visninger. Vejledninger, anmeldelser og enkelte links udelades. Tale alene udløser ingen straf.",
+  "缺少视频工具，请运行 gg video on。": "Videoværktøjer mangler. Kør gg video on.",
+  "未配置本地语音模型": "Lokal talemodel mangler",
+  "文字和说明、图片、视频可联合或分开计数。每条只算一次。单独的网址或二维码不算广告。": "Tæl tekst og billedtekster, billeder og videoer samlet eller separat. Hvert opslag tæller én gang. Et link eller en QR-kode alene er ikke nok.",
+  "视频封面": "Videoforside",
+  "视频抽帧": "Udtag billeder",
+  "视频文字识别": "Video-OCR",
+  "视频二维码": "QR i video",
+  "保护正常视频": "Beskyt normale videoer",
+  "本地语音辅助": "Lokal talestøtte"
 }

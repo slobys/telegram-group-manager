@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, Future
 from queue import Queue, Empty, Full
 
 from ..api import TelegramAPIError
-from .. import ad_copy, posters
+from .. import ad_copy, posters, video_ads
 from ..flood_penalty import COPY_RULES
 from ..i18n import msg as _ui
 from .config import AIConfig
@@ -32,7 +32,7 @@ class Controller:
         self.config=config if config is not None else AIConfig.load()
         self.classifier=classifier or providers.classify
         self.image_reader=image_reader or images.inspect
-        self.executor=None; self.image_executor=None; self.flights={}; self.waiting=[]
+        self.executor=None; self.image_executor=None; self.video_executor=None; self.flights={}; self.waiting=[]
         self.verdicts=deque()
         self.controls=Queue(maxsize=64); self.closed=False; self.cooldown={}
         self.last_prune=0; self.server=None
@@ -78,7 +78,7 @@ class Controller:
             job=None
         settings=None
         group_job=None
-        if eligible and not is_edit and (message.get('photo') or message.get('document')):
+        if eligible and not is_edit and (message.get('photo') or message.get('document') or message.get('video')):
             settings=self.bot.store.settings(cid)
             group_job=self.bot.group_ads.image_job(message, settings)
         if not config['enabled'] and not job and not group_job:
@@ -115,6 +115,12 @@ class Controller:
                 # the independent AI module's single-message punishment rights.
                 item['rotation_only']=True
                 gate={**gate,'normal':False,'suspect':True}
+        if group_job and group_job.get('video'):
+            self._queue_video(item, group_job, settings)
+            # A cache hit may have removed the post synchronously.
+            if self.bot.store.already_removed(cid, item['mid'], uid) or not config['enabled']:
+                return
+            group_job=None
         if gate['normal']:
             return
         # Local group-only inspection already passed the admin-list check.
@@ -154,6 +160,29 @@ class Controller:
         if not config['enabled']:
             return
         self._route(item,config,gate)
+
+    def _queue_video(self, item, job, settings):
+        guard = self.bot.group_ads
+        spec = job['video']
+        if guard.trusted(item['cid'], [d for d in item['targets'] if not d.startswith('@')]):
+            return
+        item = dict(item, group_job=job, poster_only=True)
+        if guard.cached(item):
+            return
+        key = ('video', *guard.cache_key(item))
+        if key in self.flights:
+            items = self.flights[key]['items']
+            if len(items) < 12 and all(i['mid'] != item['mid'] for i in items):
+                items.append(item)
+            return
+        if (sum(f['kind'] == 'video' for f in self.flights.values()) >= 3
+                or len(self.flights) + len(self.waiting) >= self.config.queue_size):
+            return
+        if self.video_executor is None:
+            self.video_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='groupguard-video')
+        opts = {k: v for k, v in settings.items() if k.startswith('groupad_')}
+        future = self.video_executor.submit(video_ads.inspect, spec, opts, self.bot.api.fetch_file, item['expires'])
+        self.flights[key] = {'kind': 'video', 'future': future, 'items': [item]}
 
     def _queue_image(self,item,config):
         poster=bool(item.get('poster_job'))
@@ -281,6 +310,14 @@ class Controller:
                     if flight['kind']=='image' and item.get('keyword_context'):
                         self.bot.ocr.submit(item['photo_id'],item['keyword_context'])
                     if self._valid(item): self._unavailable(item,'image_inspection_failed' if flight['kind']=='image' else 'ai_request_failed')
+                continue
+            if flight['kind'] == 'video':
+                for item in flight['items']:
+                    if self._valid(item):
+                        try:
+                            self.bot.group_ads.video_result(item, result)
+                        except Exception:
+                            LOG.warning("Group video inspection skipped")
                 continue
             if flight['kind']=='image':
                 for item in flight['items']:
@@ -615,6 +652,7 @@ class Controller:
             self.server.shutdown(); self.server.server_close()
         if self.executor: self.executor.shutdown(wait=False,cancel_futures=True)
         if self.image_executor: self.image_executor.shutdown(wait=False,cancel_futures=True)
+        if self.video_executor: self.video_executor.shutdown(wait=False,cancel_futures=True)
         for flight in self.flights.values():
             if flight['kind']=='model' and flight['future'].cancelled():
                 self.repo.settle(flight['request_id'],{'input':0,'output':0,'total':0},cancelled=True)

@@ -1225,6 +1225,19 @@
   "图片广告检测": "Anúncios em imagens",
   "二维码推广": "Promoções QR",
   "跨媒体联合统计": "Contagem conjunta",
-  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "A análise de imagens inclui OCR e QR. Sem contagem conjunta, textos e imagens contam em separado. Cada mensagem conta uma vez. Um link ou código QR por si só não é um anúncio.",
-  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "A IA reutiliza os resultados do modelo de imagem ativo sem pedidos adicionais."
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "A IA reutiliza os resultados do modelo de imagem ativo sem pedidos adicionais.",
+  "视频广告检测": "Detetar anúncios em vídeo",
+  "大小上限": "Tamanho máx.",
+  "时长上限": "Duração máx.",
+  "抽帧数量": "Fotogramas",
+  "默认需两处画面印证。教程、举报和单独的链接不计。语音仅辅助，不单独处罚。": "Por padrão, são necessárias duas imagens concordantes. Tutoriais, denúncias e links isolados são excluídos. A fala por si só não gera punição.",
+  "缺少视频工具，请运行 gg video on。": "Faltam ferramentas de vídeo. Execute gg video on.",
+  "未配置本地语音模型": "Modelo de voz local indisponível",
+  "文字和说明、图片、视频可联合或分开计数。每条只算一次。单独的网址或二维码不算广告。": "Conte texto e legendas, imagens e vídeos em conjunto ou separadamente. Cada publicação conta uma vez. Um link ou QR isolado não basta.",
+  "视频封面": "Capa do vídeo",
+  "视频抽帧": "Extrair fotogramas",
+  "视频文字识别": "OCR em vídeo",
+  "视频二维码": "QR em vídeo",
+  "保护正常视频": "Proteger vídeos normais",
+  "本地语音辅助": "Apoio de voz local"
 }

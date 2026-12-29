@@ -471,13 +471,33 @@ images_action() {
     *) die "用法：gg images on 或 gg images off" ;;
   esac
   check_config
+  if [[ "$flag" == 0 ]]; then env_put WITH_VIDEO 0; fi
   env_put WITH_AI_IMAGES "$flag"
   dc up -d --build groupbot
   if [[ "$flag" == 1 ]]; then
     dc exec -T groupbot python -c 'from app.ai_guard.images import capabilities; assert all(capabilities().values())'
     info "本地图片工具已就绪。请在防刷屏 → 跨账号重复 → 协同广告中按需开启图片广告模板识别、图片广告文案识别或跨媒体广告识别"
   else
-    info "已关闭可选图片工具。各群的图片模板、图片文案、跨媒体和 AI 图片识别将暂停，群设置保留"
+    info "已关闭可选图片和视频工具。各群的图片模板、图片文案、视频画面和 AI 图片识别将暂停，群设置保留"
+  fi
+}
+
+video_action() {
+  local flag
+  case "${1:-}" in
+    on) flag=1 ;;
+    off) flag=0 ;;
+    *) die "用法：gg video on 或 gg video off" ;;
+  esac
+  check_config
+  if [[ "$flag" == 1 ]]; then env_put WITH_AI_IMAGES 1; fi
+  env_put WITH_VIDEO "$flag"
+  dc up -d --build groupbot
+  if [[ "$flag" == 1 ]]; then
+    dc exec -T groupbot python -c 'from app.ai_guard.images import capabilities; from app.video_ads import capabilities as video; assert all(capabilities().values()) and video()[0]'
+    info "图片工具及视频抽帧已就绪。请在防刷屏 → 全群广告行为检测 → 视频广告检测中配置"
+  else
+    info "已停用视频抽帧，图片工具和群设置保留。若要停用视频封面识别，请在群设置中关闭视频广告检测"
   fi
 }
 
@@ -524,6 +544,7 @@ GroupGuard 服务器一键管理
 
   gg / GG                                               中文交互菜单
   gg update                                             先备份再更新 main 并重建容器
+  gg video on / off                                     安装本地视频和图片工具，或停用视频抽帧
   gg images on / off                                    安装或停用图片模板、图片文案、跨媒体和 AI 群管共用的图片工具
   gg shortcuts                                          安装 / 修复 gg 和 GG 快捷命令
   gg migrate                                            服务器迁移交互菜单
@@ -602,6 +623,7 @@ case "${1:-menu}" in
   dashboard) dashboard_menu ;;
   ocr) ocr_menu ;;
   images) images_action "${2:-}" ;;
+  video) video_action "${2:-}" ;;
   service) stop_start_menu ;;
   uninstall) uninstall_menu ;;
   help|-h|--help) help_menu ;;

@@ -477,6 +477,19 @@ cp -R "$GROUPGUARD_MOCK_SOURCE"/. "$dest/"
         self.assertEqual(sum("ai_guard.images import capabilities" in line for line in calls),1)
         self.assertNotEqual(self.run_manager("images").returncode,0)
 
+    def test_video_tool_switch_keeps_config_and_image_tools(self):
+        self.provision_env()
+        for action, flag in (("on", 1), ("off", 0)):
+            res = subprocess.run(["bash", "scripts/server-manager.sh", "video", action],
+                                 cwd=self.project, env=self.env, text=True, capture_output=True, timeout=15)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            lines = (self.project/".env").read_text().splitlines()
+            for value in ("BOT_TOKEN="+self.token, "WITH_AI_IMAGES=1", "OCR_ENABLED=0", f"WITH_VIDEO={flag}"):
+                self.assertIn(value, lines)
+            self.assertNotIn(self.token, res.stdout+res.stderr)
+        self.assertIn("app.video_ads import capabilities", self.log.read_text())
+        self.assertNotEqual(self.run_manager("video").returncode, 0)
+
     def test_compact_menu_has_no_ocr_dashboard_or_manual_backup(self):
         result = self.run_source('tty_line() { REPLY=0; }\nmenu\n')
         self.assertEqual(result.returncode, 0, result.stderr)

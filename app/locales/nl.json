@@ -1225,6 +1225,19 @@
   "图片广告检测": "Reclame in beelden",
   "二维码推广": "QR-promoties",
   "跨媒体联合统计": "Media samen tellen",
-  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "Afbeeldingen worden met OCR en QR gecontroleerd. Zonder gezamenlijke telling tellen tekst en beeld apart. Elk bericht telt één keer. Een link of QR-code alleen is geen reclame.",
-  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI hergebruikt resultaten van het actieve beeldmodel zonder extra verzoeken."
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI hergebruikt resultaten van het actieve beeldmodel zonder extra verzoeken.",
+  "视频广告检测": "Videoreclame herkennen",
+  "大小上限": "Max. grootte",
+  "时长上限": "Max. duur",
+  "抽帧数量": "Beelden",
+  "默认需两处画面印证。教程、举报和单独的链接不计。语音仅辅助，不单独处罚。": "Standaard zijn twee overeenkomende beelden vereist. Uitleg, meldingen en losse links tellen niet mee. Alleen spraak leidt niet tot straf.",
+  "缺少视频工具，请运行 gg video on。": "Videotools ontbreken. Voer gg video on uit.",
+  "未配置本地语音模型": "Lokaal spraakmodel ontbreekt",
+  "文字和说明、图片、视频可联合或分开计数。每条只算一次。单独的网址或二维码不算广告。": "Tel tekst en bijschriften, afbeeldingen en video's samen of apart. Elk bericht telt één keer. Alleen een link of QR-code is onvoldoende.",
+  "视频封面": "Videominiatuur",
+  "视频抽帧": "Beelden nemen",
+  "视频文字识别": "Video-OCR",
+  "视频二维码": "QR in video",
+  "保护正常视频": "Normale video's beschermen",
+  "本地语音辅助": "Lokale spraakhulp"
 }

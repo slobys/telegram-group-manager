@@ -5,7 +5,7 @@ from .i18n import msg as _ui
 from .flood_ui import cleanup_label, CLEANUP_HINT, match_hint, scope_details, safety_summary, template_summary, trigger_summary
 from . import promotion
 from .flood_ui import SLOW_HINT, slow_summary
-from .flood_ui import ROTATION_HINT, ROTATION_HELP, rotation_summary, GROUPAD_HINT, GROUPAD_HELP, GROUPAD_AI, GROUPAD_MEDIA
+from .flood_ui import ROTATION_HINT, ROTATION_HELP, rotation_summary, GROUPAD_HINT, GROUPAD_HELP, GROUPAD_AI, GROUPAD_MEDIA, video_summary
 
 
 DOCS_URL = "https://slobys.github.io/telegram-group-manager/"
@@ -444,12 +444,13 @@ GUIDES["aiguard"] = (_ui('📖 功能说明') + "\n" + _ui('🧠 AI 智能群管
 # Route names are allowlisted independently of content keys. Help cannot jump
 # to arbitrary callbacks, or turn a member's back button into a write action.
 ADMIN_PAGES = {key: key for key in (
-    "spam", "promotion", "aiguard", "links", "forward", "flood", "floodrepeat", "floodmedia", "crossflood", "slowflood", "rotation", "groupads",
+    "spam", "promotion", "aiguard", "links", "forward", "flood", "floodrepeat", "floodmedia", "crossflood", "slowflood", "rotation", "groupads", "groupvideo",
     "words", "wordpacks", "wordpenalty", "verify", "raid", "members", "bots", "photo", "ocr", "domains",
     "manage", "welcome", "replies", "schedules", "stats", "activity", "overview",
     "audit", "logs", "permissions", "points", "shop", "orders", "raffle", "language", "help",
 )}
 GUIDES["slowflood"] = (SLOW_HINT, "moderation/anti-flood.html#低频刷屏")
+GUIDES["groupvideo"] = (GROUPAD_MEDIA + "\n" + GROUPAD_HINT + "\n" + GROUPAD_HELP, "cross-account-flood.html#视频广告检测")
 GUIDES["groupads"] = (GROUPAD_HINT + "\n\n" + GROUPAD_MEDIA + "\n" + GROUPAD_AI + "\n\n" + GROUPAD_HELP, "cross-account-flood.html#全群广告行为检测")
 GUIDES["rotation"] = (ROTATION_HINT + "\n\n" + ROTATION_HELP, "cross-account-flood.html#跨账号低频广告")
 GUIDES["crossimg"] = (GUIDES["crossflood"][0], "cross-account-flood.html#图片广告模板识别")
@@ -496,6 +497,8 @@ class FeatureHelp:
                           flood_trigger=values["flood_limit"]+1,
                           media_trigger=values["media_flood_limit"]+1)
         text = template.format(**values)
+        if topic == "groupvideo":
+            text = _ui("📖 功能说明") + "\n\n" + video_summary(values) + "\n\n" + text
         if topic in ("rotation", "groupads"):
             text = _ui("📖 功能说明") + "\n\n" + rotation_summary(values, group=topic == "groupads") + "\n\n" + text
         if topic == "slowflood":

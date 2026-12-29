@@ -31,7 +31,7 @@ from .flood_penalty import penalty_label, apply_penalty, mute_covers, cross_sett
 from .campaigns import Campaigns
 from .flood_ui import FloodUI, TEMPLATE_PAGES, cleanup_label, CLEANUP_HINT, scope_label
 from .flood_ui import MODES, SLOW_TITLE, SLOW_HOURS, SLOW_LIMIT
-from .flood_ui import ROTATION_TITLE, ROTATION_MODES, GROUPAD_TITLE, GROUPAD_TYPES
+from .flood_ui import ROTATION_TITLE, ROTATION_MODES, GROUPAD_TITLE, GROUPAD_TYPES, VIDEO_MB, VIDEO_SECONDS, VIDEO_COUNT
 from .flood_cleanup import FloodCleanup
 from .slow_flood import SlowFlood
 from .rotation import RotationGuard
@@ -97,6 +97,10 @@ PAGE_SWITCHES = {
     "raid": ((_ui('🚨 自动检测集中入群'), "raid_enabled"),),
 }
 PAGE_NUMBERS = {
+    "groupvideo": (("groupad_vmb", VIDEO_MB + " (MB)", 1),
+                   ("groupad_vseconds", VIDEO_SECONDS + " (s)", 30),
+                   ("groupad_vcount", VIDEO_COUNT, 1),
+                   ("groupad_confidence", "OCR " + _ui("最低可信度"), 5)),
     "groupads": (("groupad_hours", SLOW_HOURS, 1), ("groupad_users", _ui("不同账号数"), 1),
                  ("groupad_limit", SLOW_LIMIT, 1), ("groupad_types", GROUPAD_TYPES, 1),
                  ("groupad_confidence", "OCR " + _ui("最低可信度"), 5)),
@@ -496,6 +500,8 @@ class GroupBot:
         elif what == "floodpenalty":
             text, controls = self.flood_ui.penalties(chat_id)
             keyboard.extend(controls)
+        elif what == "groupvideo":
+            text, keyboard = self.flood_ui.video_page(chat_id, keyboard)
         elif what in ("rotation", "groupads"):
             text, keyboard = self.flood_ui.rotation_page(chat_id, keyboard, group=what == "groupads")
         elif what == "slowflood":

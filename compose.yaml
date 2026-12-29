@@ -5,6 +5,7 @@ services:
       args:
         WITH_OCR: ${WITH_OCR:-0}
         WITH_AI_IMAGES: ${WITH_AI_IMAGES:-0}
+        WITH_VIDEO: ${WITH_VIDEO:-0}
     restart: unless-stopped
     stop_grace_period: 40s
     env_file: .env

@@ -59,6 +59,9 @@ def prepare(message, limit=800, *, fingerprint_only=False):
         photo=document
     photo_id=photo.get('file_unique_id') or photo.get('file_id') or ''
     body={'text':text,'targets':targets,'image':photo_id,'forward':bool(message.get('forward_origin') or message.get('forward_from'))}
+    video=message.get('video')
+    if video:
+        body['video']=video.get('file_unique_id') or video.get('file_id')
     fingerprint=hashlib.sha256(json.dumps(body,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     if fingerprint_only:
         return fingerprint

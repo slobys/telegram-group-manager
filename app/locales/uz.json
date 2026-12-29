@@ -1225,6 +1225,19 @@
   "图片广告检测": "Rasmdagi reklama",
   "二维码推广": "QR reklamasi",
   "跨媒体联合统计": "Birga hisoblash",
-  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "Rasm tekshiruvi OCR va QR ni qamrab oladi. Birga hisoblash o‘chiq bo‘lsa, matn va rasmlar alohida sanaladi. Har bir xabar bir marta sanaladi. Havola yoki QR kodning o‘zi reklama emas.",
-  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI faol rasm modeli natijalaridan qo‘shimcha so‘rovsiz foydalanadi."
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI faol rasm modeli natijalaridan qo‘shimcha so‘rovsiz foydalanadi.",
+  "视频广告检测": "Video reklamasini aniqlash",
+  "大小上限": "Hajm chegarasi",
+  "时长上限": "Vaqt chegarasi",
+  "抽帧数量": "Kadrlar soni",
+  "默认需两处画面印证。教程、举报和单独的链接不计。语音仅辅助，不单独处罚。": "Odatda ikkita mos tasvir kerak. Darslar, shikoyatlar va alohida havolalar hisoblanmaydi. Faqat ovoz uchun jazo berilmaydi.",
+  "缺少视频工具，请运行 gg video on。": "Video vositalari yo‘q. gg video on buyrug‘ini bajaring.",
+  "未配置本地语音模型": "Mahalliy nutq modeli yo‘q",
+  "文字和说明、图片、视频可联合或分开计数。每条只算一次。单独的网址或二维码不算广告。": "Matn va izohlar, rasm va videolarni birga yoki alohida hisoblang. Har xabar bir marta sanaladi. Faqat havola yoki QR kod yetarli emas.",
+  "视频封面": "Video muqovasi",
+  "视频抽帧": "Kadr tanlash",
+  "视频文字识别": "Video OCR",
+  "视频二维码": "Videodagi QR",
+  "保护正常视频": "Oddiy videolarni himoyalash",
+  "本地语音辅助": "Mahalliy nutq tahlili"
 }

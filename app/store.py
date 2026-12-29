@@ -64,6 +64,16 @@ DEFAULTS = {
     "groupad_mixed": True,
     "groupad_protect": True,
     "groupad_ai": False,
+    "groupad_video": True,
+    "groupad_vcover": True,
+    "groupad_vframes": True,
+    "groupad_vocr": True,
+    "groupad_vqr": True,
+    "groupad_vprotect": True,
+    "groupad_vspeech": False,
+    "groupad_vmb": 10,
+    "groupad_vseconds": 120,
+    "groupad_vcount": 3,
     "groupad_confidence": 85,
     "groupad_hours": 6,
     "groupad_users": 3,
@@ -192,6 +202,9 @@ NUMBER_LIMITS = {
     "slow_hours": (1, 24),
     "slow_limit": (2, 12),
     "groupad_confidence": (70, 100),
+    "groupad_vmb": (1, 20),
+    "groupad_vseconds": (30, 300),
+    "groupad_vcount": (1, 5),
     "groupad_hours": (1, 24),
     "groupad_users": (3, 12),
     "groupad_limit": (3, 12),
@@ -563,6 +576,8 @@ class Store:
         data = json.loads(row[0])
         if "groupad_images" not in data and data.get("groupad_mode") in ("enforce", "mute"):
             data["groupad_images"] = False
+        if "groupad_video" not in data and data.get("groupad_mode") in ("enforce", "mute"):
+            data["groupad_video"] = False
         # Old presets set cross_strong implicitly. Preserve an explicitly
         # disabled first-post guard, otherwise use the new smart default.
         if "cross_first_mode" not in data and data.get("cross_first") is False:

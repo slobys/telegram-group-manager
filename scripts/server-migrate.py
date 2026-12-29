@@ -64,7 +64,7 @@ def parse_config(raw):
     dbpath = values.get("DB_PATH") or "/app/data/bot.sqlite3"
     if not re.fullmatch(r"/app/data/[A-Za-z0-9_.-]+", dbpath) or Path(dbpath).name in (".", ".."):
         raise MigrationError("迁移只支持数据库位于 /app/data/ 目录下的标准Docker部署")
-    for flag in ("WITH_OCR", "OCR_ENABLED"):
+    for flag in ("WITH_OCR", "OCR_ENABLED", "WITH_AI_IMAGES", "WITH_VIDEO"):
         if values.get(flag, "0") not in ("0", "1", "true", "false", "yes", "no", "on", "off"):
             raise MigrationError("OCR运行配置无效")
     return values, Path(dbpath).name

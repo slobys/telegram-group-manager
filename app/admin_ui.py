@@ -510,7 +510,7 @@ class AdminUI:
                     bot.answer(qid,result,alert=True)
                     bot.log(cid,result+f" #{draft['values']['eid']}",actor=uid)
                     return bot.flood_ui.event_page(uid,cid,"event",str(draft["values"]["eid"]),mid)
-                if draft["op"] == "flood_config" and (draft["page"] in ("groupads", "rotation", "slowflood", "crossflood", "crossad", "crossnormal", "crosstpl", "crossimg", "crosscopy", "crossmixed")
+                if draft["op"] == "flood_config" and (draft["page"] in ("groupads", "groupvideo", "rotation", "slowflood", "crossflood", "crossad", "crossnormal", "crosstpl", "crossimg", "crosscopy", "crossmixed")
                         or "flood_cleanup" in draft["values"]["changes"]):
                     bot.answer(qid, _ui('✅ 操作完成'))
                     bot.log(cid, _ui('按钮操作 {p0}', p0=draft['op']), actor=uid)

@@ -1225,6 +1225,19 @@
   "图片广告检测": "Deteksi iklan gambar",
   "二维码推广": "Promosi QR",
   "跨媒体联合统计": "Hitung lintas media",
-  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "Pemeriksaan gambar mencakup OCR dan QR. Jika hitungan gabungan mati, teks dan gambar dihitung terpisah. Setiap pesan dihitung sekali. Tautan atau kode QR saja bukan iklan.",
-  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI memakai hasil model gambar yang aktif tanpa permintaan tambahan."
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI memakai hasil model gambar yang aktif tanpa permintaan tambahan.",
+  "视频广告检测": "Deteksi iklan video",
+  "大小上限": "Batas ukuran",
+  "时长上限": "Batas durasi",
+  "抽帧数量": "Jumlah bingkai",
+  "默认需两处画面印证。教程、举报和单独的链接不计。语音仅辅助，不单独处罚。": "Secara default perlu dua tampilan yang sesuai. Tutorial, laporan, dan tautan saja dikecualikan. Suara saja tidak memicu sanksi.",
+  "缺少视频工具，请运行 gg video on。": "Alat video belum ada. Jalankan gg video on.",
+  "未配置本地语音模型": "Model suara lokal belum tersedia",
+  "文字和说明、图片、视频可联合或分开计数。每条只算一次。单独的网址或二维码不算广告。": "Hitung teks dan keterangan, gambar, serta video bersama atau terpisah. Tiap pesan dihitung sekali. Tautan atau kode QR saja tidak cukup.",
+  "视频封面": "Sampul video",
+  "视频抽帧": "Ambil bingkai",
+  "视频文字识别": "OCR video",
+  "视频二维码": "QR dalam video",
+  "保护正常视频": "Lindungi video biasa",
+  "本地语音辅助": "Bantuan suara lokal"
 }

@@ -1225,6 +1225,19 @@
   "图片广告检测": "Quảng cáo hình ảnh",
   "二维码推广": "Quảng cáo QR",
   "跨媒体联合统计": "Đếm gộp các loại tin",
-  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "Kiểm tra ảnh gồm OCR và QR. Khi tắt đếm gộp, văn bản và ảnh được đếm riêng. Mỗi tin chỉ tính một lần. Chỉ có liên kết hoặc mã QR thì không tính là quảng cáo.",
-  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI dùng lại kết quả từ mô hình ảnh đang bật mà không gửi thêm yêu cầu."
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI dùng lại kết quả từ mô hình ảnh đang bật mà không gửi thêm yêu cầu.",
+  "视频广告检测": "Phát hiện quảng cáo video",
+  "大小上限": "Giới hạn cỡ",
+  "时长上限": "Giới hạn thời lượng",
+  "抽帧数量": "Số khung hình",
+  "默认需两处画面印证。教程、举报和单独的链接不计。语音仅辅助，不单独处罚。": "Mặc định cần hai hình ảnh khớp nhau. Bỏ qua hướng dẫn, báo cáo và liên kết đơn lẻ. Không phạt chỉ dựa trên lời nói.",
+  "缺少视频工具，请运行 gg video on。": "Thiếu công cụ video. Chạy gg video on.",
+  "未配置本地语音模型": "Chưa có mô hình giọng nói cục bộ",
+  "文字和说明、图片、视频可联合或分开计数。每条只算一次。单独的网址或二维码不算广告。": "Đếm văn bản và chú thích, ảnh, video chung hoặc riêng. Mỗi tin chỉ tính một lần. Liên kết hoặc mã QR riêng lẻ không đủ.",
+  "视频封面": "Ảnh bìa video",
+  "视频抽帧": "Lấy khung hình",
+  "视频文字识别": "OCR video",
+  "视频二维码": "QR trong video",
+  "保护正常视频": "Bảo vệ video thường",
+  "本地语音辅助": "Hỗ trợ giọng nói cục bộ"
 }

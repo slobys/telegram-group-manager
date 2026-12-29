@@ -1225,6 +1225,19 @@
   "图片广告检测": "Bildwerbung erkennen",
   "二维码推广": "QR-Werbung",
   "跨媒体联合统计": "Medien zusammen zählen",
-  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "Bildprüfung umfasst OCR und QR. Ohne gemeinsame Zählung zählen Text und Bilder getrennt. Jeder Beitrag zählt einmal. Ein Link oder QR-Code allein gilt nicht als Werbung.",
-  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "KI nutzt nur vorhandene Ergebnisse des aktivierten Bildmodells ohne zusätzliche Anfragen."
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "KI nutzt nur vorhandene Ergebnisse des aktivierten Bildmodells ohne zusätzliche Anfragen.",
+  "视频广告检测": "Videowerbung erkennen",
+  "大小上限": "Max. Größe",
+  "时长上限": "Max. Dauer",
+  "抽帧数量": "Einzelbilder",
+  "默认需两处画面印证。教程、举报和单独的链接不计。语音仅辅助，不单独处罚。": "Standardmäßig sind zwei übereinstimmende Ansichten nötig. Anleitungen, Meldungen und einzelne Links zählen nicht. Sprache allein löst keine Strafe aus.",
+  "缺少视频工具，请运行 gg video on。": "Videowerkzeuge fehlen. Bitte gg video on ausführen.",
+  "未配置本地语音模型": "Lokales Sprachmodell fehlt",
+  "文字和说明、图片、视频可联合或分开计数。每条只算一次。单独的网址或二维码不算广告。": "Text und Bildunterschriften, Bilder und Videos zusammen oder getrennt zählen. Jede Nachricht zählt einmal. Ein Link oder QR-Code allein reicht nicht.",
+  "视频封面": "Vorschaubild",
+  "视频抽帧": "Einzelbilder prüfen",
+  "视频文字识别": "Video-OCR",
+  "视频二维码": "QR-Codes im Video",
+  "保护正常视频": "Normale Videos schützen",
+  "本地语音辅助": "Lokale Spracherkennung"
 }

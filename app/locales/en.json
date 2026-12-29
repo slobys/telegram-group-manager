@@ -1234,6 +1234,19 @@
   "图片广告检测": "Image ad detection",
   "二维码推广": "QR promotions",
   "跨媒体联合统计": "Count across media",
-  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "Image checks include OCR and QR. With combined counting off, text and images count separately. Each post counts once. A URL or QR code alone is not an ad.",
-  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI assistance reuses results from an enabled image model without extra requests."
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI assistance reuses results from an enabled image model without extra requests.",
+  "视频广告检测": "Video ad detection",
+  "大小上限": "Size limit",
+  "时长上限": "Duration limit",
+  "抽帧数量": "Frames",
+  "默认需两处画面印证。教程、举报和单独的链接不计。语音仅辅助，不单独处罚。": "By default, two matching views are required. Tutorials, reports and plain links are excluded. Speech alone cannot trigger action.",
+  "缺少视频工具，请运行 gg video on。": "Missing video tools. Run gg video on.",
+  "未配置本地语音模型": "Local speech model unavailable",
+  "文字和说明、图片、视频可联合或分开计数。每条只算一次。单独的网址或二维码不算广告。": "Count text and captions, images and videos together or separately. Each post counts once. A URL or QR code alone is insufficient.",
+  "视频封面": "Video cover",
+  "视频抽帧": "Sample frames",
+  "视频文字识别": "Video OCR",
+  "视频二维码": "Video QR codes",
+  "保护正常视频": "Protect normal videos",
+  "本地语音辅助": "Local speech assistance"
 }

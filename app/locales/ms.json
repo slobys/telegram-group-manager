@@ -1225,6 +1225,19 @@
   "图片广告检测": "Kesan iklan imej",
   "二维码推广": "Promosi QR",
   "跨媒体联合统计": "Kira merentas media",
-  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "Semakan imej termasuk OCR dan QR. Jika kiraan gabungan dimatikan, teks dan imej dikira berasingan. Setiap mesej dikira sekali. Pautan atau kod QR sahaja bukan iklan.",
-  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI menggunakan semula hasil model imej aktif tanpa permintaan tambahan."
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "AI menggunakan semula hasil model imej aktif tanpa permintaan tambahan.",
+  "视频广告检测": "Kesan iklan video",
+  "大小上限": "Had saiz",
+  "时长上限": "Had tempoh",
+  "抽帧数量": "Bilangan bingkai",
+  "默认需两处画面印证。教程、举报和单独的链接不计。语音仅辅助，不单独处罚。": "Secara lalai dua paparan sepadan diperlukan. Tutorial, laporan dan pautan tunggal dikecualikan. Suara sahaja tidak membawa hukuman.",
+  "缺少视频工具，请运行 gg video on。": "Alat video tiada. Jalankan gg video on.",
+  "未配置本地语音模型": "Model suara tempatan tiada",
+  "文字和说明、图片、视频可联合或分开计数。每条只算一次。单独的网址或二维码不算广告。": "Kira teks dan kapsyen, imej serta video bersama atau berasingan. Setiap mesej dikira sekali. Pautan atau kod QR sahaja tidak mencukupi.",
+  "视频封面": "Kulit video",
+  "视频抽帧": "Sampel bingkai",
+  "视频文字识别": "OCR video",
+  "视频二维码": "QR dalam video",
+  "保护正常视频": "Lindungi video biasa",
+  "本地语音辅助": "Bantuan suara tempatan"
 }

@@ -5,7 +5,7 @@ import re
 import time
 import unicodedata
 
-from . import ad_copy, ad_templates, posters, promotion
+from . import ad_copy, ad_templates, posters, promotion, video_ads
 from .moderation import allowed, compact, extract_domains, obfuscated_domains, normalize_domain
 from .rotation import MAX_ROWS, RotationGuard, classify_prose, vetted
 
@@ -157,6 +157,10 @@ class GroupAdGuard(RotationGuard):
         self.jobs.pop((cid, mid), None)
         super().discard(cid, mid)
 
+    def reject(self, item):
+        self.jobs.pop((item["cid"], item["mid"]), None)
+        super().reject(item)
+
     def corrected(self, cid, mid):
         # Honour a review of the same message even if a different media rule
         # first presented it for moderation.
@@ -189,11 +193,11 @@ class GroupAdGuard(RotationGuard):
         return hit
 
     def image_job(self, message, s):
+        video = message.get("video")
         if (
             not s["anti_flood"]
             or s["groupad_mode"] == "off"
-            or not s["groupad_images"]
-            or not (s["groupad_ocr"] or s["groupad_qr"])
+            or (not video and not (s["groupad_images"] and (s["groupad_ocr"] or s["groupad_qr"])))
             or message.get("media_group_id")
             or promotion.quoted_or_reply(message)
             or any(
@@ -214,13 +218,21 @@ class GroupAdGuard(RotationGuard):
             )
         ):
             return None
-        photo = (message.get("photo") or [message.get("document") or {}])[-1]
-        if not photo.get("file_id") or (photo.get("file_size") or 0) > 3_000_000:
+        spec = video_ads.plan(video, s) if video else None
+        photo = video or (message.get("photo") or [message.get("document") or {}])[-1]
+        if video and not spec:
             return None
-        if not message.get("photo") and photo.get("mime_type") not in (
-            "image/jpeg",
-            "image/png",
-            "image/webp",
+        if not video and (not photo.get("file_id") or (photo.get("file_size") or 0) > 3_000_000):
+            return None
+        if (
+            not video
+            and not message.get("photo")
+            and photo.get("mime_type")
+            not in (
+                "image/jpeg",
+                "image/png",
+                "image/webp",
+            )
         ):
             return None
         now = int(time.time())
@@ -229,7 +241,11 @@ class GroupAdGuard(RotationGuard):
             return None
         caption = message.get("caption") or message.get("text") or ""
         if caption and (
-            ad_copy._protected(caption, s["groupad_protect"])
+            (
+                video_ads.protected(caption, s["groupad_vprotect"])
+                if video
+                else ad_copy._protected(caption, s["groupad_protect"])
+            )
             or _DISCUSSION.search(compact(caption))
             or promotion._QUOTED.search(caption)
             or "⚠" in caption
@@ -239,9 +255,10 @@ class GroupAdGuard(RotationGuard):
         admins = self.bot._get_admins(cid)
         if admins is None or message["from"]["id"] in admins:
             return None
-        if (cid, mid) in self.jobs or self.db.execute(
-            "SELECT 1 FROM group_ads WHERE chat_id=? AND mid=?", (cid, mid)
-        ).fetchone():
+        previous = self.jobs.get((cid, mid))
+        if (
+            previous and previous["epoch"] == self.bot.store.groupad_epochs.get(cid, 0)
+        ) or self.db.execute("SELECT 1 FROM group_ads WHERE chat_id=? AND mid=?", (cid, mid)).fetchone():
             return None
         job = {
             "sent": sent,
@@ -249,6 +266,8 @@ class GroupAdGuard(RotationGuard):
             "epoch": self.bot.store.groupad_epochs.get(cid, 0),
             "unique": bool(photo.get("file_unique_id")),
         }
+        if spec:
+            job["video"] = spec
         self.jobs[cid, mid] = job
         while len(self.jobs) > 512:
             self.jobs.popitem(last=False)
@@ -265,7 +284,7 @@ class GroupAdGuard(RotationGuard):
 
     def cache_key(self, item):
         job = item["group_job"]
-        return item["cid"], job["topic"], job["epoch"], item["version"]
+        return item["cid"], job["topic"], job["epoch"], item["version"], job.get("video", {}).get("key")
 
     def cached(self, item):
         if not item["group_job"]["unique"]:
@@ -278,6 +297,25 @@ class GroupAdGuard(RotationGuard):
         if entry[1]:
             self.accept(item, *entry[1])
         return True
+
+    def remember(self, item, decision):
+        self.cache[self.cache_key(item)] = time.monotonic() + 600, decision
+        while len(self.cache) > 256:
+            self.cache.popitem(last=False)
+
+    def video_result(self, item, result):
+        if not self.live(item):
+            return
+        decision = None
+        if result:
+            category, media, hosts = result
+            if self.trusted(item["cid"], hosts):
+                return
+            decision = (category, media, item["group_job"]["video"]["key"])
+        if item["group_job"]["unique"]:
+            self.remember(item, decision)
+        if decision:
+            self.accept(item, *decision)
 
     def inspect(self, item, result):
         """Main thread only. Cache a verdict and digests, never pixels, QR data or OCR text."""
@@ -309,9 +347,7 @@ class GroupAdGuard(RotationGuard):
             and not result.get("qr_failed")
             and (decision or result.get("ocr") or result.get("qr"))
         ):
-            self.cache[self.cache_key(item)] = time.monotonic() + 600, decision
-            while len(self.cache) > 256:
-                self.cache.popitem(last=False)
+            self.remember(item, decision)
         if decision:
             self.accept(item, *decision)
 
@@ -345,7 +381,8 @@ class GroupAdGuard(RotationGuard):
         ):
             return
         s = self.bot.store.settings(cid)
-        if not s["anti_flood"] or s["groupad_mode"] == "off" or not s["groupad_images"]:
+        switch = "groupad_video" if media.startswith("video_") else "groupad_images"
+        if not s["anti_flood"] or s["groupad_mode"] == "off" or not s[switch]:
             return
         key = self.insert(
             (cid, job["topic"], category),
@@ -410,7 +447,8 @@ class GroupAdGuard(RotationGuard):
         rows = self.db.execute(
             "SELECT r.* FROM group_ads r JOIN group_ads anchor "
             "ON anchor.chat_id=r.chat_id AND anchor.topic=r.topic "
-            "WHERE r.chat_id=? AND anchor.mid=? AND (? OR (r.media='text')=(anchor.media='text')) "
+            "WHERE r.chat_id=? AND anchor.mid=? AND (? OR ((r.media='text')=(anchor.media='text') "
+            "AND (r.media GLOB 'video_*')=(anchor.media GLOB 'video_*'))) "
             "AND (r.grade=2 OR r.ai_revision=?) "
             "AND r.expires>=? AND r.fingerprint<>'' AND NOT EXISTS "
             "(SELECT 1 FROM ai_lists a WHERE a.chat_id=r.chat_id AND "

@@ -1225,6 +1225,19 @@
   "图片广告检测": "Képes reklámok",
   "二维码推广": "QR-reklámok",
   "跨媒体联合统计": "Közös számlálás",
-  "图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。": "A képellenőrzés OCR-t és QR-olvasást használ. Közös számlálás nélkül a szöveg és a kép külön számít. Minden üzenet egyszer számít. Egy link vagy QR-kód önmagában nem reklám.",
-  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "Az AI a bekapcsolt képmodell eredményeit használja újabb kérés nélkül."
+  "AI 辅助只复用已启用的图片模型结果，不额外请求。": "Az AI a bekapcsolt képmodell eredményeit használja újabb kérés nélkül.",
+  "视频广告检测": "Videóhirdetések",
+  "大小上限": "Méretkorlát",
+  "时长上限": "Időkorlát",
+  "抽帧数量": "Képkockák száma",
+  "默认需两处画面印证。教程、举报和单独的链接不计。语音仅辅助，不单独处罚。": "Alapból két egyező kép szükséges. Az útmutatók, bejelentések és önálló linkek kimaradnak. A beszéd önmagában nem jár büntetéssel.",
+  "缺少视频工具，请运行 gg video on。": "Hiányzó videóeszközök. Futtasd a gg video on parancsot.",
+  "未配置本地语音模型": "Nincs helyi beszédmodell",
+  "文字和说明、图片、视频可联合或分开计数。每条只算一次。单独的网址或二维码不算广告。": "A szöveg és képaláírás, kép és videó együtt vagy külön számolható. Egy üzenet egyszer számít. Egy link vagy QR-kód kevés.",
+  "视频封面": "Borítókép",
+  "视频抽帧": "Mintavétel",
+  "视频文字识别": "Videó OCR",
+  "视频二维码": "Videó QR-kód",
+  "保护正常视频": "Normál videók védelme",
+  "本地语音辅助": "Helyi beszédelemzés"
 }

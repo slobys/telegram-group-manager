@@ -8,6 +8,7 @@ from .i18n import msg as _ui, join_text
 from .cross_flood import COORDINATED, KIND_LABELS, MEDIA_KINDS, MEDIA_RULES, POSTER, SIMILAR, TEMPLATE
 from .flood_penalty import COPY_RULES, SLOW_KEYS, ROTATION_KEYS, GROUPAD_KEYS
 from .ai_guard.images import capabilities
+from . import video_ads
 from .flood_penalty import CLEANUP, FLOOD_SETTINGS, MEMBER_PENALTIES, PENALTIES, penalty_label, cross_settings
 
 MODES = {"off": _ui('关闭'), "observe": _ui('仅观察'), "enforce": _ui('自动清理')}
@@ -67,7 +68,20 @@ GROUPAD_OPTIONS = {
     "ai": IMG_OPTIONS["cross_img_ai"], "topics": _ui("跨话题统计"),
     "history": ROTATION_OPTIONS["history"],
 }
-GROUPAD_MEDIA = _ui("图片检测包含 OCR 和二维码。联合统计关闭时，文字与图片分开计数。每条只算一次。单独的网址或二维码不算广告。")
+VIDEO_TITLE = _ui("视频广告检测")
+VIDEO_OPTIONS = {
+    "video": VIDEO_TITLE, "vcover": _ui("视频封面"),
+    "vframes": _ui("视频抽帧"), "vocr": _ui("视频文字识别"),
+    "vqr": _ui("视频二维码"), "vprotect": _ui("保护正常视频"),
+    "vspeech": _ui("本地语音辅助"),
+}
+VIDEO_MB = _ui("大小上限")
+VIDEO_SECONDS = _ui("时长上限")
+VIDEO_COUNT = _ui("抽帧数量")
+VIDEO_HINT = _ui("默认需两处画面印证。教程、举报和单独的链接不计。语音仅辅助，不单独处罚。")
+VIDEO_SETUP = _ui("缺少视频工具，请运行 gg video on。")
+VIDEO_VOICE = _ui("未配置本地语音模型")
+GROUPAD_MEDIA = _ui("文字和说明、图片、视频可联合或分开计数。每条只算一次。单独的网址或二维码不算广告。")
 GROUPAD_AI = _ui("AI 辅助只复用已启用的图片模型结果，不额外请求。")
 IMG_HINT = _ui("需开启协同广告。每张图片都须有推广证据。先观察，再关闭本页的仅观察并选择跨账号自动清理。AI 辅助只复用已开启的图片模型。")
 IMG_SETUP = _ui("缺少图片工具。在服务器运行 gg images on。")
@@ -100,6 +114,26 @@ FIRST_MODES = {
 }
 
 
+def video_summary(s):
+    ffmpeg, voice = video_ads.capabilities()
+    lines = ["🎬 " + VIDEO_TITLE + " · " + ROTATION_MODES[s["groupad_mode"]],
+             GROUPAD_TITLE + " · " + GROUPAD_OPTIONS["mixed"] + (" ✅" if s["groupad_mixed"] else " ⭕"),
+             f"≤ {s['groupad_vmb']} MB   /   ≤ {s['groupad_vseconds']} s   /   "
+             + VIDEO_COUNT + f" × {s['groupad_vcount']}   /   OCR ≥ {s['groupad_confidence']}%"]
+    for i in range(0, len(VIDEO_OPTIONS), 2):
+        lines.append(join_text("  ", [("✅ " if s["groupad_"+k] else "⭕ ") + label
+                                     for k,label in list(VIDEO_OPTIONS.items())[i:i+2]]))
+    if not s["anti_flood"]:
+        lines.append(_ui("🚦 防刷屏") + " → " + _ui("关闭"))
+    if s["observe_only"]:
+        lines.append("✅ " + _ui("仅观察内容过滤"))
+    if not all(capabilities().values()) or (not ffmpeg and s["groupad_vframes"]):
+        lines.append("⚠️ " + VIDEO_SETUP)
+    if not voice or not ffmpeg:
+        lines.append("🎙 " + VIDEO_VOICE)
+    return join_text("\n", lines) + "\n\n" + VIDEO_HINT
+
+
 def rotation_summary(s, *, group=False):
     prefix = "groupad_" if group else "rotation_"
     title = "🛡 " + GROUPAD_TITLE if group else "🔄 " + ROTATION_TITLE
@@ -116,6 +150,9 @@ def rotation_summary(s, *, group=False):
         lines.insert(2, GROUPAD_TYPES + " · " + str(s["groupad_types"]) + f"  /  OCR ≥ {s['groupad_confidence']}%")
         if s["groupad_images"] and (s["groupad_ocr"] or s["groupad_qr"]) and not all(capabilities().values()):
             lines.append("⚠️ " + IMG_SETUP)
+        lines.append(("✅ " if s["groupad_video"] else "⭕ ") + VIDEO_TITLE)
+        if s["groupad_video"] and s["groupad_vframes"] and not video_ads.capabilities()[0]:
+            lines.append("⚠️ " + VIDEO_SETUP)
         if s["groupad_ai"]:
             lines.append(GROUPAD_AI)
     if s[prefix + "mode"] == "mute":
@@ -482,6 +519,15 @@ class FloodUI:
         kb.append([b(_ui("👥 跨账号重复"), f"v:{cid}:crossflood")])
         return text, kb
 
+    def video_page(self, cid, numbers):
+        s, b = self.bot.store.settings(cid), self.bot._button
+        options = [b(("✅ " if s["groupad_"+k] else "⭕ ") + label, f"ad:{cid}:gopt:{k}")
+                   for k, label in VIDEO_OPTIONS.items()]
+        kb = [options[i:i+2] for i in range(0,len(options),2)]
+        kb.extend(numbers)
+        kb.append([b("⬅️ " + GROUPAD_TITLE, f"v:{cid}:groupads")])
+        return video_summary(s), kb
+
     def rotation_page(self, cid, numbers, *, group=False):
         prefix, action = ("groupad_", "g") if group else ("rotation_", "rot")
         switches = GROUPAD_OPTIONS if group else ROTATION_OPTIONS
@@ -495,6 +541,9 @@ class FloodUI:
         options = [b(("✅ " if s[prefix + k] else "⭕ ") + label, f"ad:{cid}:{action}opt:{k}")
                    for k,label in switches.items()]
         keyboard = [modes[:2], modes[2:]]
+        if group:
+            keyboard.append([b(("✅ " if s["groupad_video"] else "⭕ ") + "🎬 " + VIDEO_TITLE + " ›",
+                               f"v:{cid}:groupvideo")])
         keyboard.extend(options[i:i+2] for i in range(0, len(options), 2))
         keyboard.extend(numbers)
         if s[prefix + "history"]:
@@ -632,7 +681,9 @@ class FloodUI:
         admin = self.bot.admin_ui
         page = "crossflood" if any(k.startswith("cross_") for k in changes) else "floodpenalty"
         template_page = next((p for p,opts in TEMPLATE_PAGES.items() if changes.keys() & opts.keys()), None)
-        if changes.keys() & set(GROUPAD_KEYS):
+        if any("groupad_"+key in changes for key in VIDEO_OPTIONS):
+            page = "groupvideo"
+        elif changes.keys() & set(GROUPAD_KEYS):
             page = "groupads"
         elif changes.keys() & set(ROTATION_KEYS):
             page = "rotation"
@@ -649,6 +700,8 @@ class FloodUI:
         draft["values"]["changes"] = changes
         summaries = []
         effective = {**draft["values"]["expected"], **changes}
+        if page == "groupvideo":
+            return admin._preview(uid, draft, video_summary(effective) + "\n\n" + GROUPAD_HINT, mid)
         if page == "groupads":
             return admin._preview(uid, draft, rotation_summary(effective, group=True) + "\n\n" + GROUPAD_HINT + "\n" + GROUPAD_MEDIA + "\n" + GROUPAD_HELP, mid)
         if page == "rotation":
@@ -723,7 +776,7 @@ class FloodUI:
             changes = {"flood_cleanup": arg}
         elif action == "gmode" and arg in ROTATION_MODES:
             changes = {"groupad_mode": arg}
-        elif action == "gopt" and arg in GROUPAD_OPTIONS:
+        elif action == "gopt" and (arg in GROUPAD_OPTIONS or arg in VIDEO_OPTIONS):
             key = "groupad_" + arg
             changes = {key: not self.bot.store.settings(cid)[key]}
         elif action == "gscope" and arg in SCOPES:
@@ -765,6 +818,8 @@ class FloodUI:
         cid, values = draft["cid"], draft["values"]
         changes = values["changes"]
         effective = {**values["expected"], **changes}
+        if changes.get("groupad_vspeech") and not all(video_ads.capabilities()):
+            raise ValueError(VIDEO_VOICE)
         if not (effective["cross_img_hash"] or effective["cross_img_regions"]):
             raise ValueError(IMG_REQUIRED)
         if (any(changes.get(f"cross_{name}_enabled") or changes.get(f"cross_{name}_observe") is False
