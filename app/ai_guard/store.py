@@ -127,6 +127,8 @@ class Repository:
             if len(self.listed(cid,kind)) >= 1000:
                 raise ValueError("list_full")
             self.db.execute("INSERT OR IGNORE INTO ai_lists VALUES(?,?,?,?,?)", (cid,kind,value,actor,int(time.time())))
+            if kind == 'domain_white':
+                self.db.execute("DELETE FROM group_ads WHERE chat_id=?", (cid,))
         self.db.execute("DELETE FROM ai_cache WHERE chat_id=?", (cid,))
         return value
 

@@ -1215,5 +1215,10 @@
   "要求间隔相近": "Požadovat podobné intervaly",
   "回删此前广告": "Smazat starší reklamy",
   "同一话题内多个账号轮流发同类广告，人数和次数都达标才处理。每次至少相隔 5 分钟。只回删匹配广告，更改设置后重新计数。": "Účty se střídají s reklamou stejného druhu v jednom tématu. Platí oba limity a odstup aspoň 5 minut. Mažou se jen odpovídající reklamy. Změny vynulují počet.",
-  "关联关闭时要求内容指纹一致。间隔检查允许约 25% 偏差。智能保护保留存疑首条。仅观察不删帖，禁言只针对本规则确认删帖的账号。": "Bez propojení se musejí shodovat otisky. Odchylka intervalů je 25 %. Chytrá ochrana ponechá nejistý první příspěvek. Sledování nemaže. Ztlumit lze jen autory zpráv smazaných tímto pravidlem."
+  "关联关闭时要求内容指纹一致。间隔检查允许约 25% 偏差。智能保护保留存疑首条。仅观察不删帖，禁言只针对本规则确认删帖的账号。": "Bez propojení se musejí shodovat otisky. Odchylka intervalů je 25 %. Chytrá ochrana ponechá nejistý první příspěvek. Sledování nemaže. Ztlumit lze jen autory zpráv smazaných tímto pravidlem.",
+  "全群广告行为检测": "Detekce reklam ve skupině",
+  "最少广告类别数": "Min. počet kategorií reklam",
+  "跨话题统计": "Počítat napříč tématy",
+  "不要求间隔相近。最近 12 条明确广告中，账号数、次数和类别数都达标才处理。更改设置后重新计数。": "Na pravidelnosti nezáleží. Posledních 12 jasných reklam musí splnit limity pro účty, zprávy i kategorie. Změny vynulují počty.",
+  "默认按话题分开。仅观察不删帖。仅回删匹配广告，关闭回删只处理当前消息。只对本项成功删帖的账号禁言。": "Témata se počítají zvlášť. Sledování nic nemaže. Mažou se jen odpovídající reklamy. Bez zpětného mazání se řeší jen spouštěcí zpráva. Umlčet lze jen autory zpráv smazaných tímto pravidlem."
 }

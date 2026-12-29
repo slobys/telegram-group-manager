@@ -1215,5 +1215,10 @@
   "要求间隔相近": "Kräv liknande intervall",
   "回删此前广告": "Ta bort tidigare annonser",
   "同一话题内多个账号轮流发同类广告，人数和次数都达标才处理。每次至少相隔 5 分钟。只回删匹配广告，更改设置后重新计数。": "Konton turas om att skicka samma typ av annonser i ett ämne. Båda gränserna måste nås med minst 5 minuters mellanrum. Bara matchande annonser tas bort. Ändringar nollställer räknaren.",
-  "关联关闭时要求内容指纹一致。间隔检查允许约 25% 偏差。智能保护保留存疑首条。仅观察不删帖，禁言只针对本规则确认删帖的账号。": "Utan gruppering måste fingeravtrycken matcha. Intervallen får avvika 25 %. Smart skydd sparar det första inlägget vid osäkerhet. Övervakning tar inte bort något. Bara avsändare av meddelanden som regeln tog bort kan tystas."
+  "关联关闭时要求内容指纹一致。间隔检查允许约 25% 偏差。智能保护保留存疑首条。仅观察不删帖，禁言只针对本规则确认删帖的账号。": "Utan gruppering måste fingeravtrycken matcha. Intervallen får avvika 25 %. Smart skydd sparar det första inlägget vid osäkerhet. Övervakning tar inte bort något. Bara avsändare av meddelanden som regeln tog bort kan tystas.",
+  "全群广告行为检测": "Annonskontroll i hela gruppen",
+  "最少广告类别数": "Minsta antal annonskategorier",
+  "跨话题统计": "Räkna ihop ämnen",
+  "不要求间隔相近。最近 12 条明确广告中，账号数、次数和类别数都达标才处理。更改设置后重新计数。": "Regelbundna intervall krävs inte. De senaste 12 tydliga annonserna måste nå gränserna för konton, inlägg och kategorier. Ändringar nollställer räknaren.",
+  "默认按话题分开。仅观察不删帖。仅回删匹配广告，关闭回删只处理当前消息。只对本项成功删帖的账号禁言。": "Ämnen räknas separat som standard. Övervakning raderar inget. Bara matchande annonser tas bort. Om tidigare inlägg inte ska tas bort behandlas bara det utlösande inlägget. Endast avsändare vars inlägg regeln har tagit bort kan tystas."
 }

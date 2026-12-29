@@ -336,6 +336,8 @@ class Controller:
         config=self.repo.config(item['cid'])
         if (item.get('rotation_review') or verdict['label']=='normal') and source in ('ai','cache'):
             self.bot.rotation.review(item,config,verdict)
+            if verdict['label']=='normal':
+                self.bot.group_ads.reject(item)
             if not self._valid(item): return
         if item.get('rotation_only'):
             return

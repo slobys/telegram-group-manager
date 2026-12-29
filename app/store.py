@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from .moderation import WORD_MODES, normalize
 from .word_library import WordPolicy, catalog, PACK_MODES
 from .variants import VARIANT_SETTINGS
-from .flood_penalty import CLEANUP, COPY_NUMBERS, COPY_RULES, COPY_SWITCHES, FLOOD_SETTINGS, PENALTIES, SLOW_KEYS, ROTATION_KEYS
+from .flood_penalty import CLEANUP, COPY_NUMBERS, COPY_RULES, COPY_SWITCHES, FLOOD_SETTINGS, PENALTIES, SLOW_KEYS, ROTATION_KEYS, GROUPAD_KEYS
 
 DEFAULTS = {
     **{f"cross_{rule}_{name}": value for rule in COPY_RULES for name, value in COPY_SWITCHES.items()},
@@ -56,6 +56,16 @@ DEFAULTS = {
     "slow_mode": "off",
     "slow_hours": 3,
     "slow_limit": 3,
+    "groupad_mode": "off",
+    "groupad_hours": 6,
+    "groupad_users": 3,
+    "groupad_limit": 4,
+    "groupad_types": 3,
+    "groupad_history": True,
+    "groupad_topics": False,
+    "groupad_scope": "trigger",
+    "groupad_first": "smart",
+    "groupad_minutes": 10,
     "rotation_mode": "off",
     "rotation_hours": 6,
     "rotation_users": 3,
@@ -138,6 +148,7 @@ DEFAULTS = {
     "welcome_limit": 10,
 }
 TOGGLES = {"block_links", "block_forward", "anti_flood", "welcome_enabled",
+           "groupad_history", "groupad_topics",
            "rotation_semantic", "rotation_cadence", "rotation_history",
            "verify_enabled", "block_new_bots", "points_enabled",
            "repeat_photo_enabled", "spam_guard_enabled",
@@ -172,6 +183,11 @@ NUMBER_LIMITS = {
     "cross_flood_limit": (3, 30),
     "slow_hours": (1, 24),
     "slow_limit": (2, 12),
+    "groupad_hours": (1, 24),
+    "groupad_users": (3, 12),
+    "groupad_limit": (3, 12),
+    "groupad_types": (2, 8),
+    "groupad_minutes": (10, 1440),
     "rotation_hours": (1, 24),
     "rotation_users": (3, 12),
     "rotation_limit": (3, 12),
@@ -425,6 +441,15 @@ class Store:
             );
             CREATE INDEX IF NOT EXISTS idx_slow_sender ON slow_promotions(chat_id,uid,topic,sent,mid);
             CREATE INDEX IF NOT EXISTS idx_slow_expiry ON slow_promotions(expires);
+            CREATE TABLE IF NOT EXISTS group_ads (
+              chat_id INTEGER NOT NULL, mid INTEGER NOT NULL, uid INTEGER NOT NULL,
+              topic INTEGER NOT NULL, sent INTEGER NOT NULL, expires INTEGER NOT NULL,
+              fingerprint TEXT NOT NULL, category TEXT NOT NULL, grade INTEGER NOT NULL,
+              removed INTEGER NOT NULL DEFAULT 0, punished INTEGER NOT NULL DEFAULT 0,
+              PRIMARY KEY(chat_id,mid)
+            );
+            CREATE INDEX IF NOT EXISTS idx_group_ads_window ON group_ads(chat_id,topic,sent,mid);
+            CREATE INDEX IF NOT EXISTS idx_group_ads_expiry ON group_ads(expires);
             CREATE TABLE IF NOT EXISTS rotation_ads (
               chat_id INTEGER NOT NULL, mid INTEGER NOT NULL, uid INTEGER NOT NULL,
               topic INTEGER NOT NULL, sent INTEGER NOT NULL, expires INTEGER NOT NULL,
@@ -573,9 +598,9 @@ class Store:
             raise ValueError(_ui('未知防刷屏设置。'))
         if name == "slow_mode" and value not in ("off", "observe", "enforce"):
             raise ValueError(_ui('未知防刷屏设置。'))
-        if (name == "rotation_mode" and value not in ("off", "observe", "enforce", "mute")
-                or name == "rotation_scope" and value not in ("trigger", "all")
-                or name == "rotation_first" and value not in ("smart", "always", "off")):
+        if (name in ("rotation_mode", "groupad_mode") and value not in ("off", "observe", "enforce", "mute")
+                or name in ("rotation_scope", "groupad_scope") and value not in ("trigger", "all")
+                or name in ("rotation_first", "groupad_first") and value not in ("smart", "always", "off")):
             raise ValueError(_ui('未知防刷屏设置。'))
         if name == "cross_flood_mode" and value not in ("off", "observe", "enforce"):
             raise ValueError(_ui('跨账号检测模式只能为 off、observe、enforce'))
@@ -609,7 +634,9 @@ class Store:
             self.db.execute("DELETE FROM slow_promotions WHERE chat_id=?", (int(chat_id),))
         if settings[name] != value and name in (*ROTATION_KEYS, "anti_flood", "observe_only"):
             self.db.execute("DELETE FROM rotation_ads WHERE chat_id=?", (int(chat_id),))
-        if settings[name] != value and name in FLOOD_SETTINGS and name not in (*SLOW_KEYS, *ROTATION_KEYS):
+        if settings[name] != value and name in (*GROUPAD_KEYS, "anti_flood", "observe_only"):
+            self.db.execute("DELETE FROM group_ads WHERE chat_id=?", (int(chat_id),))
+        if settings[name] != value and name in FLOOD_SETTINGS and name not in (*SLOW_KEYS, *ROTATION_KEYS, *GROUPAD_KEYS):
             settings["cross_epoch"] = settings.get("cross_epoch", 0) + 1
         settings[name] = value
         if name in ("welcome_text", "rules_text"):
@@ -632,6 +659,10 @@ class Store:
         self.db.execute("INSERT INTO filters VALUES (?,?,?,?) "
                         "ON CONFLICT(chat_id,kind,key) DO UPDATE SET value=excluded.value",
                         (int(chat_id), kind, str(key), str(value)))
+
+        # The evidence window intentionally retains no URLs to reclassify.
+        if kind == "domain":
+            self.db.execute("DELETE FROM group_ads WHERE chat_id=?", (int(chat_id),))
 
     def del_filter(self, chat_id, kind, key):
         cursor = self.db.execute("DELETE FROM filters WHERE chat_id=? AND kind=? AND key=?",
@@ -695,6 +726,7 @@ class Store:
         self.db.execute("BEGIN IMMEDIATE")
         try:
             if kind == "domain":
+                self.db.execute("DELETE FROM group_ads WHERE chat_id=?", (int(chat_id),))
                 existing = {r[0] for r in self.db.execute(
                     "SELECT key FROM filters WHERE chat_id=? AND kind=?",
                     (int(chat_id), kind))}

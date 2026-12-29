@@ -30,7 +30,9 @@ CROSS_KEYS = ("anti_flood", "cross_flood_mode", "cross_penalty_scope", "cross_fl
 SLOW_KEYS = ("slow_mode", "slow_hours", "slow_limit")
 ROTATION_KEYS = ("rotation_mode", "rotation_hours", "rotation_users", "rotation_limit",
                  "rotation_semantic", "rotation_cadence", "rotation_history", "rotation_scope", "rotation_first", "rotation_minutes")
-FLOOD_SETTINGS = (*SLOW_KEYS, *ROTATION_KEYS, "flood_penalty", "flood_cleanup", "flood_mute_minutes", "flood_ban_minutes",
+GROUPAD_KEYS = ("groupad_mode", "groupad_hours", "groupad_users", "groupad_limit", "groupad_types",
+                "groupad_history", "groupad_topics", "groupad_scope", "groupad_first", "groupad_minutes")
+FLOOD_SETTINGS = (*SLOW_KEYS, *ROTATION_KEYS, *GROUPAD_KEYS, "flood_penalty", "flood_cleanup", "flood_mute_minutes", "flood_ban_minutes",
                   "warn_limit", "auto_mute_enabled", *CROSS_KEYS)
 
 

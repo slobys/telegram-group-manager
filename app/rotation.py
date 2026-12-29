@@ -46,8 +46,7 @@ _FAMILIES = (
 _FAMILIES = tuple((name, re.compile(subject), re.compile(offer)) for name, subject, offer in _FAMILIES)
 
 
-def classify(message):
-    """Return a narrow ad family and evidence grade. Grade zero requires model review."""
+def vetted(message):
     evidence = promotion_evidence(message)
     if not evidence:
         return None
@@ -61,6 +60,16 @@ def classify(message):
         or message.get("media_group_id")
     ):
         return None
+    return prose, body, contact
+
+
+def classify(message):
+    """Return a narrow ad family and evidence grade. Grade zero requires model review."""
+    evidence = vetted(message)
+    return classify_prose(*evidence) if evidence else None
+
+
+def classify_prose(prose, body, contact):
     known = promotion.detect({"text": prose}, has_contact=contact)
     family = {"video_earnings": "job", "gambling_profit": "gambling", "energy_rental": "energy"}.get(
         known
@@ -127,6 +136,13 @@ def linked(rows, settings):
 
 
 class RotationGuard:
+    # Internal constants only. Neither SQL identifiers nor settings prefixes
+    # come from Telegram or the settings database.
+    table = "rotation_ads"
+    prefix = "rotation_"
+    reason = REASON
+    select = staticmethod(linked)
+
     def __init__(self, bot):
         self.bot = bot
         self.db = bot.store.db
@@ -134,45 +150,54 @@ class RotationGuard:
         self.next_expiry = self.pause_until = 0
 
     def discard(self, cid, mid):
-        self.db.execute("UPDATE rotation_ads SET fingerprint='' WHERE chat_id=? AND mid=?", (cid, mid))
+        self.db.execute(f"UPDATE {self.table} SET fingerprint='' WHERE chat_id=? AND mid=?", (cid, mid))
 
     def removed(self, cid, ids):
         self.db.executemany(
-            "UPDATE rotation_ads SET removed=1 WHERE chat_id=? AND mid=?", ((cid, mid) for mid in ids)
+            f"UPDATE {self.table} SET removed=1 WHERE chat_id=? AND mid=?", ((cid, mid) for mid in ids)
         )
 
+    def classify(self, message):
+        return classify(message)
+
+    def topic(self, message, s):
+        return message.get("message_thread_id") or 0
+
     def record(self, message, s, now):
-        if not s["anti_flood"] or s["rotation_mode"] == "off":
+        if not s["anti_flood"] or s[self.prefix + "mode"] == "off":
             return None
         cid, mid, uid = message["chat"]["id"], message["message_id"], message["from"]["id"]
         sent = message.get("date", now)
         if type(sent) is not int or not now - 300 <= sent <= now + 30 or not mid:
             return None
-        hit = classify(message)
+        hit = self.classify(message)
         if not hit or self.bot.ai.repo.has(cid, "user_white", uid):
             return None
         category, grade = hit
         fp = prepare(message, fingerprint_only=True)
         if self.bot.ai.repo.has(cid, "normal_fingerprint", fp):
             return None
-        scope = cid, message.get("message_thread_id") or 0, category
+        scope = cid, self.topic(message, s), category
         added = self.db.execute(
-            "INSERT OR IGNORE INTO rotation_ads(chat_id,topic,category,uid,mid,sent,expires,fingerprint,grade) "
+            f"INSERT OR IGNORE INTO {self.table}(chat_id,topic,category,uid,mid,sent,expires,fingerprint,grade) "
             "VALUES(?,?,?,?,?,?,?,?,?)",
-            (*scope, uid, mid, sent, sent + s["rotation_hours"] * 3600, fp, grade),
+            (*scope, uid, mid, sent, sent + s[self.prefix + "hours"] * 3600, fp, grade),
         )
         if not added.rowcount:
             return None
+        self.trim(scope)
+        if not grade:
+            self.bot.store.audit(cid, mid, uid, self.reason, "observed", match_kind=category)
+            return None
+        return self._trigger(cid, mid, s)
+
+    def trim(self, scope):
         self.db.execute(
             "DELETE FROM rotation_ads WHERE chat_id=? AND mid IN "
             "(SELECT mid FROM rotation_ads WHERE chat_id=? AND topic=? AND category=? "
             "ORDER BY sent DESC,mid DESC LIMIT -1 OFFSET ?)",
-            (cid, *scope, MAX_ROWS),
+            (scope[0], *scope, MAX_ROWS),
         )
-        if not grade:
-            self.bot.store.audit(cid, mid, uid, REASON, "observed", match_kind=category)
-            return None
-        return self._trigger(cid, mid, s)
 
     def wants_review(self, item):
         return bool(
@@ -183,14 +208,17 @@ class RotationGuard:
             ).fetchone()
         )
 
+    def reject(self, item):
+        self.db.execute(
+            f"UPDATE {self.table} SET fingerprint='' WHERE chat_id=? AND mid=? AND fingerprint=?",
+            (item["cid"], item["mid"], item["version"]),
+        )
+
     def review(self, item, config, verdict):
         """Only existing opt-in AI results may upgrade ambiguous candidates."""
         cid, mid = item["cid"], item["mid"]
         if verdict["label"] == "normal":
-            self.db.execute(
-                "UPDATE rotation_ads SET fingerprint='' WHERE chat_id=? AND mid=? AND fingerprint=?",
-                (cid, mid, item["version"]),
-            )
+            self.reject(item)
             return
         if not self.wants_review(item):
             return
@@ -216,9 +244,9 @@ class RotationGuard:
         rows = self._matches(key, s)
         if not rows:
             return None
-        if s["rotation_mode"] == "observe" or s["observe_only"]:
+        if s[self.prefix + "mode"] == "observe" or s["observe_only"]:
             self.bot.store.audit(
-                cid, mid, rows[-1]["uid"], REASON, "observed", match_kind=rows[-1]["category"]
+                cid, mid, rows[-1]["uid"], self.reason, "observed", match_kind=rows[-1]["category"]
             )
             return None
         # Freeze the original selection. Retries may lose evidence but may
@@ -249,7 +277,7 @@ class RotationGuard:
                 anchor["sent"],
                 int(time.time()),
                 revision,
-                s["rotation_semantic"],
+                s[self.prefix + "semantic"],
                 anchor["fingerprint"],
             ),
         ).fetchall()
@@ -266,27 +294,27 @@ class RotationGuard:
         try:
             ok = self.bot.api.call("deleteMessage", chat_id=cid, message_id=mid) is True
         except TelegramAPIError:
-            self.bot.store.audit(cid, mid, uid, REASON, "failed", match_kind=row["category"])
+            self.bot.store.audit(cid, mid, uid, self.reason, "failed", match_kind=row["category"])
             raise
         self.bot.store.audit(
-            cid, mid, uid, REASON, "deleted" if ok else "failed", match_kind=row["category"]
+            cid, mid, uid, self.reason, "deleted" if ok else "failed", match_kind=row["category"]
         )
         if ok:
             self.bot.mark_removed(cid, [mid])
             self.bot.store.stat(cid, "deleted")
         return ok
 
-    def process(self, key, attempt=0, deadline=None):
+    def process(self, key, attempt=0, deadline=None, followup=None):
         cid, mid = key[:2]
         now = time.monotonic()
         deadline = deadline or now + 120
         if now >= deadline:
             return
         if now < self.pause_until:
-            self.pending.append((self.pause_until, key, attempt, deadline))
+            self.pending.append((self.pause_until, key, attempt, deadline, followup))
             return
         s = self.bot.store.settings(cid)
-        if not s["anti_flood"] or s["rotation_mode"] not in ("enforce", "mute") or s["observe_only"]:
+        if not s["anti_flood"] or s[self.prefix + "mode"] not in ("enforce", "mute") or s["observe_only"]:
             return
         rows = self._matches(key, s)
         if not rows:
@@ -295,18 +323,18 @@ class RotationGuard:
         people = {uid: self.bot.campaigns.member(cid, uid) for uid in {r["uid"] for r in rows}}
         if not people[rows[-1]["uid"]]:
             return
-        rows = linked([r for r in rows if people[r["uid"]]], s)
+        rows = self.select([r for r in rows if people[r["uid"]]], s)
         if not rows:
             return
         if not self.bot.bot_can(cid, "can_delete_messages"):
-            self.bot.store.audit(cid, mid, rows[-1]["uid"], REASON, "failed")
+            self.bot.store.audit(cid, mid, rows[-1]["uid"], self.reason, "failed")
             return
-        first = s["rotation_first"]
+        first = s[self.prefix + "first"]
         protect = first == "always" or first == "smart" and rows[0]["grade"] < 2
-        punish = s["rotation_mode"] == "mute"
+        punish = s[self.prefix + "mode"] == "mute"
         done = {r["uid"] for r in rows if r["punished"]}
         targets = rows[1:] if protect else rows
-        if not s["rotation_history"]:
+        if not s[self.prefix + "history"]:
             targets = rows[-1:]
         try:
             # Only punish after individual deletion has succeeded. Bulk requests
@@ -327,15 +355,18 @@ class RotationGuard:
                     if row["mid"] == mid:
                         return
                     continue
-                if punish and uid not in done and (s["rotation_scope"] == "all" or row["mid"] == mid):
+                if punish and uid not in done and (s[self.prefix + "scope"] == "all" or row["mid"] == mid):
                     done.add(uid)
-                    self.db.execute(
-                        "UPDATE rotation_ads SET punished=1 WHERE chat_id=? AND mid=?", (cid, row["mid"])
-                    )
+                    # Both windows may include this post. Mark the same evidence
+                    # in each to avoid escalating the same account twice.
+                    for table in ("rotation_ads", "group_ads"):
+                        self.db.execute(
+                            f"UPDATE {table} SET punished=1 WHERE chat_id=? AND mid=?", (cid, row["mid"])
+                        )
                     settings = {
                         **s,
                         "flood_penalty": "mute",
-                        "flood_mute_minutes": s["rotation_minutes"],
+                        "flood_mute_minutes": s[self.prefix + "minutes"],
                     }
                     result = apply_penalty(self.bot, cid, uid, row["mid"], settings)
                     if result is not None:
@@ -350,16 +381,19 @@ class RotationGuard:
                 and due < deadline
                 and (exc.error_code in (None, 429) or exc.error_code >= 500)
             ):
-                self.pending.append((due, key, attempt + 1, deadline))
+                self.pending.append((due, key, attempt + 1, deadline, followup))
+            return
+        if followup and self.bot.store.already_removed(cid, mid, rows[-1]["uid"]):
+            self.bot._process_long_windows(*followup)
 
     def retry(self):
         now = time.monotonic()
         if now >= self.next_expiry:
-            self.db.execute("DELETE FROM rotation_ads WHERE expires<?", (int(time.time()),))
+            self.db.execute(f"DELETE FROM {self.table} WHERE expires<?", (int(time.time()),))
             self.next_expiry = now + 300
         for _ in range(len(self.pending)):
-            due, key, attempt, deadline = self.pending.popleft()
+            due, key, attempt, deadline, followup = self.pending.popleft()
             if now < due:
-                self.pending.append((due, key, attempt, deadline))
+                self.pending.append((due, key, attempt, deadline, followup))
             else:
-                self.process(key, attempt, deadline)
+                self.process(key, attempt, deadline, followup)
