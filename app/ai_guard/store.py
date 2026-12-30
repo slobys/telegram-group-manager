@@ -11,9 +11,12 @@ DEFAULTS = {
     "daily_tokens": 20000, "threshold": 0.95,
     "mute_minutes": [1440, 10080, 0], "retention_days": 7,
     "content_chars": 800, "local_patterns": [],
+    "qa": False, "questions": False, "review": False, "watch": [],
+    "digest": False, "daily": False, "digest_hour": 21,
 }
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS ai_digest_days(chat_id INTEGER PRIMARY KEY, day TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ai_settings(chat_id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, config TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ai_lists(chat_id INTEGER NOT NULL,kind TEXT NOT NULL,value TEXT NOT NULL,
  actor INTEGER NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(chat_id,kind,value));
@@ -87,6 +90,14 @@ class Repository:
             if isinstance(DEFAULTS[key], bool) and type(value) is not bool:
                 raise ValueError("invalid_boolean")
         config.update(changes)
+        if (type(config['digest_hour']) is not int or not 0 <= config['digest_hour'] <= 23
+                or not isinstance(config['watch'],list) or len(config['watch']) > 30
+                or any(not isinstance(s,str) or not s.strip() or len(s)>40 for s in config['watch'])):
+            raise ValueError("invalid_policy")
+        if not config['digest']:
+            config['daily']=False
+        if not config['qa']:
+            config['questions']=False
         if (type(config['daily_tokens']) is not int or not 0 <= config['daily_tokens'] <= 10000000
                 or type(config['threshold']) not in (int, float) or not 0.8 <= config['threshold'] <= 1
                 or type(config['retention_days']) is not int or not 1 <= config['retention_days'] <= 30
@@ -215,7 +226,7 @@ class Repository:
 
     def feedback(self, cid, case_id, actor, label):
         case=self.case(cid,case_id)
-        if not case or label not in ('ad','normal'):
+        if not case or case['source']=='rule' or label not in ('ad','normal'):
             raise ValueError("invalid_feedback")
         with self.transaction():
             self.db.execute("INSERT INTO ai_feedback(chat_id,case_id,actor,label,created_at) VALUES(?,?,?,?,?)",(cid,case_id,actor,label,int(time.time())))

@@ -88,7 +88,7 @@ def request_payload(profile,text,domains=(),image=None):
         user={'role':'user','content':content}
         if image: user['images']=[encoded]
         return root+'/api/chat',headers,{'model':model,'messages':[{'role':'system','content':SYSTEM},user],
-                    'stream':False,'format':SCHEMA,'options':{'num_predict':profile.output_tokens,'temperature':0}}
+                    'stream':False,'think':False,'format':SCHEMA,'options':{'num_predict':profile.output_tokens,'temperature':0}}
     user=content
     if image:
         user=[{'type':'text','text':content},{'type':'image_url','image_url':{'url':'data:image/jpeg;base64,'+encoded,'detail':'low'}}]
@@ -111,7 +111,7 @@ def parse_response(profile,data):
             raw=''.join(p.get('text','') for p in candidate['content']['parts'] if not p.get('thought'))
             u=data.get('usageMetadata',{}); consumed=usage(u.get('promptTokenCount'),u.get('candidatesTokenCount',0)+u.get('thoughtsTokenCount',0),u.get('totalTokenCount'))
         elif profile.provider=='ollama':
-            if data.get('done') is not True or data.get('done_reason')=='length': raise ProviderError('incomplete_output')
+            if data.get('done') is not True or data.get('done_reason')=='length' or data['message'].get('tool_calls'): raise ProviderError('incomplete_output')
             raw=data['message']['content']; a,b=data.get('prompt_eval_count'),data.get('eval_count')
             consumed=usage(a,b,a+b) if type(a) is int and type(b) is int else None
         else:
@@ -123,16 +123,27 @@ def parse_response(profile,data):
             return validate(raw),consumed
         except ProviderError as exc:
             raise ProviderError(str(exc),consumed) from None
-    except (KeyError,IndexError,TypeError,ValueError):
+    except (AttributeError,KeyError,IndexError,TypeError,ValueError):
         raise ProviderError('invalid_response') from None
 
 
 def classify(profile,text,domains=(),image=None):
     if profile.provider!='ollama' and not profile.key:
         raise ProviderError('model_key_unconfigured')
+    if profile.provider=='ollama' and profile.name=='home':
+        from .ollama import inspect_model
+        from dataclasses import replace
+        selected=replace(profile,model=profile.vision_model) if image else profile
+        if not inspect_model(selected) and image:
+            raise ProviderError('vision_model_unconfigured')
+    data=post_json(profile,*request_payload(profile,text,domains,image))
+    return parse_response(profile,data)
+
+
+def post_json(profile,url,headers,body):
+    """Same transport limits for classification and structured local tasks."""
     try:
         profile.check_destination()
-        url,headers,body=request_payload(profile,text,domains,image)
         deadline=time.monotonic()+profile.timeout
         with requests.Session() as session:
             session.trust_env=False
@@ -149,8 +160,7 @@ def classify(profile,text,domains=(),image=None):
                     if time.monotonic()>deadline: raise ProviderError('provider_deadline')
                     content.extend(chunk)
                     if len(content)>1_048_576: raise ProviderError('response_too_large')
-                data=json.loads(content)
-        return parse_response(profile,data)
+                return json.loads(content)
     except ProviderError:
         raise
     except (requests.RequestException,OSError,ValueError,TypeError,RecursionError):

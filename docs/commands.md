@@ -23,6 +23,7 @@
 | 精确调整阈值 | /guardset flood_limit 7（推荐私聊机器人通过按钮调整） |
 | 域名白名单 | /allowdomain example.com、/deldomain example.com、/domains |
 | 群规 | /setrules 请文明交流、/rules |
+| [Ollama 群内问答](moderation/ollama.md) | 群管理员开启指定问答后，在群里发送 `/ask 你的问题` |
 | 自动回复 | /addreply 帮助,教程 \| 请联系管理员、/delreply 帮助,教程、/replies |
 | 静默封禁 | 回复违规消息，发送 /dban（删消息+封禁） |
 | 其他处罚 | 回复用户消息 /warn、/unwarn、/mute 60、/unmute、/ban、/kick |

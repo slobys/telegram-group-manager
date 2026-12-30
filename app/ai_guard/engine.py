@@ -14,6 +14,8 @@ from ..flood_penalty import COPY_RULES
 from ..i18n import msg as _ui
 from .config import AIConfig
 from .store import Repository
+from .assistant import Assistant, FEATURES
+from . import ollama
 from . import rules, providers, images
 
 LOG=logging.getLogger('groupguard.ai')
@@ -36,6 +38,7 @@ class Controller:
         self.verdicts=deque()
         self.controls=Queue(maxsize=64); self.closed=False; self.cooldown={}
         self.last_prune=0; self.server=None
+        self.assistant=Assistant(self)
 
     def _pool(self):
         if self.executor is None:
@@ -59,6 +62,7 @@ class Controller:
 
     def removed(self, cid, ids):
         """Retire pending classifications and unexecuted strikes owned by another rule."""
+        self.assistant.forget(cid, ids)
         marks = ",".join("?" for _ in ids)
         with self.repo.transaction():
             self.repo.db.execute(f"DELETE FROM ai_seen WHERE chat_id=? AND message_id IN ({marks})", (cid,*ids))
@@ -73,6 +77,8 @@ class Controller:
         if not uid or uid==self.bot.bot_id or not message.get('message_id') or not self.bot.access.allowed(cid):
             return
         config=self.repo.config(cid)
+        if is_edit:
+            self.assistant.forget(cid, [message['message_id']])
         job=self.bot.cross_guard.poster_jobs.get((cid,message['message_id']))
         if job and job.get('claimed'):
             job=None
@@ -122,6 +128,8 @@ class Controller:
                 return
             group_job=None
         if gate['normal']:
+            if config['enabled']:
+                self.assistant.capture(item,message,config,is_edit)
             return
         # Local group-only inspection already passed the admin-list check.
         # Avoid a network lookup per ordinary photo. Recheck a positive hit
@@ -301,7 +309,11 @@ class Controller:
             except Exception as exc:
                 future.set_result({'ok':False,'error':str(exc) if isinstance(exc,ValueError) else 'operation_failed'})
             if time.monotonic()>control_deadline: break
+        self.assistant.schedule()
         for key,flight in list(self.flights.items()):
+            if flight['kind']=='assistant':
+                self.assistant.finish(flight)
+                continue
             future=flight['future']
             if not future.running() and not future.done() and not any(self._live_ocr(i) or self._valid(i) for i in flight['items']) and future.cancel():
                 del self.flights[key]
@@ -388,7 +400,12 @@ class Controller:
                 self.repo.cache_put(first['cid'],key,verdict,ttl=3600)
                 for item in flight['items']:
                     if self._valid(item): self._verdict(item,verdict,'ai')
-        for pending in list(self.waiting):
+        for pending in sorted(self.waiting,key=lambda p:p['kind']=='assistant'):
+            if pending['kind']=='assistant':
+                if (pending['expires']<time.monotonic() or
+                    self._slots(pending['profile'])):
+                    self.assistant.dispatch(pending)
+                continue
             profile=pending['profile']; items=[i for i in pending['items'] if self._valid(i) and self.bot.access.models(i['cid'])]
             if not items:
                 self.waiting.remove(pending); continue
@@ -396,8 +413,7 @@ class Controller:
                 self.waiting.remove(pending)
                 for item in items: self._unavailable(item,'provider_cooldown')
                 continue
-            active=sum(f['kind']=='model' and f['profile'].name==profile.name for f in self.flights.values())
-            if active>=profile.concurrency: continue
+            if not self._slots(profile): continue
             self.waiting.remove(pending); first=items[0]
             request_id=uuid.uuid4().hex
             amount=providers.reservation(profile,first['text'],bool(first.get('jpeg')),first['targets'])
@@ -421,6 +437,10 @@ class Controller:
             if time.monotonic()>apply_deadline: break
         if time.monotonic()-self.last_prune>3600:
             self.repo.prune(); self.last_prune=time.monotonic()
+
+    def _slots(self,profile):
+        return sum(f['kind'] in ('model','assistant') and f['profile'].name==profile.name
+                   for f in self.flights.values()) < profile.concurrency
 
     def _verdict(self,item,verdict,source):
         if len(self.verdicts)>=self.config.queue_size*4:
@@ -610,13 +630,36 @@ class Controller:
         elif op=='configure':
             changes=data.get('changes',{})
             if not isinstance(changes,dict) or type(data.get('revision')) is not int: raise ValueError('revision_required')
-            if not self.bot.access.models(cid) and ('profile' in changes or 'daily_tokens' in changes or changes.get('semantic_enabled') is True):
+            if not self.bot.access.models(cid) and (set(changes) & {'profile','daily_tokens','watch','digest_hour'} or changes.get('semantic_enabled') is True):
                 raise ValueError('model_access_denied')
             if changes.get('profile') and changes['profile'] not in self.config.profiles: raise ValueError('unknown_model_profile')
+            current=self.repo.config(cid)
+            if any(changes.get(k) for k in FEATURES):
+                if not self.bot.access.models(cid): raise ValueError('model_access_denied')
+                if not ollama.local(self.config.profiles.get(changes.get('profile',current['profile']))):
+                    raise ValueError('local_model_required')
+            if 'profile' in changes and changes['profile']!=current['profile']:
+                changes={**{k:False for k in FEATURES},**changes}
             if changes.get('images_enabled') is True and not all(images.capabilities().values()): raise ValueError('image_tools_unavailable')
             if changes.get('observe_only') is False and (not self.bot.is_supergroup(cid) or not self.bot.bot_can(cid,'can_delete_messages') or not self.bot.bot_can(cid,'can_restrict_members')):
                 raise ValueError('missing_permissions')
             result=self.repo.configure(cid,changes,expected=data.get('revision'))
+            if not result['enabled'] or not result['digest'] or result['profile']!=current['profile']:
+                self.assistant.forget(cid)
+        elif op=='set_rules':
+            if not self.bot.access.models(cid): raise ValueError('model_access_denied')
+            text=data.get('text')
+            if (not isinstance(text,str) or not 1<=len(text.strip())<=1500
+                    or data.get('before')!=self.bot.store.settings(cid)['rules_text']):
+                raise ValueError('stale_settings')
+            self.bot.store.set(cid,'rules_text',text.strip())
+            result={'saved':True}
+        elif op=='dismiss_rule':
+            case=self.repo.case(cid,int(data['id']))
+            if not case or case['source']!='rule' or case['version']!=data['version']:
+                raise ValueError('stale_case')
+            self.repo.update_case(case['id'],status='corrected')
+            result={'saved':True}
         elif op=='cases': result=self.repo.cases(cid,data.get('limit',20))
         elif op=='usage': result=self.repo.usage(cid,data.get('day'))
         elif op=='lists': result={kind:self.repo.listed(cid,kind) for kind in ('user_white','domain_white','domain_black')}
@@ -668,5 +711,5 @@ class Controller:
         if self.image_executor: self.image_executor.shutdown(wait=False,cancel_futures=True)
         if self.video_executor: self.video_executor.shutdown(wait=False,cancel_futures=True)
         for flight in self.flights.values():
-            if flight['kind']=='model' and flight['future'].cancelled():
+            if flight['kind'] in ('model','assistant') and flight['future'].cancelled():
                 self.repo.settle(flight['request_id'],{'input':0,'output':0,'total':0},cancelled=True)

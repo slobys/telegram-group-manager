@@ -1,6 +1,8 @@
 # AI 智能群管
 
-在已有机器人中增加的可选模块，复用同一个 Bot Token、长轮询和数据卷。**不会新建 Telegram 监听服务。默认模块关闭；开启后默认仅检测，不删除或禁言。** 模型只负责分类，实际操作由原机器人再次核验身份、权限和消息版本后执行。
+在已有机器人中增加的可选模块，复用同一个 Bot Token、长轮询和数据卷。**不会新建 Telegram 监听服务。默认模块关闭；开启后默认仅检测，不删除或禁言。** 在广告审核中，模型只负责分类，实际操作由原机器人再次核验身份、权限和消息版本后执行。
+
+家里有运行 Ollama 的电脑？查看 [Windows 私网接入与本地助手](ollama.md)，可单独开启群内问答、群规复核、私聊总结和群日报。这些功能与广告语义识别共用模型额度，问答和日报会在群内发言。
 
 ## 开启步骤
 
@@ -174,6 +176,6 @@ API只接受认证JSON请求，无Cookie认证、无跨域浏览器调用、禁�
 
 ## 更新、迁移与关闭
 
-普通更新使用 `gg update`。所有AI数据库表和卷内配置会随现有加密迁移包迁移；管理端口的宿主机override和外部Ollama地址需在新服务器核对。关闭群总开关立即阻止待处理结果执行；清空 `GROUPGUARD_AI_CONFIG` 并重建容器可关闭外部模型与管理API，原机器人继续运行。回退旧代码前先备份数据；新增表不会删除原群配置、积分或词库。
+普通更新使用 `gg update`。所有AI数据库表和卷内配置会随现有加密迁移包迁移；管理端口的宿主机override和外部Ollama地址需在新服务器核对。关闭群总开关立即阻止待处理结果执行；使用过快捷设置的先运行 `gg ollama off`，再清空 `GROUPGUARD_AI_CONFIG` 并重建容器可关闭模型与管理 API，原机器人继续运行。回退旧代码前先备份数据；新增表不会删除原群配置、积分或词库。
 
 供应商协议参考：[OpenAI结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs)、[Gemini结构化输出](https://ai.google.dev/gemini-api/docs/structured-output)、[DeepSeek JSON模式](https://api-docs.deepseek.com/guides/json_mode/)、[Ollama Chat API](https://docs.ollama.com/api/chat)、[OpenClaw Skill目录](https://docs.openclaw.ai/tools/skills)。这些协议适配经过本地模拟HTTP验证；实际模型可用性、计费和真实群权限需使用自己的模型凭据与测试群验收。

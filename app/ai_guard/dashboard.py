@@ -22,7 +22,8 @@ def render(db,cid,tz):
                             ('模型配置',config.get('profile','default')),('处罚阈值',config.get('threshold',.95))):
             body+=f'<div class="card"><div class="metric">{esc(value)}</div><p>{esc(label)}</p></div>'
         body+='</div><h2>开关与策略</h2><div class="card">'
-        for key,label in (('enabled','总开关'),('local_enabled','本地规则'),('semantic_enabled','AI语义'),('images_enabled','图片识别')):
+        for key,label in (('enabled','总开关'),('local_enabled','本地规则'),('semantic_enabled','AI语义'),('images_enabled','图片识别'),
+                          ('qa','Ollama 问答'),('questions','主动答疑'),('review','群规复核'),('digest','总结采样'),('daily','自动日报')):
             body+=f'<p>{label}：{"开启" if config.get(key,False) else "关闭"}</p>'
         body+='<p>禁言分钟阶梯（0为永久）：'+esc(config.get('mute_minutes',[1440,10080,0]))+'</p></div>'
         for table,title,columns,query in (

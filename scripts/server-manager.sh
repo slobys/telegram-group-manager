@@ -144,6 +144,58 @@ configure_token() {
   info "Bot Token 已安全写入 .env"
 }
 
+ollama_peer() {
+  [[ "$1" =~ ^100\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || die "请输入电脑的 Tailscale IPv4，不要输入公网 IP"
+  command -v tailscale >/dev/null || die "服务器需先安装 Tailscale 并登录同一私网"
+  tailscale whois "$1" >/dev/null 2>&1 || die "无法确认这台电脑的 Tailscale 身份，请检查登录状态、私网地址和访问规则"
+}
+
+ollama_action() {
+  local host="$1" model="$2" previous spec
+  [[ -f "$ENV_FILE" ]] && token_ready || die "请先完成机器人安装"
+  previous="$(env_get GROUPGUARD_OLLAMA)"
+  if [[ -z "$host" ]]; then
+    info "请先在 Windows 电脑与本机设置 Tailscale 私网。教程 https://slobys.github.io/telegram-group-manager/moderation/ollama.html"
+    tty_line "输入 Windows 电脑的 Tailscale IPv4，test 测试现有连接，off 停用，留空返回：" || return 0
+    host="$REPLY"
+    [[ -n "$host" ]] || return 0
+    if [[ "$host" != off && "$host" != test ]]; then
+      tty_line "模型名（回车使用 qwen3.5:9b-q8_0）：" || return 0
+      model="$REPLY"
+    fi
+  fi
+  case "$host" in
+    test)
+      [[ -n "$previous" ]] || die "还没有配置 home，请先运行 gg ollama"
+      ollama_peer "${previous%%,*}"
+      dc exec -T groupbot python -m app.ai_guard.ollama "$previous" || die "连接测试失败"
+      return ;;
+    off) spec="" ;;
+    *)
+      ollama_peer "$host"
+      [[ -n "$model" ]] || model=qwen3.5:9b-q8_0
+      [[ "$model" =~ ^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,119}$ ]] || die "模型名格式无效"
+      spec="$host,$model"
+      info "正在从机器人容器测试模型，首次加载可能需要两分钟…"
+      local tested
+      tested="$(dc exec -T groupbot python -m app.ai_guard.ollama "$spec")" || die "测试未通过，未更改原配置"
+      info "$tested"
+      if [[ "$tested" == *" · 视觉可用" ]]; then spec="$spec,vision"; fi
+      ;;
+  esac
+  env_put GROUPGUARD_OLLAMA "$spec"
+  if ! dc up -d --no-deps --force-recreate groupbot; then
+    env_put GROUPGUARD_OLLAMA "$previous"
+    dc up -d --no-deps --force-recreate groupbot || warn "恢复旧容器失败，请检查 gg logs"
+    die "容器更新失败，已恢复原模型设置"
+  fi
+  if [[ -n "$spec" ]]; then
+    info "已配置 home。私聊 /start → 选择群 → AI 智能群管 → 模型与策略 → home，再按需开启本地助手。"
+  else
+    info "已停用 home 快捷配置，其他模型配置及群设置保留。"
+  fi
+}
+
 owner_action() {
   local ids="${1:-}" id running
   local -a owners
@@ -581,6 +633,7 @@ GroupGuard 服务器一键管理
   gg update                                             先备份再更新 main 并重建容器
   gg owner 个人数字ID                                   设置所有者，多个用英文逗号分隔，替换完整名单
   gg owner id                                           生成一次性私聊命令，查询个人数字 ID
+  gg ollama [电脑的Tailscale地址 [模型名] | test | off]    接入、测试或停用 Windows 本地 Ollama
   gg video on / off                                     安装本地视频和图片工具，或停用视频抽帧
   gg images on / off                                    安装或停用图片模板、图片文案、跨媒体和 AI 群管共用的图片工具
   gg shortcuts                                          安装 / 修复 gg 和 GG 快捷命令
@@ -619,6 +672,7 @@ menu() {
     printf '%s\n' '  6. 启动 / 停止 / 重启服务'
     printf '%s\n' '  7. 卸载（默认保留积分和群配置）'
     printf '%s\n' '  8. 服务器迁移（A导出 / B导入）'
+    printf '%s\n' '  A. Ollama 本地模型（连接 / 测试 / 停用）'
     printf '%s\n' '  0. 退出'
     printf '%s\n' '======================================================'
     tty_line '请输入序号： ' || break
@@ -639,6 +693,7 @@ menu() {
       6) (stop_start_menu) || : ;;
       7) (uninstall_menu) || : ;;
       8) bash "${APP_DIR}/scripts/server-manager.sh" migrate || warn "迁移未完成，请查看上方提示" ;;
+      a|A) bash "${APP_DIR}/scripts/server-manager.sh" ollama || warn "请检查连接和机器人状态" ;;
       0) return ;;
       *) warn "请输入菜单中的有效序号" ;;
     esac
@@ -652,6 +707,7 @@ case "${1:-menu}" in
   update) update ;;
   shortcuts) install_shortcuts ;;
   configure) configure_action ;;
+  ollama) [[ $# -le 3 ]] || die "用法：gg ollama [地址 [模型名] | test | off]"; ollama_action "${2:-}" "${3:-}" ;;
   owner) [[ $# -le 2 ]] || die "用法：gg owner 个人数字ID（多个用英文逗号分隔）"; owner_action "${2:-}" ;;
   status) show_status ;;
   logs) show_logs ;;

@@ -3,13 +3,23 @@
 New AI-specific copy is Chinese/English, with English fallback for other UI
 locales; existing 26-language menus continue through the original i18n layer.
 """
-import json
 import secrets
 import time
+from datetime import datetime
 from collections import OrderedDict
 
 from ..i18n import render, msg
 from .management import safe_error
+from .assistant import FEATURES, FAILURES
+from .ollama import local as local_model, SECRET
+
+OPTIONS={
+    'qa':('💬 指定问答','💬 Ask the bot'),
+    'questions':('🙋 主动答疑','🙋 Answer questions automatically'),
+    'review':('⚖️ 群规审核','⚖️ Rule review'),
+    'digest':('🗒 总结采样','🗒 Collect excerpts'),
+    'daily':('📅 自动日报','📅 Daily group post'),
+}
 
 DOC='https://slobys.github.io/telegram-group-manager/moderation/ai-guard.html'
 
@@ -45,9 +55,11 @@ class GuardUI:
                 lines.append(tr('🔒 本群仅可本地检测。调用模型需机器人所有者在授权管理中放行。',
                                 '🔒 Local checks only. Ask the bot owner to grant model access.'))
             mode=tr('仅检测，不处罚','Detect only') if conf['observe_only'] else tr('自动删除并阶梯禁言','Delete + escalating mute')
-            lines += [mode,tr('普通技术讨论先放行；只有疑似广告才调用模型。','Normal tech discussion passes locally; only suspected ads reach a model.'),
+            lines += [mode,tr('广告审核只提交可疑内容。问答、群规审核和总结可单独开启。','Only suspected ads go to ad review. Q&A, rule review and summaries are opt-in.'),
                       tr('此模块不替代原有防护；原链接拦截仍可能删技术链接。','Existing guards remain independent; legacy link blocking may still delete tech URLs.')]
-            for key,cn,en in (('enabled','广告拦截总开关','Master switch'),('local_enabled','本地组合与广告记忆','Local rules and memory'),
+            if models:
+                kb.append([b(tr('🏠 Ollama 本地助手','🏠 Ollama assistant'),route('view','assistant'))])
+            for key,cn,en in (('enabled','AI 群管总开关','Master switch'),('local_enabled','本地组合与广告记忆','Local rules and memory'),
                               ('semantic_enabled','AI 语义识别','AI semantics'),('images_enabled','图片与二维码识别','Images and QR')):
                 if key=='semantic_enabled' and not models:
                     continue
@@ -56,11 +68,52 @@ class GuardUI:
                    [b(tr('⚙️ 模型与策略','⚙️ Models and policy'),route('view','config')),b(tr('📊 今日用量','📊 Usage'),route('view','usage'))],
                    [b(tr('📋 违规处理记录','📋 Cases'),route('view','cases')),b(tr('🧠 广告记忆库','🧠 Memory'),route('view','memory'))],
                    [b(tr('👥 黑白名单','👥 Lists'),route('view','lists')),b(tr('🧪 测试本地规则','🧪 Test local rules'),route('edit','test'))]]
+        elif tab=='assistant' and models:
+            helper=ai.assistant
+            profile=ai.config.profiles.get(conf['profile'])
+            lines.append(tr('🏠 本地助手 · ','🏠 Local assistant · ')+
+                         (profile.model if local_model(profile) else tr('请选择 Ollama 配置','Select an Ollama profile')))
+            lines.append((tr('总开关已开启','Master switch on') if conf['enabled'] else tr('总开关已关闭，功能暂停','Master switch off. Services paused.'))+
+                         ' · '+str(len(helper.sample(cid)))+tr(' 条摘要素材',' excerpts'))
+            activity=helper.activity.get(cid)
+            if activity:
+                status=tr(*FAILURES[activity[1]]) if activity[1] in FAILURES else activity[1]
+                lines.append(tr('最近一次任务 ','Last task ')+datetime.fromtimestamp(activity[0],self.bot.store.tz).strftime('%m-%d %H:%M')+' · '+status)
+            lines += [tr('群内发送 /ask 问题 或 @机器人。主动答疑还会回答部分带问号的提问。','Use /ask or mention the bot. Auto-answer also matches selected questions.'),
+                      tr('群规审核只记录疑点，不自动处罚。按行编号，结合风险词触发。','Review uses numbered rules and risk words. No automatic penalties.'),
+                      tr('总结只在内存中保留最近24小时最多60段。立即总结仅发给你，日报发到群里。仅检测模式不阻止问答和日报。','Up to 60 excerpts in memory for 24h. Manual summaries are private. Daily posts and answers are public even in detect-only mode.')]
+            kb.append([b(tr('⚙️ 选择模型','⚙️ Select model'),route('view','config')),
+                       b(tr('🔌 连接测试','🔌 Test model'),route('run','probe'))])
+            kb.append([b(('✅ ' if conf['enabled'] else '⭕ ')+tr('AI 群管总开关','Master switch'),route('toggle','enabled'))])
+            for key,labels in OPTIONS.items():
+                if key=='questions' and not conf['qa'] or key=='daily' and not conf['digest']: continue
+                kb.append([b(('✅ ' if conf[key] else '⭕ ')+tr(*labels),route('toggle',key))])
+            kb += [[b(tr('📖 查看群规','📖 Rules'),route('view','rules')),b(tr('📝 编辑群规','📝 Edit rules'),route('edit','rules'))],
+                   [b(tr('🔍 审核提示词','🔍 Risk keywords'),route('edit','watch')),b(tr('📋 违规记录','📋 Cases'),route('view','cases'))]]
+            if conf['digest']:
+                kb.append([b(tr('📑 立即总结','📑 Summarize now'),route('run','summary')),
+                           b(f"🕘 {conf['digest_hour']:02}:00 {self.bot.store.tz}",route('edit','digest_hour'))])
+            kb.append([{'text':tr('📖 Windows 接入教程','📖 Windows setup'),'url':DOC.replace('ai-guard.html','ollama.html')}])
+        elif tab=='rules' and models:
+            lines += [tr('📖 当前群规 · /rules','📖 Current rules · /rules'),
+                      str(self.bot.store.content_text(cid,'rules_text')),
+                      tr('额外审核词','Extra risk words')+' · '+(', '.join(conf['watch']) or '—')]
+            kb += [[b(tr('📝 编辑群规','📝 Edit rules'),route('edit','rules')),
+                    b(tr('🏠 本地助手','🏠 Assistant'),route('view','assistant'))]]
         elif tab=='config':
             if models:
                 profile=ai.config.profiles.get(conf['profile'])
-                lines += [tr('模型配置：','Profile: ')+conf['profile'],
-                          json.dumps(profile.public(),ensure_ascii=False) if profile else tr('尚未配置模型；本地识别仍可用。','No model configured; local checks remain available.')]
+                lines.append(tr('模型配置：','Profile: ')+conf['profile'])
+                if profile:
+                    lines += [f'💬 {profile.provider} · {profile.model}',
+                              tr('🖼 图片模型：','🖼 Vision: ')+(profile.vision_model or tr('未配置','Off')),
+                              tr('并发上限 ','Concurrency ')+str(profile.concurrency)+' · '+
+                              tr('超时 ','Timeout ')+str(profile.timeout)+'s',
+                              tr('配置共享日额度：','Shared daily cap: ')+str(profile.daily_tokens)+' Tokens']
+                    if not profile.public()['key_configured']:
+                        lines.append(tr('⚠️ 服务器尚未配置模型密钥。','⚠️ Missing provider key on server.'))
+                else:
+                    lines.append(tr('尚未选好模型。可在服务器运行 gg ollama，成功后在下方选 home。','Run gg ollama on your server, then select home below.'))
             else:
                 lines.append(tr('🔒 未授权模型调用，仅本地检测。','🔒 No model access. Local checks only.'))
             lines += [tr('自动处罚阈值：','Auto-action threshold: ')+str(conf['threshold']),
@@ -87,9 +140,13 @@ class GuardUI:
         elif tab=='cases':
             for case in ai.repo.cases(cid,10):
                 lines.append(f"#{case['id']} · {case['label']} {case['confidence']:.2f} · {case['status']} · user {case['user_id']}\n{case['reason'][:160]}\n{case['text'][:100]}")
+                if case['source']=='rule':
+                    if case['status']=='needs_review':
+                        kb.append([b(tr('标记误判','Dismiss')+f" #{case['id']}",route('dismiss',case['id']))])
+                    continue
                 kb.append([b(tr('✅ 确认广告','✅ Confirm ad'),route('ad',case['id'])),
                            b(tr('❌ 误判正常','❌ Mark normal'),route('normal',case['id'])),b(tr('🔓 解除禁言','🔓 Unmute'),route('undo',case['id']))])
-            if not kb: lines.append(tr('暂无记录','No records'))
+            if len(lines)==1: lines.append(tr('暂无记录','No records'))
         elif tab=='memory':
             for memory in ai.repo.memory(cid)[:10]:
                 lines.append(f"#{memory['id']} · {memory['text'][:120]} · {memory['fingerprint'][:12]}")
@@ -120,7 +177,8 @@ class GuardUI:
         while len(self.drafts)>200: self.drafts.popitem(last=False)
         tr=lambda cn,en:self.text(uid,cn,en)
         if op=='configure':
-            labels={'enabled':('广告拦截总开关','Master switch'),'local_enabled':('本地组合与广告记忆','Local rules and memory'),
+            labels={**OPTIONS,'digest_hour':('日报整点','Daily hour'),'watch':('额外审核词','Extra risk words'),
+                    'enabled':('AI 群管总开关','Master switch'),'local_enabled':('本地组合与广告记忆','Local rules and memory'),
                     'semantic_enabled':('AI语义识别','AI semantics'),'images_enabled':('图片与二维码识别','Images and QR'),
                     'profile':('模型配置','Model profile'),'threshold':('自动处罚阈值','Action threshold'),
                     'daily_tokens':('每日Token额度','Daily token cap'),'mute_minutes':('禁言阶梯','Mute ladder'),
@@ -135,8 +193,18 @@ class GuardUI:
                 elif isinstance(value,bool): value=tr('开启','On') if value else tr('关闭','Off')
                 elif isinstance(value,list): value='\n'.join(value) or tr('清空','Clear')
                 lines.append(label+': '+str(value))
-            lines.append(tr('仅影响本模块；其他群和原有规则不变。','Only this module changes; other groups and existing rules stay as configured.'))
+            if data['changes'].get('digest'):
+                lines.append(tr('请先告知群成员。内存保留24小时内最多60条脱敏片段，生成总结时发送给本地模型。','Notify members first. Up to 60 masked excerpts in RAM for 24h, sent to your local model for summaries.'))
+            if any(data['changes'].get(x) for x in ('qa','questions','daily')):
+                lines.append(tr('机器人会在群内发言，仅检测模式下也会发送。','Public messages may be sent even in detect-only mode.'))
+            if 'profile' in data['changes']:
+                lines.append(tr('切换模型会关闭本地助手各项功能并清空摘要素材。','Switching profiles disables assistant features and clears excerpts.'))
+            lines.append(tr('仅影响本群。','Only this group changes.'))
             description='\n'.join(lines)
+        elif op=='set_rules':
+            description=tr('替换全群 /rules 和审核依据，每行一条。','Replace /rules and review criteria. One rule per line.')+'\n'+data['text']
+        elif op=='dismiss_rule':
+            description=tr('仅标记本次群规误判，不加入广告记忆。','Dismiss this finding only. No advertising memory.')+' #'+str(data['id'])
         elif op in ('feedback','unmute'):
             case=self.bot.ai.repo.case(cid,data['case_id'])
             effect=(tr('确认广告并加入记忆；本次不追罚。','Confirm ad and remember it; no retroactive punishment.') if data.get('label')=='ad' else
@@ -160,18 +228,35 @@ class GuardUI:
             action,arg=parts[2:]
             if action=='confirm':
                 draft=self.drafts.pop(uid,None)
-                if (not draft or draft['cid']!=cid or draft['nonce']!=arg or draft['mid']!=mid or draft['expires']<time.monotonic()):
+                if (not draft or draft['cid']!=cid or draft.get('nonce')!=arg or draft['mid']!=mid or draft['expires']<time.monotonic()):
                     raise ValueError('stale_confirmation')
                 self.bot.ai.control(uid,cid,draft['op'],draft['data'],request_id=draft['nonce'])
                 self.bot.answer(qid,self.text(uid,'已保存','Saved'))
-                return self.show(uid,cid,'home',mid)
+                tab='home'
+                changed=draft['data'].get('changes',{})
+                if (draft['op']=='set_rules' or set(changed) & {*FEATURES,'digest_hour','watch'}
+                        or 'profile' in changed and local_model(self.bot.ai.config.profiles.get(changed['profile']))):
+                    tab='assistant' if self.bot.access.models(cid) else 'home'
+                if draft['op']=='dismiss_rule': tab='cases'
+                return self.show(uid,cid,tab,mid)
             self.drafts.pop(uid,None)
             conf=self.bot.ai.repo.config(cid)
+            if (action=='run' or arg in ('assistant','watch','rules','digest_hour',*FEATURES)) and not self.bot.access.models(cid):
+                raise ValueError('model_access_denied')
+            if action=='run':
+                helper=self.bot.ai.assistant
+                if arg=='probe': helper.enqueue(cid,'probe',actor=uid)
+                elif arg=='summary': helper.summary(cid,uid)
+                else: raise ValueError('invalid_action')
+                return self.bot.answer(qid,self.text(uid,'已排队，结果将私聊发送。','Queued. Results will arrive privately.'))
             if action=='view':
-                if arg not in ('home','config','usage','cases','memory','lists'): raise ValueError('invalid_page')
+                if arg not in ('home','config','usage','cases','memory','lists','assistant','rules'): raise ValueError('invalid_page')
                 self.bot.answer(qid); return self.show(uid,cid,arg,mid)
             if action=='edit':
-                hints={'policy':('输入禁言分钟阶梯，英文逗号分隔，例如1440,10080,0。0表示永久。','Enter comma-separated mute minutes, e.g. 1440,10080,0. Zero means permanent.'),
+                hints={'rules':('发送新群规。每行一条，最多30条，每条400字以内，合计最多1500字。','Send one rule per line. Up to 30 lines, 400 characters each, 1500 total.'),
+                       'watch':('发送额外审核触发词，每行一个，最多30个，每个40字。发送 - 清空。','Extra risk keywords, one per line, 30 maximum, 40 characters each. Send - to clear.'),
+                       'digest_hour':('发送日报整点 0 到 23。时区 ','Send a daily hour 0 to 23. Time zone '),
+                       'policy':('输入禁言分钟阶梯，英文逗号分隔，例如1440,10080,0。0表示永久。','Enter comma-separated mute minutes, e.g. 1440,10080,0. Zero means permanent.'),
                        'threshold':('输入自动处罚阈值0.80–1.00。','Enter automatic action threshold 0.80–1.00.'),
                        'budget':('输入每日Token上限，0为不调用AI。','Enter daily token cap; 0 disables AI calls.'),
                        'patterns':('每行一条安全正则；不支持分组、回溯或无限量词。发送“-”清空。','One safe pattern per line; no groups, backreferences or unbounded repetition. Send - to clear.'),
@@ -180,10 +265,20 @@ class GuardUI:
                        'domain_white':('发送一个允许的域名。','Send one allowed domain.'),'domain_black':('发送一个疑似广告域名。','Send one suspicious advertising domain.')}
                 if arg not in hints: raise ValueError('invalid_form')
                 self.drafts[uid]={'cid':cid,'form':arg,'expires':time.monotonic()+600,'revision':conf['revision']}
-                self.bot.answer(qid); return self.bot.send(uid,self.text(uid,*hints[arg])+'\n/cancel')
+                if arg=='rules': self.drafts[uid]['before']=self.bot.store.settings(cid)['rules_text']
+                while len(self.drafts)>200: self.drafts.popitem(last=False)
+                suffix=str(self.bot.store.tz) if arg=='digest_hour' else ''
+                self.bot.answer(qid); return self.bot.send(uid,self.text(uid,*hints[arg])+suffix+'\n/cancel')
+            if action=='dismiss':
+                case=self.bot.ai.repo.case(cid,int(arg))
+                if not case or case['source']!='rule': raise ValueError('stale_case')
+                self.bot.answer(qid)
+                return self.preview(uid,cid,'dismiss_rule',{'id':case['id'],'version':case['version']},mid)
+            if action=='toggle' and arg in FEATURES and not conf[arg] and not local_model(self.bot.ai.config.profiles.get(conf['profile'])):
+                raise ValueError('local_model_required')
             self.bot.answer(qid)
             if action=='toggle':
-                if arg not in ('enabled','local_enabled','semantic_enabled','images_enabled'): raise ValueError('invalid_toggle')
+                if arg not in ('enabled','local_enabled','semantic_enabled','images_enabled',*FEATURES): raise ValueError('invalid_toggle')
                 return self.preview(uid,cid,'configure',{'changes':{arg:not conf[arg]},'revision':conf['revision']},mid)
             if action=='mode':
                 if arg not in ('observe','enforce'): raise ValueError('invalid_mode')
@@ -206,6 +301,11 @@ class GuardUI:
     def error(self,uid,exc):
         code=safe_error(exc)
         messages={'stale_confirmation':('确认已失效，请重新打开页面。','Confirmation expired; reopen the page.'),
+                  'local_model_required':('请先在模型与策略选择本地 Ollama。','Select a local Ollama profile in Models and policy.'),
+                  'no_samples':('至少需要3条可用消息，请先开启总结采样。','Enable excerpts and wait for at least three messages.'),
+                  'queue_full':('任务已提交或队列已满。','Already queued or queue full.'),
+                  'please_wait':('请稍后再试。','Try again shortly.'),
+                  'feature_disabled':('请先开启总开关和对应功能。','Enable the master switch and feature first.'),
                   'model_access_denied':('请先让机器人所有者授权模型调用。','Ask the bot owner to grant model access first.'),
                   'stale_settings':('设置已变化，请重新预览。','Settings changed; preview again.'),
                   'missing_permissions':('需要超级群，以及机器人删除消息和限制成员权限。','Requires a supergroup and bot delete/restrict permissions.'),
@@ -227,6 +327,11 @@ class GuardUI:
         try:
             if draft['expires']<time.monotonic() or not self.bot.is_admin(cid,uid): raise ValueError('stale_form')
             form=draft['form']; op='configure'
+            if form=='rules':
+                if not text or len(text)>1500 or len(text.splitlines())>30 or any(len(s)>400 for s in text.splitlines()) or SECRET.search(text):
+                    raise ValueError('invalid_policy')
+                self.preview(uid,cid,'set_rules',{'before':draft['before'],'text':text},None)
+                return True
             if form=='test':
                 result=self.bot.ai.control(uid,cid,'analyze',{'text':text})
                 local=result['data']['local']
@@ -237,6 +342,8 @@ class GuardUI:
                 op='list'; data={'kind':form,'value':text}
             else:
                 if form=='policy': changes={'mute_minutes':[int(x.strip()) for x in text.split(',')]}
+                elif form=='watch': changes={'watch':[] if text=='-' else list(dict.fromkeys(x.strip() for x in text.splitlines() if x.strip()))}
+                elif form=='digest_hour': changes={'digest_hour':int(text)}
                 elif form=='threshold': changes={'threshold':float(text)}
                 elif form=='budget': changes={'daily_tokens':int(text)}
                 else: changes={'local_patterns':[] if text=='-' else text.splitlines()}

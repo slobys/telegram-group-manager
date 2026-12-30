@@ -187,6 +187,33 @@ root install -m 755 -- 'source with spaces' 'destination with spaces'
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(str(self.project / "scripts/server-manager.sh"), result.stdout)
 
+    def test_ollama_test_before_save_no_secret_no_restart_on_failure(self):
+        self.provision_env()
+        env = self.project / ".env"
+        original = env.read_bytes()
+        self.fake_bin("tailscale", "#!/usr/bin/env bash\n[[ $1 == whois && $2 == 100.90.2.[34] ]]\n")
+        for value in ("127.0.0.1","example.org","100.90.2.3 bad,name","100.90.2.5"):
+            result = self.run_source("ollama_action " + value + " ''")
+            self.assertNotEqual(result.returncode, 0)
+        result = self.run_source("dc() { return 1; }\nollama_action 100.90.2.3 ''")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(env.read_bytes(), original)
+        result = self.run_source("ollama_action 100.90.2.3 ''")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("GROUPGUARD_OLLAMA=100.90.2.3,qwen3.5:9b-q8_0", env.read_text())
+        self.assertIn(self.token, env.read_text())
+        self.assertNotIn(self.token, result.stdout + result.stderr)
+        history=self.log.read_text()
+        self.assertLess(history.index("exec -T groupbot python -m app.ai_guard.ollama"),history.index("up -d"))
+        self.assertEqual(self.run_source("ollama_action test ''").returncode,0)
+        self.assertEqual(sum(line.startswith("docker compose up -d") for line in self.log.read_text().splitlines()),1, self.log.read_text())
+        saved=env.read_bytes()
+        result = self.run_source("dc() { [[ $1 == exec ]]; }\nollama_action 100.90.2.4 ''")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(env.read_bytes(), saved)
+        self.assertEqual(self.run_source("ollama_action off ''").returncode,0)
+        self.assertIn("GROUPGUARD_OLLAMA=",env.read_text().splitlines())
+
     def test_owner_lookup_does_not_change_owner_or_restart_service(self):
         self.provision_env()
         env_file = self.project / ".env"

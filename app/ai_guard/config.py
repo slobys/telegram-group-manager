@@ -33,7 +33,7 @@ class Profile:
         return hashlib.sha256(json.dumps(self.__dict__, sort_keys=True).encode()).hexdigest()[:20]
 
     def public(self):
-        return {**{k: v for k, v in self.__dict__.items() if k != "key_env"},
+        return {**{k: v for k, v in self.__dict__.items() if k not in ("key_env","base_url")},
                 'key_configured':self.provider=='ollama' or bool(self.key)}
 
     def check_destination(self):
@@ -58,7 +58,15 @@ class AIConfig:
 
     @classmethod
     def load(cls, path=None):
-        path = path if path is not None else os.getenv("GROUPGUARD_AI_CONFIG", "")
+        if path is None:
+            config=cls.load(os.getenv("GROUPGUARD_AI_CONFIG",""))
+            spec=os.getenv("GROUPGUARD_OLLAMA","")
+            if spec and "home" not in config.profiles and not config.error:
+                try:
+                    config.profiles["home"]=home_profile(spec)
+                except ValueError:
+                    pass  # An invalid shortcut must never disable existing profiles.
+            return config
         if not path:
             return cls()
         try:
@@ -96,3 +104,15 @@ class AIConfig:
         except (OSError, ValueError, TypeError, KeyError):
             # Never include source JSON, path, key value or parser exception.
             return cls(error="ai_configuration_unavailable")
+
+
+def home_profile(spec):
+    """The server shortcut accepts a Tailscale IPv4 peer, never a public endpoint."""
+    host, model, *flags = spec.split(",")
+    if (ipaddress.ip_address(host) not in ipaddress.ip_network("100.64.0.0/10")
+            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,119}", model)
+            or "cloud" in model.lower() or flags not in ([],["vision"])):
+        raise ValueError("invalid_home_model")
+    return Profile("home", "ollama", f"http://{host}:11435", model,
+                   vision_model=model if flags else "", allow_private=True, concurrency=1, timeout=60, output_tokens=512,
+                   daily_tokens=500000)

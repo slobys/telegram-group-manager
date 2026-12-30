@@ -196,6 +196,7 @@ class Access:
                 self._reject(cid, "该群已被停用。", policy["auto_leave"])
 
     def _invalidate_ai(self, cid):
+        self.bot.ai.assistant.forget(cid)
         self.db.execute("DELETE FROM ai_seen WHERE chat_id=?", (cid,))
         self.db.execute("UPDATE ai_settings SET revision=revision+1 WHERE chat_id=?", (cid,))
         self.db.execute(

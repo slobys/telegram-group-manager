@@ -54,6 +54,7 @@ features:
 | --- | --- |
 | 第一次部署并加入群组 | [快速开始](guide/getting-started.md) |
 | 看懂每项功能的作用、参数和开关关系 | [全部功能作用与用法](guide/features.md) |
+| 想用家里的电脑审核广告、回答群友问题或总结讨论 | [Windows 接入 Ollama 本地助手](moderation/ollama.md) |
 | 只开智能反垃圾，想知道能拦截哪些消息 | [开关搭配与消息示例](moderation/anti-spam.md#只开启智能反垃圾其他都关闭能做什么) |
 | 更新后找不到新功能，或不知道词库怎么开启 | [启用分类词库](moderation/word-packs.md) |
 | 广告用两字词、同音字、拼音混写或缩写绕过规则 | [中文变体识别](moderation/variants.md) |

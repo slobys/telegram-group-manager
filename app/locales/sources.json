@@ -425,12 +425,12 @@
   ],
   "违禁词": [
     "app/admin_ui.py:199",
-    "app/service.py:1719",
-    "app/service.py:1725",
+    "app/service.py:1721",
+    "app/service.py:1727",
     "app/service.py:1443",
-    "app/service.py:1784",
-    "app/service.py:1810",
-    "app/service.py:1806",
+    "app/service.py:1786",
+    "app/service.py:1812",
+    "app/service.py:1808",
     "app/moderation.py:324"
   ],
   "\n不包含图片、隐藏实体、频率或成员身份检查。": [
@@ -1698,8 +1698,8 @@
     "app/flood_ui.py:293",
     "app/service.py:1541",
     "app/service.py:1443",
-    "app/service.py:1813",
-    "app/service.py:1806"
+    "app/service.py:1815",
+    "app/service.py:1808"
   ],
   "🚪 踢出": [
     "app/flood_ui.py:653"
@@ -2377,7 +2377,7 @@
     "app/service.py:1449"
   ],
   "外部频道发言": [
-    "app/service.py:1664"
+    "app/service.py:1666"
   ],
   "暂未发现你有权管理的群组。\n请先将机器人加入群、授予管理权限，并在群里发送 /panel。": [
     "app/service.py:378"
@@ -2529,9 +2529,9 @@
     "app/service.py:1397"
   ],
   "OCR违禁词": [
-    "app/service.py:1957",
-    "app/service.py:1947",
-    "app/service.py:1953"
+    "app/service.py:1959",
+    "app/service.py:1949",
+    "app/service.py:1955"
   ],
   "无法读取管理员名单（跳过本次自动过滤）: %s": [
     "app/service.py:273"
@@ -2560,7 +2560,7 @@
   ],
   "🆔 你的 Telegram 数字ID：{p0}": [
     "app/service.py:860",
-    "app/service.py:1978"
+    "app/service.py:1980"
   ],
   "转账按钮格式不正确": [
     "app/service.py:897"
@@ -2616,19 +2616,19 @@
     "app/service.py:1479"
   ],
   "自动删除外部频道发言": [
-    "app/service.py:1674"
+    "app/service.py:1676"
   ],
   "自动删除（{p0}）": [
-    "app/service.py:1782"
+    "app/service.py:1784"
   ],
   "🔎 OCR待审核 消息 {p0}：命中 {p1} / 可信度 {p2:.0f}": [
-    "app/service.py:1949"
+    "app/service.py:1951"
   ],
   "🔎 OCR自动删除消息 {p0}：命中 {p1} / 可信度 {p2:.0f}": [
-    "app/service.py:1963"
+    "app/service.py:1965"
   ],
   "🆔 频道 ID：{p0}": [
-    "app/service.py:1998"
+    "app/service.py:2000"
   ],
   "⚙️ 返回群组设置": [
     "app/service.py:434"
@@ -2749,11 +2749,11 @@
     "app/service.py:1420"
   ],
   "重复图片刷屏": [
-    "app/service.py:1778",
+    "app/service.py:1780",
     "app/moderation.py:310"
   ],
   "{p0}违规，禁言 {p1} 分钟": [
-    "app/service.py:1806"
+    "app/service.py:1808"
   ],
   "💭 触发条数": [
     "app/service.py:509",
@@ -3976,7 +3976,7 @@
     "app/ocr.py:30"
   ],
   "AI 广告识别": [
-    "app/ai_guard/engine.py:20"
+    "app/ai_guard/engine.py:22"
   ],
   "刷单返佣与任务骗局": [
     "app/wordlists/curated.json:task_scam:name"

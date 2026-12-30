@@ -1624,7 +1624,9 @@ class GroupBot:
             self.cross_guard.mark_processed(cid, mid, handled=by_ai)
             if self.ocr.available:
                 self._invalidate_ocr(cid, mid)
-        if not by_ai and self.ai.repo.config(cid)["enabled"]:
+        if by_ai:
+            self.ai.assistant.forget(cid, ids)
+        elif self.ai.repo.config(cid)["enabled"]:
             self.ai.removed(cid, ids)
 
     def _flood_action(self, cid, uid, mid, settings, *, is_edit=False):
