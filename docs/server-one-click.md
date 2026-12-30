@@ -112,7 +112,7 @@ gg
 | 6 | 启动 / 停止 / 重启服务 |
 | 7 | 卸载，默认保留数据 |
 | 8 | 服务器迁移：A导出加密包，B备份并导入 |
-| A | [接入 Windows 上的 Ollama](moderation/ollama.md)，也可用 `gg ollama`，测试用 `gg ollama test`，停用用 `gg ollama off` |
+| A | [接入 Windows 上的 Ollama](moderation/ollama.md)，用 `gg ollama pair` 配对，双击 [Windows 连接工具](https://slobys.github.io/telegram-group-manager/GroupGuard-Link.cmd) 后用 `gg ollama ssh` 启用。运行 `gg ollama` 切换线路、测速或停用 |
 | 0 | 退出 |
 
 OCR、只读网页看板、手动备份从主菜单移除，命令入口保留；更新前仍自动备份。第2项和 `gg update` 均执行 `bash 安装目录/scripts/server-manager.sh update`，不会仅重启旧容器。

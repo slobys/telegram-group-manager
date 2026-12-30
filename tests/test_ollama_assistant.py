@@ -398,12 +398,16 @@ class OllamaProtocolTests(unittest.TestCase):
             "prompt_eval_count": 40,
             "eval_count": 5,
         }
-        with patch.object(
-            providers, "post_json", side_effect=[{"capabilities": ["completion"]}, result]
-        ) as post:
+        with (
+            patch("app.ai_guard.transport.latency", return_value="TCP 50 ms"),
+            patch.object(
+                providers, "post_json", side_effect=[{"capabilities": ["completion"]}, result]
+            ) as post,
+        ):
             value, usage = ollama.run(profile, "probe", {})
             self.assertEqual(45, usage["total"])
             self.assertEqual("OK", value["text"])
+            self.assertIn("TCP 50 ms", value["timing"])
             body = post.call_args.args[-1]
             self.assertFalse(body["think"] or body["stream"])
             self.assertNotIn("tools", body)

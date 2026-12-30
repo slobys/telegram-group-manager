@@ -20,8 +20,14 @@ LATENCY_DEBUG=0
 # Optional AI moderation: model/management profiles in the persistent data volume.
 # Leave empty to keep third-party AI and management HTTP disabled.
 GROUPGUARD_AI_CONFIG=
-# Optional private Ollama shortcut, managed by gg ollama. Tailscale IPv4,model
+# Optional server-only Ollama routes. Configure and test with gg ollama.
+# Empty GROUPGUARD_OLLAMA disables every shortcut. Do not put credentials in URLs.
 GROUPGUARD_OLLAMA=
+GROUPGUARD_OLLAMA_SSH=
+GROUPGUARD_OLLAMA_TAILSCALE=
+GROUPGUARD_OLLAMA_WG=
+GROUPGUARD_OLLAMA_HTTPS=
+GROUPGUARD_OLLAMA_KEY=
 GROUPGUARD_AI_KEY=
 GROUPGUARD_AI_GEMINI_KEY=
 GROUPGUARD_AI_DEEPSEEK_KEY=

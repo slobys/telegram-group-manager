@@ -214,6 +214,28 @@ root install -m 755 -- 'source with spaces' 'destination with spaces'
         self.assertEqual(self.run_source("ollama_action off ''").returncode,0)
         self.assertIn("GROUPGUARD_OLLAMA=",env.read_text().splitlines())
 
+    def test_ollama_routes_switch_without_exposing_https_key(self):
+        self.provision_env()
+        env=self.project/".env"
+        key="demo_private_key_"+"X"*32
+        result=self.run_source(f"tty_secret() {{ REPLY={key}; }}\nollama_action https://model.example m")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertNotIn(key,result.stdout+result.stderr+self.log.read_text())
+        self.assertIn("GROUPGUARD_OLLAMA_KEY="+key,env.read_text())
+        result=self.run_source("ollama_action ssh qwen")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("GROUPGUARD_OLLAMA=ssh,qwen",env.read_text())
+        self.assertIn("GROUPGUARD_OLLAMA_HTTPS=https://model.example,m",env.read_text())
+        self.assertEqual(self.run_source("ollama_action use https").returncode,0)
+        self.assertIn("GROUPGUARD_OLLAMA=https://model.example,m",env.read_text())
+        self.assertEqual(self.run_source("ollama_action off ''").returncode,0)
+        self.assertEqual(self.run_source("ollama_action use ssh").returncode,0)
+        before=env.read_bytes()
+        self.assertNotEqual(self.run_source("ip() { echo 'dev eth0'; }\nollama_action wg:10.1.1.2 m").returncode,0)
+        self.assertEqual(env.read_bytes(),before)
+        self.assertIn(self.token,env.read_text())
+        self.assertNotIn(key,self.log.read_text())
+
     def test_owner_lookup_does_not_change_owner_or_restart_service(self):
         self.provision_env()
         env_file = self.project / ".env"

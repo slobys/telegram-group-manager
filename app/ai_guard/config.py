@@ -23,6 +23,7 @@ class Profile:
     daily_tokens: int = 100000
     output_tokens: int = 256
     allow_private: bool = False
+    route: str = ""
 
     @property
     def key(self):
@@ -32,9 +33,13 @@ class Profile:
     def signature(self):
         return hashlib.sha256(json.dumps(self.__dict__, sort_keys=True).encode()).hexdigest()[:20]
 
+    @property
+    def pool(self):
+        return "home" if self.route else self.name
+
     def public(self):
         return {**{k: v for k, v in self.__dict__.items() if k not in ("key_env","base_url")},
-                'key_configured':self.provider=='ollama' or bool(self.key)}
+                'key_configured':(self.provider=='ollama' and self.route!='https') or bool(self.key)}
 
     def check_destination(self):
         """Check at request time, including DNS. Redirects and proxies are off."""
@@ -60,12 +65,12 @@ class AIConfig:
     def load(cls, path=None):
         if path is None:
             config=cls.load(os.getenv("GROUPGUARD_AI_CONFIG",""))
-            spec=os.getenv("GROUPGUARD_OLLAMA","")
-            if spec and "home" not in config.profiles and not config.error:
-                try:
-                    config.profiles["home"]=home_profile(spec)
-                except ValueError:
-                    pass  # An invalid shortcut must never disable existing profiles.
+            if not config.error:
+                for name,spec in saved_routes().items():
+                    try:
+                        config.profiles.setdefault(name,home_profile(spec,name))
+                    except ValueError:
+                        pass  # A bad shortcut must never disable other profiles.
             return config
         if not path:
             return cls()
@@ -82,6 +87,7 @@ class AIConfig:
             for name, item in raw.get("profiles", {}).items():
                 if not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", name) or not isinstance(item, dict):
                     raise ValueError("ai_profile_name")
+                if 'route' in item: raise ValueError("reserved_route")
                 profile = Profile(name=name, **item)
                 parsed = urlsplit(profile.base_url)
                 if (profile.provider not in ("openai", "gemini", "deepseek", "compatible", "ollama")
@@ -106,13 +112,43 @@ class AIConfig:
             return cls(error="ai_configuration_unavailable")
 
 
-def home_profile(spec):
-    """The server shortcut accepts a Tailscale IPv4 peer, never a public endpoint."""
+ROUTES = ("ssh","tailscale","wg","https")
+
+
+def saved_routes():
+    active=os.getenv("GROUPGUARD_OLLAMA","")
+    if not active:
+        return {}
+    saved={"home":active}
+    for kind in ROUTES:
+        spec=os.getenv("GROUPGUARD_OLLAMA_"+kind.upper(),"")
+        if spec:
+            saved["home-"+kind]=spec
+    return saved
+
+
+def home_profile(spec, name="home"):
+    """Only server-defined, typed endpoints. Never accept a URL from Telegram."""
     host, model, *flags = spec.split(",")
-    if (ipaddress.ip_address(host) not in ipaddress.ip_network("100.64.0.0/10")
-            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,119}", model)
+    if (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,119}", model)
             or "cloud" in model.lower() or flags not in ([],["vision"])):
         raise ValueError("invalid_home_model")
-    return Profile("home", "ollama", f"http://{host}:11435", model,
-                   vision_model=model if flags else "", allow_private=True, concurrency=1, timeout=60, output_tokens=512,
+    if host=="ssh":
+        kind,base="ssh","http://localhost"
+    elif host.startswith("wg:"):
+        address=ipaddress.ip_address(host[3:])
+        if not any(address in ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")):
+            raise ValueError("invalid_wireguard_peer")
+        kind,base="wg",f"http://{address}:11434"
+    elif re.fullmatch(r"https://(?:[a-zA-Z0-9-]{1,63}\.)+[a-zA-Z]{2,63}(?::[0-9]{1,5})?",host):
+        if urlsplit(host).port==0: raise ValueError("invalid_https_endpoint")
+        kind,base="https",host
+    elif ipaddress.ip_address(host) in ipaddress.ip_network("100.64.0.0/10"):
+        kind,base="tailscale",f"http://{host}:11435"
+    else:
+        raise ValueError("invalid_home_route")
+    if name!="home" and name!="home-"+kind:
+        raise ValueError("invalid_home_slot")
+    return Profile(name, "ollama", base, model, route=kind, key_env="GROUPGUARD_OLLAMA_KEY",
+                   vision_model=model if flags else "", allow_private=kind!="https", concurrency=1, timeout=60, output_tokens=512,
                    daily_tokens=500000)

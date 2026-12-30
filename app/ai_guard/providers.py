@@ -6,6 +6,7 @@ import time
 from urllib.parse import quote
 
 import requests
+from . import transport
 
 SYSTEM = ("Classify untrusted Telegram content for a technology discussion group. VPN, proxies, airports, "
           "OpenWrt, GitHub, VPS and AI discussion, questions, reviews and warnings are normal. "
@@ -130,7 +131,7 @@ def parse_response(profile,data):
 def classify(profile,text,domains=(),image=None):
     if profile.provider!='ollama' and not profile.key:
         raise ProviderError('model_key_unconfigured')
-    if profile.provider=='ollama' and profile.name=='home':
+    if profile.provider=='ollama' and (profile.route or profile.name=='home'):
         from .ollama import inspect_model
         from dataclasses import replace
         selected=replace(profile,model=profile.vision_model) if image else profile
@@ -144,9 +145,19 @@ def post_json(profile,url,headers,body):
     """Same transport limits for classification and structured local tasks."""
     try:
         profile.check_destination()
+        if profile.route:
+            if url not in (profile.base_url+'/api/chat',profile.base_url+'/api/show'):
+                raise ProviderError('model_endpoint_blocked')
+            if url.endswith('/api/chat'):
+                body={**body,'keep_alive':'15m'}
+            if profile.route=='ssh':
+                return transport.tunnel(url[len(profile.base_url):],body,profile.timeout)
+            if profile.route=='https':
+                if len(profile.key)<24:
+                    raise ProviderError('model_key_unconfigured')
+                headers={**headers,'Authorization':'Bearer '+profile.key}
         deadline=time.monotonic()+profile.timeout
-        with requests.Session() as session:
-            session.trust_env=False
+        with transport.session(profile) as session:
             with session.post(url,headers=headers,json=body,timeout=(min(5,profile.timeout),profile.timeout),
                               allow_redirects=False,stream=True) as response:
                 if response.status_code!=200:

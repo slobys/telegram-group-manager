@@ -166,11 +166,11 @@ class Repository:
             if self.db.execute("SELECT 1 FROM ai_requests WHERE id=?", (request_id,)).fetchone():
                 return False
             group_used=self.db.execute("SELECT COALESCE(SUM(charged),0) FROM ai_requests WHERE chat_id=? AND day=?", (cid,day)).fetchone()[0]
-            global_used=self.db.execute("SELECT COALESCE(SUM(charged),0) FROM ai_requests WHERE profile=? AND day=?", (profile.name,day)).fetchone()[0]
+            global_used=self.db.execute("SELECT COALESCE(SUM(charged),0) FROM ai_requests WHERE profile=? AND day=?", (profile.pool,day)).fetchone()[0]
             if group_used+amount>group_cap or global_used+amount>profile.daily_tokens:
                 return False
             self.db.execute("INSERT INTO ai_requests(id,chat_id,profile,day,reserved,charged,status,created_at) VALUES(?,?,?,?,?,?,'pending',?)",
-                            (request_id,cid,profile.name,day,amount,amount,now))
+                            (request_id,cid,profile.pool,day,amount,amount,now))
         return True
 
     def settle(self, request_id, usage=None, error=False, cancelled=False):

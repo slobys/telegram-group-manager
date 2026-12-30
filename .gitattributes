@@ -1,5 +1,6 @@
 # Deployment scripts must remain executable by Bash after a Windows checkout.
 *.sh text eol=lf
+*.cmd text eol=crlf
 config.sample text eol=lf
 # Preserve upstream bytes so source hashes stay reproducible on every platform.
 app/wordlists/public_*.txt -text -whitespace

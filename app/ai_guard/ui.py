@@ -12,6 +12,14 @@ from ..i18n import render, msg
 from .management import safe_error
 from .assistant import FEATURES, FAILURES
 from .ollama import local as local_model, SECRET
+from .config import ROUTES
+
+ROUTE_LABELS={
+    'ssh':('🔐 SSH 反向隧道','🔐 SSH reverse tunnel'),
+    'tailscale':('Tailscale','Tailscale'),
+    'wg':('WireGuard','WireGuard'),
+    'https':('HTTPS 认证','HTTPS + Bearer'),
+}
 
 OPTIONS={
     'qa':('💬 指定问答','💬 Ask the bot'),
@@ -50,6 +58,10 @@ class GuardUI:
         tr=lambda cn,en:self.text(uid,cn,en)
         kb=[]; lines=[tr('🧠 AI 智能群管','🧠 AI group moderation')]
         route=lambda action,arg:f'ag:{cid}:{action}:{arg}'
+        profile=ai.config.profiles.get(conf['profile']) if models else None
+        def route_name(p):
+            if not p or not p.route: return tr('未选快捷线路','No quick route')
+            return (tr('默认 · ','Default · ') if p.name=='home' else '')+tr(*ROUTE_LABELS[p.route])
         if tab=='home':
             if not models:
                 lines.append(tr('🔒 本群仅可本地检测。调用模型需机器人所有者在授权管理中放行。',
@@ -73,6 +85,8 @@ class GuardUI:
             profile=ai.config.profiles.get(conf['profile'])
             lines.append(tr('🏠 本地助手 · ','🏠 Local assistant · ')+
                          (profile.model if local_model(profile) else tr('请选择 Ollama 配置','Select an Ollama profile')))
+            if profile and profile.route:
+                lines.append(tr('当前线路 · ','Route · ')+route_name(profile))
             lines.append((tr('总开关已开启','Master switch on') if conf['enabled'] else tr('总开关已关闭，功能暂停','Master switch off. Services paused.'))+
                          ' · '+str(len(helper.sample(cid)))+tr(' 条摘要素材',' excerpts'))
             activity=helper.activity.get(cid)
@@ -82,8 +96,9 @@ class GuardUI:
             lines += [tr('群内发送 /ask 问题 或 @机器人。主动答疑还会回答部分带问号的提问。','Use /ask or mention the bot. Auto-answer also matches selected questions.'),
                       tr('群规审核只记录疑点，不自动处罚。按行编号，结合风险词触发。','Review uses numbered rules and risk words. No automatic penalties.'),
                       tr('总结只在内存中保留最近24小时最多60段。立即总结仅发给你，日报发到群里。仅检测模式不阻止问答和日报。','Up to 60 excerpts in memory for 24h. Manual summaries are private. Daily posts and answers are public even in detect-only mode.')]
-            kb.append([b(tr('⚙️ 选择模型','⚙️ Select model'),route('view','config')),
-                       b(tr('🔌 连接测试','🔌 Test model'),route('run','probe'))])
+            kb.append([b(tr('🔀 连接线路','🔀 Connections'),route('view','routes')),
+                       b(tr('🔌 连接测试与预热','🔌 Test and warm up'),route('run','probe'))])
+            kb.append([b(tr('⚙️ 模型与策略','⚙️ Models and policy'),route('view','config'))])
             kb.append([b(('✅ ' if conf['enabled'] else '⭕ ')+tr('AI 群管总开关','Master switch'),route('toggle','enabled'))])
             for key,labels in OPTIONS.items():
                 if key=='questions' and not conf['qa'] or key=='daily' and not conf['digest']: continue
@@ -94,6 +109,26 @@ class GuardUI:
                 kb.append([b(tr('📑 立即总结','📑 Summarize now'),route('run','summary')),
                            b(f"🕘 {conf['digest_hour']:02}:00 {self.bot.store.tz}",route('edit','digest_hour'))])
             kb.append([{'text':tr('📖 Windows 接入教程','📖 Windows setup'),'url':DOC.replace('ai-guard.html','ollama.html')}])
+        elif tab=='routes' and models:
+            lines.append(tr('🔀 本群线路 · ','🔀 Group route · ')+route_name(profile))
+            lines.append(tr('home 跟随服务器默认线路。固定线路只影响本群。故障时继续本地过滤，不自动改投其他线路。',
+                            'home follows the server default. Pin a route for this group. Outages use local checks only.'))
+            for name in ('home',*('home-'+k for k in ROUTES)):
+                candidate=ai.config.profiles.get(name)
+                if not candidate or not candidate.route: continue
+                kb.append([b(('✅ ' if name==conf['profile'] else '')+route_name(candidate)+' · '+candidate.model[:32],
+                             route('profile',self.choice(uid,cid,name)))])
+            lines.append(tr('缺少线路时请在服务器运行 gg ollama。测速只用测试数据。SSH RTT 是隧道往返，TCP 是连接耗时，接口包含模型查询。',
+                            'Add routes with gg ollama. Synthetic tests show tunnel RTT or TCP connect time plus the model lookup.'))
+            if cid in ai.assistant.probes:
+                stamp,last=ai.assistant.probes[cid]
+                lines.append(tr('最近测速 ','Last test ')+datetime.fromtimestamp(stamp,self.bot.store.tz).strftime('%m-%d %H:%M')+'\n'+last)
+            if local_model(profile):
+                kb.append([b(tr('⏱ 线路测速与模型预热','⏱ Test and warm up'),route('run','probe'))])
+                if ai.cooldown.get(profile.name,0)>time.monotonic():
+                    lines.append(tr('⚠️ 近期请求失败，暂停自动调用。可重新测速。','⚠️ Recent failure. Automatic calls paused. Try testing again.'))
+            kb += [[{'text':tr('📖 线路与配对教程','📖 Connection guide'),'url':DOC.replace('ai-guard.html','ollama.html')}],
+                   [b(tr('🏠 返回本地助手','🏠 Back to assistant'),route('view','assistant'))]]
         elif tab=='rules' and models:
             lines += [tr('📖 当前群规 · /rules','📖 Current rules · /rules'),
                       str(self.bot.store.content_text(cid,'rules_text')),
@@ -198,7 +233,8 @@ class GuardUI:
             if any(data['changes'].get(x) for x in ('qa','questions','daily')):
                 lines.append(tr('机器人会在群内发言，仅检测模式下也会发送。','Public messages may be sent even in detect-only mode.'))
             if 'profile' in data['changes']:
-                lines.append(tr('切换模型会关闭本地助手各项功能并清空摘要素材。','Switching profiles disables assistant features and clears excerpts.'))
+                lines.append(tr('切换配置会清空摘要素材。快捷线路间切换保留助手开关，随后请测试连接。切换其他模型会关闭助手功能。',
+                                'Switching clears excerpts. Quick routes keep assistant switches. Test after switching. Other profile changes turn features off.'))
             lines.append(tr('仅影响本群。','Only this group changes.'))
             description='\n'.join(lines)
         elif op=='set_rules':
@@ -241,7 +277,7 @@ class GuardUI:
                 return self.show(uid,cid,tab,mid)
             self.drafts.pop(uid,None)
             conf=self.bot.ai.repo.config(cid)
-            if (action=='run' or arg in ('assistant','watch','rules','digest_hour',*FEATURES)) and not self.bot.access.models(cid):
+            if (action=='run' or arg in ('assistant','routes','watch','rules','digest_hour',*FEATURES)) and not self.bot.access.models(cid):
                 raise ValueError('model_access_denied')
             if action=='run':
                 helper=self.bot.ai.assistant
@@ -250,7 +286,7 @@ class GuardUI:
                 else: raise ValueError('invalid_action')
                 return self.bot.answer(qid,self.text(uid,'已排队，结果将私聊发送。','Queued. Results will arrive privately.'))
             if action=='view':
-                if arg not in ('home','config','usage','cases','memory','lists','assistant','rules'): raise ValueError('invalid_page')
+                if arg not in ('home','config','usage','cases','memory','lists','assistant','routes','rules'): raise ValueError('invalid_page')
                 self.bot.answer(qid); return self.show(uid,cid,arg,mid)
             if action=='edit':
                 hints={'rules':('发送新群规。每行一条，最多30条，每条400字以内，合计最多1500字。','Send one rule per line. Up to 30 lines, 400 characters each, 1500 total.'),

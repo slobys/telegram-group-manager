@@ -439,7 +439,7 @@ class Controller:
             self.repo.prune(); self.last_prune=time.monotonic()
 
     def _slots(self,profile):
-        return sum(f['kind'] in ('model','assistant') and f['profile'].name==profile.name
+        return sum(f['kind'] in ('model','assistant') and f['profile'].pool==profile.pool
                    for f in self.flights.values()) < profile.concurrency
 
     def _verdict(self,item,verdict,source):
@@ -639,11 +639,17 @@ class Controller:
                 if not ollama.local(self.config.profiles.get(changes.get('profile',current['profile']))):
                     raise ValueError('local_model_required')
             if 'profile' in changes and changes['profile']!=current['profile']:
-                changes={**{k:False for k in FEATURES},**changes}
+                old=self.config.profiles.get(current['profile'])
+                new=self.config.profiles.get(changes['profile'])
+                if not (old and old.route and new and new.route):
+                    changes={**{k:False for k in FEATURES},**changes}
             if changes.get('images_enabled') is True and not all(images.capabilities().values()): raise ValueError('image_tools_unavailable')
             if changes.get('observe_only') is False and (not self.bot.is_supergroup(cid) or not self.bot.bot_can(cid,'can_delete_messages') or not self.bot.bot_can(cid,'can_restrict_members')):
                 raise ValueError('missing_permissions')
             result=self.repo.configure(cid,changes,expected=data.get('revision'))
+            if result['profile']!=current['profile']:
+                self.assistant.activity.pop(cid,None)
+                self.assistant.probes.pop(cid,None)
             if not result['enabled'] or not result['digest'] or result['profile']!=current['profile']:
                 self.assistant.forget(cid)
         elif op=='set_rules':

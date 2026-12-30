@@ -41,7 +41,15 @@ def inspect(data, *, poster=False, ocr_enabled=True):
                         bits=(bits<<1)|int(gray[row*9+col]>gray[row*9+col+1])
                 preview=image.copy()
                 preview.thumbnail((512,512))
-                output=io.BytesIO(); preview.save(output,format='JPEG',quality=80)
+                # Keep OCR and local template features at their existing resolution.
+                # Bound only the sanitized upload, especially for noisy photos.
+                for quality in (80,68,55):
+                    output=io.BytesIO()
+                    preview.save(output,format='JPEG',quality=quality,optimize=True)
+                    if output.tell()<=96*1024:
+                        break
+                    if quality==68:
+                        preview.thumbnail((384,384))
     except (OSError,ValueError,Image.DecompressionBombWarning,Image.DecompressionBombError):
         raise ValueError('invalid_image') from None
     qr=[]

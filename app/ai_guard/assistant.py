@@ -63,6 +63,7 @@ class Assistant:
         self.history = OrderedDict()
         self.limits = OrderedDict()
         self.activity = OrderedDict()
+        self.probes = OrderedDict()
         self.idle_until = 0
         self.execute = ollama.run
 
@@ -311,7 +312,13 @@ class Assistant:
         self.report(cid, label)
         if op == "probe":
             self.engine.cooldown.pop(t["profile"].name, None)
-            self.bot.send(actor, f"✅ Ollama · {t['profile'].model} · {label}")
+            timing = value.get("timing", label)
+            self.probes[cid] = (int(time.time()), timing)
+            self.probes.move_to_end(cid)
+            if len(self.probes) > 1000:
+                self.probes.popitem(last=False)
+            self.report(cid, timing)
+            self.bot.send(actor, f"✅ Ollama · {t['profile'].model}\n{timing}")
         elif op == "summary":
             count = len(t["refs"])
             title = (

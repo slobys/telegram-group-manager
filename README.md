@@ -36,7 +36,7 @@ gg
 | 6 | 启动 / 停止 / 重启服务 |
 | 7 | 卸载，默认保留数据 |
 | 8 | 服务器迁移：A导出加密包，B校验、备份并导入 |
-| A | [接入 Windows 本地 Ollama](docs/moderation/ollama.md)，也可运行 `gg ollama` |
+| A | [接入 Windows 本地 Ollama](docs/moderation/ollama.md)，运行 `gg ollama pair` 配对，[下载 Windows 连接工具](https://slobys.github.io/telegram-group-manager/GroupGuard-Link.cmd) |
 | 0 | 退出 |
 
 也可直接更新，无需进入菜单：
@@ -90,7 +90,7 @@ gg update
 | [服务器部署与维护](docs/server-one-click.md) | 安装、旧版升级、gg/GG、备份恢复准备、OCR、看板和排障 |
 | [服务器迁移](docs/maintenance/migration.md) | A导出加密包、B准备与导入、数据核对及失败恢复 |
 | [AI智能群管](docs/moderation/ai-guard.md) | 模型配置、多级过滤、处罚、广告记忆、用量与OpenClaw Skill |
-| [Ollama 本地助手](docs/moderation/ollama.md) | Windows 私网接入、群内问答、群规复核、私聊总结和群日报 |
+| [Ollama 本地助手](docs/moderation/ollama.md) | SSH 反向隧道、Tailscale、WireGuard 和 HTTPS 可按群切换，支持问答、群规复核和总结 |
 | [中文按钮操作](docs/button-management.md) | 管理员与成员各项功能入口、表单、预览确认 |
 | [词库与中文变体](docs/word-library.md) | 启用分类、短词/同音识别、例外、导入格式及来源 |
 | [跨账号防刷屏与惩罚](docs/cross-account-flood.md) | 检测阈值、清理范围、五种惩罚和时长 |

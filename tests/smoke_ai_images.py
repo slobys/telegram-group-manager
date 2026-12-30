@@ -10,6 +10,8 @@ def main():
     tag='groupguard-ai-smoke:'+uuid.uuid4().hex[:12]
     try:
         subprocess.run(['docker','build','--build-arg','WITH_AI_IMAGES=1','--build-arg','WITH_VIDEO=1','--build-arg','WITH_OCR=0','-t',tag,'.'],cwd=ROOT,check=True)
+        from smoke_ollama_ssh import smoke
+        smoke(tag)
         code="""
 import io, os, subprocess, sys
 from PIL import Image

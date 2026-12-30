@@ -150,49 +150,130 @@ ollama_peer() {
   tailscale whois "$1" >/dev/null 2>&1 || die "无法确认这台电脑的 Tailscale 身份，请检查登录状态、私网地址和访问规则"
 }
 
+ollama_kind() {
+  case "$1" in
+    ssh) printf 'SSH' ;;
+    wg:*) printf 'WG' ;;
+    https://*) printf 'HTTPS' ;;
+    100.*) printf 'TAILSCALE' ;;
+    *) die "连接类型无效" ;;
+  esac
+}
+
+ollama_validate() {
+  local endpoint="$1"
+  case "$endpoint" in
+    ssh) ;;
+    https://*) [[ "$endpoint" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || die "仅支持 https://域名[:端口]" ;;
+    wg:*)
+      [[ "$endpoint" =~ ^wg:[0-9.]+$ ]] || die "仅支持 WireGuard 内网 IPv4"
+      local device
+      device="$(ip -o route get "${endpoint#wg:}" | awk '{for(i=1;i<=NF;i++)if($i=="dev"){print $(i+1);exit}}')"
+      [[ -n "$device" ]] && ip -d link show dev "$device" | grep -qw wireguard || die "目标未走 WireGuard 接口"
+      ;;
+    *) ollama_peer "$endpoint" ;;
+  esac
+}
+
 ollama_action() {
-  local host="$1" model="$2" previous spec
+  local host="$1" model="$2" previous spec kind="" saved="" secret="" tested oldkey oldkind="" backup="" choice
   [[ -f "$ENV_FILE" ]] && token_ready || die "请先完成机器人安装"
   previous="$(env_get GROUPGUARD_OLLAMA)"
+  if [[ -n "$previous" ]]; then oldkind="$(ollama_kind "${previous%%,*}")"; fi
   if [[ -z "$host" ]]; then
-    info "请先在 Windows 电脑与本机设置 Tailscale 私网。教程 https://slobys.github.io/telegram-group-manager/moderation/ollama.html"
-    tty_line "输入 Windows 电脑的 Tailscale IPv4，test 测试现有连接，off 停用，留空返回：" || return 0
-    host="$REPLY"
-    [[ -n "$host" ]] || return 0
-    if [[ "$host" != off && "$host" != test ]]; then
-      tty_line "模型名（回车使用 qwen3.5:9b-q8_0）：" || return 0
-      model="$REPLY"
-    fi
+    info "Ollama · 默认 ${oldkind:-未启用} · 先测试再切换"
+    printf '%s\n' '  1. Windows 加密反向隧道（推荐，首次配对）' '  2. 启用已配对的隧道' '  3. Tailscale' '  4. WireGuard 私网' '  5. HTTPS + Bearer' '  6. 测速并预热默认模型' '  7. 切换已保存线路' '  8. 停用所有快捷线路' '  9. 撤销隧道配对' '  0. 返回'
+    tty_line "请选择：" || return 0
+    choice="$REPLY"
+    case "$choice" in
+      1) host=pair ;;
+      2) host=ssh ;;
+      3) tty_line "电脑的 Tailscale IPv4：" || return 0; host="$REPLY"; [[ "$host" == 100.* ]] || die "请输入 Tailscale IPv4" ;;
+      4) tty_line "电脑的 WireGuard 私网 IPv4：" || return 0; host="wg:$REPLY" ;;
+      5) tty_line "HTTPS 地址（如 https://ai.example.com）：" || return 0; host="$REPLY"; [[ "$host" == https://* ]] || die "请输入 HTTPS 地址" ;;
+      6) host=test ;;
+      7) host=use; tty_line "输入已保存的线路 ssh / tailscale / wg / https：" || return 0; model="$REPLY" ;;
+      8) host=off ;;
+      9) host=revoke ;;
+      0|"") return 0 ;;
+      *) die "无效选项" ;;
+    esac
+    case "$choice" in
+      2|3|4|5) tty_line "模型名（回车使用 qwen3.5:9b-q8_0）：" || return 0; model="$REPLY" ;;
+    esac
   fi
+  oldkey="$(env_get GROUPGUARD_OLLAMA_KEY)"
   case "$host" in
+    pair)
+      info "请在 Windows 按教程运行连接工具 https://slobys.github.io/telegram-group-manager/moderation/ollama.html"
+      tty_line "粘贴 Windows 工具显示的 ssh-ed25519 公钥：" || return 0
+      printf '%s\n' "$REPLY" | root python3 -I "$SCRIPT_DIR/ollama-pair.py" pair
+      return ;;
+    revoke)
+      tty_line "撤销隧道公钥并断开连接？输入 REVOKE 确认：" || return 0
+      [[ "$REPLY" == REVOKE ]] || return 0
+      root python3 -I "$SCRIPT_DIR/ollama-pair.py" revoke
+      return ;;
     test)
-      [[ -n "$previous" ]] || die "还没有配置 home，请先运行 gg ollama"
-      ollama_peer "${previous%%,*}"
-      dc exec -T groupbot python -m app.ai_guard.ollama "$previous" || die "连接测试失败"
+      [[ -n "$previous" ]] || die "请先运行 gg ollama"
+      ollama_validate "${previous%%,*}"
+      dc exec -T groupbot python -m app.ai_guard.ollama "$previous" </dev/null || die "连接测试失败"
       return ;;
     off) spec="" ;;
     *)
-      ollama_peer "$host"
+      if [[ "$host" == use ]]; then
+        case "$model" in ssh|tailscale|wg|https) ;; *) die "线路名称无效" ;; esac
+        saved="$(env_get "GROUPGUARD_OLLAMA_${model^^}")"
+        [[ -n "$saved" ]] || die "尚未保存此线路"
+        host="${saved%%,*}"; model="${saved#*,}"; model="${model%%,*}"
+        secret="$oldkey"
+      fi
+      ollama_validate "$host"
+      kind="$(ollama_kind "$host")"
       [[ -n "$model" ]] || model=qwen3.5:9b-q8_0
       [[ "$model" =~ ^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,119}$ ]] || die "模型名格式无效"
+      if [[ "$kind" == HTTPS ]]; then
+        if [[ -z "$saved" ]]; then
+          tty_secret "反向代理 Bearer 密钥（隐藏输入）：" || return 0
+          secret="$REPLY"; unset REPLY
+        fi
+        [[ "$secret" =~ ^[a-zA-Z0-9_~./+=-]{24,512}$ ]] || die "密钥须为 24–512 位安全字符"
+      else
+        secret=""
+      fi
       spec="$host,$model"
-      info "正在从机器人容器测试模型，首次加载可能需要两分钟…"
-      local tested
-      tested="$(dc exec -T groupbot python -m app.ai_guard.ollama "$spec")" || die "测试未通过，未更改原配置"
+      info "正在从机器人容器测速及预热，首次加载可能需要两分钟…"
+      tested="$(printf '%s\n' "$secret" | dc exec -T groupbot python -m app.ai_guard.ollama "$spec" --candidate)" || die "测试未通过，未更改原配置"
       info "$tested"
       if [[ "$tested" == *" · 视觉可用" ]]; then spec="$spec,vision"; fi
       ;;
   esac
-  env_put GROUPGUARD_OLLAMA "$spec"
+  # Build the complete candidate beside .env. One atomic rename, including credentials.
+  backup="$(mktemp "$APP_DIR/.env.rollback.XXXXXX")"
+  cp -- "$ENV_FILE" "$backup"
+  (
+    ENV_FILE="$(mktemp "$APP_DIR/.env.routes.XXXXXX")"
+    cp -- "$backup" "$ENV_FILE"
+    if [[ -n "$oldkind" && "$oldkind" != "$kind" ]]; then
+      env_put "GROUPGUARD_OLLAMA_$oldkind" "$previous"
+    fi
+    if [[ -n "$kind" ]]; then
+      env_put "GROUPGUARD_OLLAMA_$kind" "$spec"
+      if [[ "$kind" == HTTPS ]]; then env_put GROUPGUARD_OLLAMA_KEY "$secret"; fi
+    fi
+    env_put GROUPGUARD_OLLAMA "$spec"
+    mv -f -- "$ENV_FILE" "$APP_DIR/.env"
+  )
   if ! dc up -d --no-deps --force-recreate groupbot; then
-    env_put GROUPGUARD_OLLAMA "$previous"
+    mv -f -- "$backup" "$ENV_FILE"
     dc up -d --no-deps --force-recreate groupbot || warn "恢复旧容器失败，请检查 gg logs"
     die "容器更新失败，已恢复原模型设置"
   fi
+  rm -f -- "$backup"
   if [[ -n "$spec" ]]; then
-    info "已配置 home。私聊 /start → 选择群 → AI 智能群管 → 模型与策略 → home，再按需开启本地助手。"
+    info "默认线路 $kind 已生效。私聊 /start → 选择群 → AI 智能群管 → Ollama 本地助手 → 连接线路。home 跟随默认，固定线路独立保存。"
   else
-    info "已停用 home 快捷配置，其他模型配置及群设置保留。"
+    info "已停用所有 Ollama 快捷线路，保留配对、线路参数及群设置。"
   fi
 }
 
@@ -633,7 +714,9 @@ GroupGuard 服务器一键管理
   gg update                                             先备份再更新 main 并重建容器
   gg owner 个人数字ID                                   设置所有者，多个用英文逗号分隔，替换完整名单
   gg owner id                                           生成一次性私聊命令，查询个人数字 ID
-  gg ollama [电脑的Tailscale地址 [模型名] | test | off]    接入、测试或停用 Windows 本地 Ollama
+  gg ollama             Windows 反向隧道、Tailscale、WireGuard、HTTPS 连接管理
+  gg ollama pair / ssh / test / off / revoke    配对、启用、测速预热、停用、撤销
+  gg ollama use ssh|tailscale|wg|https           使用已保存的线路
   gg video on / off                                     安装本地视频和图片工具，或停用视频抽帧
   gg images on / off                                    安装或停用图片模板、图片文案、跨媒体和 AI 群管共用的图片工具
   gg shortcuts                                          安装 / 修复 gg 和 GG 快捷命令
@@ -707,7 +790,7 @@ case "${1:-menu}" in
   update) update ;;
   shortcuts) install_shortcuts ;;
   configure) configure_action ;;
-  ollama) [[ $# -le 3 ]] || die "用法：gg ollama [地址 [模型名] | test | off]"; ollama_action "${2:-}" "${3:-}" ;;
+  ollama) [[ $# -le 3 ]] || die "用法：gg ollama [pair | ssh | 地址 [模型名] | test | use 线路 | off | revoke]"; ollama_action "${2:-}" "${3:-}" ;;
   owner) [[ $# -le 2 ]] || die "用法：gg owner 个人数字ID（多个用英文逗号分隔）"; owner_action "${2:-}" ;;
   status) show_status ;;
   logs) show_logs ;;

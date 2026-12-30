@@ -5,9 +5,10 @@ import math
 import os
 import re
 import sys
+import time
 from dataclasses import replace
 
-from . import providers
+from . import providers, transport
 from .config import AIConfig, home_profile
 from .rules import project_text
 
@@ -127,7 +128,11 @@ def validate(kind, raw, rule_count=0):
 
 def run(profile, kind, data):
     body = payload(profile, kind, data)
-    inspect_model(profile)
+    start = time.monotonic()
+    network = transport.latency(profile) if kind == "probe" and profile.route else ""
+    lookup = time.monotonic()
+    vision = inspect_model(profile)
+    checked = time.monotonic()
     result = providers.post_json(
         profile, profile.base_url.rstrip("/") + "/api/chat", {"Content-Type": "application/json"}, body
     )
@@ -143,6 +148,20 @@ def run(profile, kind, data):
         ):
             raise ValueError("invalid_output")
         value = validate(kind, msg["content"], len(data.get("rules", [])))
+        if kind == "probe":
+            value["vision"] = vision
+            metrics = [network] if network else []
+            metrics.append(f"接口/API {round((checked - lookup) * 1000)} ms")
+            for key, label in (
+                ("load_duration", "加载/load"),
+                ("prompt_eval_duration", "输入/input"),
+                ("eval_duration", "生成/output"),
+            ):
+                ns = result.get(key)
+                if type(ns) is int and 0 <= ns <= 10**12:
+                    metrics.append(f"{label} {ns / 1e9:.2f}s")
+            metrics.append(f"总计/total {time.monotonic() - start:.2f}s")
+            value["timing"] = " · ".join(metrics)
         return value, usage
     except (AttributeError, ValueError, KeyError, TypeError, RecursionError):
         raise providers.ProviderError("invalid_output", usage) from None
@@ -157,25 +176,36 @@ def inspect_model(profile):
         {"Content-Type": "application/json"},
         {"model": profile.model},
     )
-    if not isinstance(info, dict) or info.get("remote_host") or info.get("remote_model"):
+    if (
+        not isinstance(info, dict)
+        or "error" in info
+        or info.get("remote_host")
+        or info.get("remote_model")
+    ):
         raise ValueError("local_model_required")
     return "vision" in (info.get("capabilities") or [])
 
 
-def check(spec):
+def check(spec, candidate=False):
     config = AIConfig.load(os.getenv("GROUPGUARD_AI_CONFIG", ""))
-    if config.error or "home" in config.profiles:
+    if config.error or any(n == "home" or n.startswith("home-") for n in config.profiles):
         raise ValueError("home_profile_exists")
     profile = home_profile(spec)
-    vision = inspect_model(profile)
+    if candidate and profile.route == "https":
+        key = sys.stdin.readline(514).strip()
+        if not re.fullmatch(r"[a-zA-Z0-9_~./+=-]{24,512}", key):
+            raise ValueError("missing_key")
+        os.environ["GROUPGUARD_OLLAMA_KEY"] = key
+    measured, _ = run(replace(profile, timeout=150), "probe", {})
+    vision = measured["vision"]
     if profile.vision_model and not vision:
         raise ValueError("vision_not_supported")
-    run(replace(profile, timeout=150), "probe", {})
+    print(measured["timing"])
     print("Ollama OK · " + profile.model + (" · 视觉可用" if vision else " · 文字模型"))
 
 
 if __name__ == "__main__":
     try:
-        check(sys.argv[1])
-    except (IndexError, ValueError, providers.ProviderError):
-        sys.exit("Ollama 连接或结构化输出验证失败。请核对 Tailscale、模型名称、home 配置名及超时。")
+        check(sys.argv[1], "--candidate" in sys.argv[2:])
+    except (OSError, IndexError, ValueError, providers.ProviderError):
+        sys.exit("Ollama 连接或输出验证失败。请检查线路、电脑是否在线、模型名称、凭据及 home 配置名。")
