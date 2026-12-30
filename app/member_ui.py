@@ -15,7 +15,7 @@ class MemberUI:
     def member(self,cid,uid):
         if not self.bot.access.allowed(cid) or not self.bot.store.chat(cid) or self.bot.store.pending(cid,uid):
             return False
-        person = self.bot.api.safe("getChatMember",chat_id=cid,user_id=uid)
+        person = self.bot.private_access.member(cid,uid)
         if not isinstance(person,dict):
             return False
         return is_current_member(person)

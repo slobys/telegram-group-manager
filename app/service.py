@@ -21,6 +21,8 @@ from .store import TOGGLES, NUMBER_LIMITS
 from .admin_ui import AdminUI
 from .access import Access
 from .access_ui import AccessUI
+from .private_access import PrivateAccess
+from . import owner_lookup
 from .member_ui import MemberUI
 from .raid import JoinGuard
 from .word_ui import WordUI
@@ -202,6 +204,7 @@ class GroupBot:
         self.owner_ids = frozenset(uid for uid in owner_ids if 0 < uid < 1 << 52)
         self.access = Access(self)
         self.access_ui = AccessUI(self)
+        self.private_access = PrivateAccess(self)
         self.flood = FloodGuard()
         self.cleanup = FloodCleanup()
         self.cross_guard = CrossAccountGuard()
@@ -278,6 +281,8 @@ class GroupBot:
         if not user_id or (not self.access.allowed(chat_id)
                            and (self.access.denied(chat_id) or self.store.chat(chat_id))):
             return False
+        if (chat_id, user_id) in self.private_access.checked:
+            return admin_status(self.private_access.checked[chat_id, user_id])
         try:
             return admin_status(self.api.call(
                 "getChatMember", chat_id=chat_id, user_id=int(user_id)))
@@ -338,12 +343,17 @@ class GroupBot:
 
     def _private_groups(self, user_id, message_id=None):
         keyboard = []
-        for chat in self.store.chats()[:30]:
+        current = self.private_access.current
+        chats = self.store.chats()[:30]
+        if current:
+            chats = [self.store.chat(current)] + [c for c in chats if c["chat_id"] != current]
+        for chat in chats:
             # Don't fan out a fresh request per group for every stranger's
             # /start. Cached lists can only exclude, never grant access.
-            admins = self._get_admins(chat["chat_id"])
-            if admins is not None and user_id not in admins:
-                continue
+            if (chat["chat_id"], user_id) not in self.private_access.checked:
+                admins = self._get_admins(chat["chat_id"])
+                if admins is not None and user_id not in admins:
+                    continue
             if self.is_admin(chat["chat_id"], user_id):
                 keyboard.append([self._button(chat["title"][:35], _ui('g:{p0}', p0=chat['chat_id']))])
             if len(keyboard) >= 12:
@@ -351,6 +361,13 @@ class GroupBot:
         if user_id in self.owner_ids:
             keyboard.insert(0, [self.access_ui.button(user_id)])
         if not keyboard:
+            if current:
+                return self._edit_or_send(
+                    user_id, message_id,
+                    self.access_ui.tr(user_id, "暂未发现你有权管理的群组。点击下方进入成员服务，其他群可从群内 /menu 打开。",
+                                      "No groups to manage. Open member services below or use /menu in another group."),
+                    [[self._button(_ui("👤 成员服务") + " · " + chats[0]["title"][:35], f"pc:{current}:home:0")],
+                     [self._button(_ui("🌐 界面语言 / Language"), "lang:self")]])
             if not self.owner_ids or self.access.policy()["mode"] != "public":
                 return self._edit_or_send(
                     user_id, message_id,
@@ -1946,19 +1963,31 @@ class GroupBot:
                 self.log(cid, _ui('🔎 OCR自动删除消息 {p0}：命中 {p1} / 可信度 {p2:.0f}', p0=event['message_id'], p1=join_text(',', matched), p2=confidence),
                          target=uid)
 
-    def handle_update(self, update):
+    def handle_update(self, update, *, discovery=None):
         event = update.get("callback_query") or update.get("message") or update.get("edited_message") or {}
         sender = event.get("from") or {}
         chat = (event.get("message") or event).get("chat") or {}
         uid = sender.get("id")
-        if chat.get("type") == "private" and uid and not self.store.has_ui_language(uid) and sender.get("language_code"):
-            self.store.set_ui_language(uid, normalize_locale(sender["language_code"]))
-        owner = chat.get("id") if chat.get("type") in GROUP_TYPES else uid
-        token = CURRENT_LANGUAGE.set(self.store.ui_language(owner) if owner else "zh-CN")
         try:
-            return self._handle_update(update)
+            if chat.get("type") == "private":
+                if (not uid or uid != chat.get("id") or sender.get("is_bot")
+                        or event.get("sender_chat") or "edited_message" in update):
+                    return
+                if not discovery and "message" in update and owner_lookup.consume(self.store.db, event):
+                    self.private_access.pending.pop(uid, None)
+                    return self.send(uid, _ui('🆔 你的 Telegram 数字ID：{p0}', p0=uid))
+                if not self.private_access.admit(update, uid, discovery):
+                    return
+                if not self.store.has_ui_language(uid) and sender.get("language_code"):
+                    self.store.set_ui_language(uid, normalize_locale(sender["language_code"]))
+            owner = chat.get("id") if chat.get("type") in GROUP_TYPES else uid
+            token = CURRENT_LANGUAGE.set(self.store.ui_language(owner) if owner else "zh-CN")
+            try:
+                return self._handle_update(update)
+            finally:
+                CURRENT_LANGUAGE.reset(token)
         finally:
-            CURRENT_LANGUAGE.reset(token)
+            self.private_access.reset()
 
     def _handle_update(self, update):
         if "channel_post" in update:
@@ -1997,6 +2026,10 @@ class GroupBot:
         if not self.access.admit(chat, inviter):
             return
         self.store.ensure_chat(chat_id, chat.get("title"))
+        if "message" in update and not message.get("sender_chat"):
+            self.private_access.remember((message.get("from") or {}).get("id"), chat_id)
+            for joined in message.get("new_chat_members", ()):
+                self.private_access.remember(joined.get("id"), chat_id)
         if "edited_message" in update:
             self.slow.discard(chat_id, message.get("message_id"))
             self.rotation.discard(chat_id, message.get("message_id"))

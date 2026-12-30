@@ -148,8 +148,14 @@ owner_action() {
   local ids="${1:-}" id running
   local -a owners
   [[ -f "${ENV_FILE}" ]] && token_ready || die "请先完成机器人安装"
+  if [[ "$ids" == "id" ]]; then
+    info "将下一行完整命令私聊发送到自己的机器人。5 分钟内仅可查一次个人 ID，不授予权限。请勿转发。"
+    dc exec -T groupbot python -m app.owner_lookup ||
+      die "无法生成一次性查询命令，请检查机器人是否已更新且正在运行"
+    return
+  fi
   if [[ -z "$ids" ]]; then
-    info "私聊本机器人发送 /id 获取个人数字 ID。保存会替换当前完整所有者名单。"
+    info "保存会替换当前完整所有者名单。若不知道个人 ID，请留空退出，执行 gg owner id。"
     info "当前所有者 ID：$(env_get OWNER_IDS)"
     tty_line "输入所有者 ID（多个用英文逗号分隔，留空取消）： " || return 0
     ids="$REPLY"
@@ -411,7 +417,7 @@ install() {
   install_shortcuts || warn "部署已完成，但快捷命令未安装；可运行 bash \"${APP_DIR}/scripts/server-manager.sh\" shortcuts 重试"
   info "部署命令完成，以下是当前容器状态："
   dc ps
-  info "默认私有。先私聊机器人发送 /id，在服务器执行 gg owner 你的数字ID，然后私聊 /access 管理授权。"
+  info "默认私有。用 gg owner id 生成一次性私聊查询命令，再执行 gg owner 你的数字ID，最后私聊 /access 管理授权。"
   warn "首次启动请查看日志确认 Telegram 连接正常：bash \"${APP_DIR}/scripts/server-manager.sh\" logs"
 }
 
@@ -574,6 +580,7 @@ GroupGuard 服务器一键管理
   gg / GG                                               中文交互菜单
   gg update                                             先备份再更新 main 并重建容器
   gg owner 个人数字ID                                   设置所有者，多个用英文逗号分隔，替换完整名单
+  gg owner id                                           生成一次性私聊命令，查询个人数字 ID
   gg video on / off                                     安装本地视频和图片工具，或停用视频抽帧
   gg images on / off                                    安装或停用图片模板、图片文案、跨媒体和 AI 群管共用的图片工具
   gg shortcuts                                          安装 / 修复 gg 和 GG 快捷命令

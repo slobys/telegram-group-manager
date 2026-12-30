@@ -63,6 +63,10 @@ class AccessUI:
                     notice,
                     title + " · " + labels[policy["mode"]],
                     tr(
+                        "私有模式下，只有所有者和已授权群的成员能使用私聊。陌生人的消息和按钮会被忽略。",
+                        "Private mode ignores messages and buttons from anyone outside your allowed groups, except owners.",
+                    ) if policy["mode"] == "private" else "",
+                    tr(
                         "私有仅限所有者邀请或预授权。审核需批准，公开自动接受新群。",
                         "Private requires an owner invite or grant. Review requires approval. Public admits new groups.",
                     ),
@@ -180,8 +184,8 @@ class AccessUI:
                 self._labels(uid)[value]
                 + "\n"
                 + tr(
-                    "只影响新群。公开模式会允许陌生群使用服务器资源。",
-                    "Applies to new groups. Public mode allows strangers to use server resources.",
+                    "保留现有群授权。仅私有模式对陌生人私聊保持静默。公开模式允许陌生群使用服务器资源。",
+                    "Existing grants stay. Only private mode ignores strangers' DMs. Public mode lets other groups use server resources.",
                 )
             )
         elif action == "capacity" and 0 <= value <= 10000:

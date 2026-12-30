@@ -1,6 +1,6 @@
 # 群内命令与功能用法
 
-机器人所有者私聊 `/access` 打开[机器人授权管理](guide/access.md)。私聊 `/id` 可查看个人数字 ID，首次绑定请在服务器执行 `gg owner`。
+机器人所有者私聊 `/access` 打开[机器人授权管理](guide/access.md)。已授权群的成员可私聊 `/id` 查看个人数字 ID。私有模式下陌生人私聊不会收到回复。首次绑定可在服务器运行 `gg owner id`，私聊发送生成的整条命令，再运行 `gg owner` 完成绑定。
 
 优先私聊机器人 `/start` 使用按钮设置；本页供需要群内命令的管理员和成员查阅。各群数据独立，管理命令会核验真实管理员身份。防护操作见 [按钮指南](button-management.md)、[词库指南](word-library.md) 和 [跨账号防刷屏](cross-account-flood.md)。
 

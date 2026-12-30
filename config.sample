@@ -1,6 +1,6 @@
 # 复制成 .env 后填入自己的 BotFather Token。切勿上传真实密钥。
 BOT_TOKEN=PASTE_YOUR_BOTFATHER_TOKEN_HERE
-# Private /id gives your personal Telegram ID. Comma-separated bot owners manage /access.
+# Run gg owner id for a one-time private ID lookup. Comma-separated bot owners manage /access.
 # Without an owner, existing groups stay active and new groups are denied.
 OWNER_IDS=
 DB_PATH=/app/data/bot.sqlite3

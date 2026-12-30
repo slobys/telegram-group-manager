@@ -50,6 +50,10 @@ def _run_bot(api, store, config, bot):
         "1", "true", "yes", "on")
     while _running:
         try:
+            bot.private_access.resume()
+        except Exception:
+            LOG.warning("私聊身份核验失败，本次请求已忽略")
+        try:
             bot.cleanup.retry(bot)
             bot.slow.retry()
             bot.rotation.retry()
@@ -96,7 +100,7 @@ def _run_bot(api, store, config, bot):
                 else config.poll_timeout)
             # Poll for edits and admin changes between ready slices without
             # adding three idle seconds for every five remaining accounts.
-            if bot.campaigns.ready():
+            if bot.campaigns.ready() or bot.private_access.pending:
                 effective_timeout = 0
             updates = api.call(
                 "getUpdates", offset=store.offset() + 1,

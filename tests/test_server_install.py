@@ -187,6 +187,18 @@ root install -m 755 -- 'source with spaces' 'destination with spaces'
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(str(self.project / "scripts/server-manager.sh"), result.stdout)
 
+    def test_owner_lookup_does_not_change_owner_or_restart_service(self):
+        self.provision_env()
+        env_file = self.project / ".env"
+        original = env_file.read_bytes()
+        result = subprocess.run(["bash", "scripts/server-manager.sh", "owner", "id"],
+                                cwd=self.project, env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(original, env_file.read_bytes())
+        self.assertNotIn(self.token, result.stdout + result.stderr)
+        self.assertIn("docker compose exec -T groupbot python -m app.owner_lookup", self.log.read_text())
+        self.assertNotIn(" up ", self.log.read_text())
+
     def test_owner_replaces_only_ids_and_recreates_running_bot(self):
         self.provision_env()
         env_file = self.project / ".env"
