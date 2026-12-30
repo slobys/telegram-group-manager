@@ -19,6 +19,8 @@ from .ocr import OCRWorker, MAX_OCR_FILE_BYTES, matched_words, OCR_MODES, OCR_SE
 from .scheduler import format_run, next_occurrence
 from .store import TOGGLES, NUMBER_LIMITS
 from .admin_ui import AdminUI
+from .access import Access
+from .access_ui import AccessUI
 from .member_ui import MemberUI
 from .raid import JoinGuard
 from .word_ui import WordUI
@@ -197,7 +199,9 @@ class GroupBot:
         self.store = store
         self.bot_id = int(bot_id)
         self.username = username
-        self.owner_ids = owner_ids
+        self.owner_ids = frozenset(uid for uid in owner_ids if 0 < uid < 1 << 52)
+        self.access = Access(self)
+        self.access_ui = AccessUI(self)
         self.flood = FloodGuard()
         self.cleanup = FloodCleanup()
         self.cross_guard = CrossAccountGuard()
@@ -246,7 +250,7 @@ class GroupBot:
         # Logging is best effort and intentionally never shows moderation in the group.
         conf = self.store.settings(chat_id)
         destination = conf["log_chat_id"]
-        if not destination:
+        if not destination or self.access.denied(destination):
             return
         summary = _ui('🛡️ 群组 {p0} | {p1}', p0=chat_id, p1=action[:120])
         if actor:
@@ -271,7 +275,8 @@ class GroupBot:
 
     def is_admin(self, chat_id, user_id):
         """Fresh check for every dangerous command or private callback."""
-        if not user_id:
+        if not user_id or (not self.access.allowed(chat_id)
+                           and (self.access.denied(chat_id) or self.store.chat(chat_id))):
             return False
         try:
             return admin_status(self.api.call(
@@ -334,11 +339,24 @@ class GroupBot:
     def _private_groups(self, user_id, message_id=None):
         keyboard = []
         for chat in self.store.chats()[:30]:
+            # Don't fan out a fresh request per group for every stranger's
+            # /start. Cached lists can only exclude, never grant access.
+            admins = self._get_admins(chat["chat_id"])
+            if admins is not None and user_id not in admins:
+                continue
             if self.is_admin(chat["chat_id"], user_id):
                 keyboard.append([self._button(chat["title"][:35], _ui('g:{p0}', p0=chat['chat_id']))])
             if len(keyboard) >= 12:
                 break
+        if user_id in self.owner_ids:
+            keyboard.insert(0, [self.access_ui.button(user_id)])
         if not keyboard:
+            if not self.owner_ids or self.access.policy()["mode"] != "public":
+                return self._edit_or_send(
+                    user_id, message_id,
+                    self.access_ui.tr(user_id, "暂未发现你有权管理的群组。新群请联系机器人所有者授权。",
+                                      "No groups available. Contact the bot owner to request access."),
+                    [[self._button(_ui("🌐 界面语言 / Language"), "lang:self")]])
             return self._edit_or_send(
                 user_id, message_id, _ui('暂未发现你有权管理的群组。\n请先将机器人加入群、授予管理权限，并在群里发送 /panel。'),
                 [[self._button(_ui("🌐 界面语言 / Language"), "lang:self")]])
@@ -362,6 +380,8 @@ class GroupBot:
                 cb = "groups" if page == "groups" else _ui('v:{p0}:{p1}', p0=chat_id, p1=page)
                 row.append(self._button(label, cb))
             keyboard.append(row)
+        if user_id in self.owner_ids:
+            keyboard.append([self.access_ui.button(user_id)])
         active = sum(bool(settings.get(key)) for key in
                      ("block_links", "anti_flood", "block_forward",
                       "spam_guard_enabled", "media_flood_enabled",
@@ -791,7 +811,12 @@ class GroupBot:
         if not uid:
             return
         cmd = text.split(maxsplit=1)[0].split("@")[0].lower() if text else ""
-        if cmd in ("/start", "/groups", "/panel", "/help", "/commands", "/language"):
+        if self.access_ui.input(message, uid, cmd, text):
+            return
+        if cmd == "/access":
+            return self.send(uid, self.access_ui.tr(uid, "仅限机器人所有者。私聊 /id 可查看自己的数字 ID。",
+                                                    "Owner access only. Use /id to see your user ID."))
+        if cmd in ("/start", "/groups", "/panel", "/help", "/commands", "/language", "/id"):
             self.admin_ui.cancel(uid)
         elif self.ai_ui.input(message):
             return
@@ -811,6 +836,8 @@ class GroupBot:
                 return self.language_ui.page(uid)
             if cmd == "/start" and re.fullmatch(r"member_\d{1,18}", payload):
                 return self.member_ui.render(-int(payload[7:]), uid)
+            if cmd == "/start" and re.fullmatch(r"admin_[1-9]\d{0,15}", payload):
+                return self._private_panel(uid, -int(payload[6:]))
             self._private_groups(uid)
         elif cmd == "/id":
             self.send(uid, _ui('🆔 你的 Telegram 数字ID：{p0}', p0=uid))
@@ -897,6 +924,9 @@ class GroupBot:
         chat = message.get("chat") or {}
         if not user_id or not qid:
             return
+        if data.startswith("az:"):
+            return self.access_ui.callback(query)
+        self.access_ui.cancel(user_id)
         if data.startswith("lang:"):
             return self.language_ui.callback(query)
         if data.startswith(("et:", "ec:")):
@@ -1356,6 +1386,8 @@ class GroupBot:
         # Keep failed expirations queued for retry if bot permissions are broken.
         for pending in self.store.expired():
             chat_id, uid = pending["chat_id"], pending["user_id"]
+            if not self.access.allowed(chat_id):
+                continue
             try:
                 member = self.api.call("getChatMember", chat_id=chat_id, user_id=uid)
             except TelegramAPIError:
@@ -1383,7 +1415,7 @@ class GroupBot:
         for notice in self.store.pending_notice_deletion_due(now=now):
             cid, mid = notice["chat_id"], notice["message_id"]
             # Do not retry a stale or irrevocably undeletable reminder forever.
-            if notice["delete_at"] < now - 3600:
+            if not self.access.allowed(cid) or notice["delete_at"] < now - 3600:
                 self.store.clear_notice_deletion(cid, mid)
                 continue
             if self.api.safe("deleteMessage", chat_id=cid, message_id=mid) is True:
@@ -1837,6 +1869,7 @@ class GroupBot:
         context = {
             "chat_id": chat_id, "user_id": uid,
             "message_id": message.get("message_id"),
+            "access_epoch": self.access.epochs.get(chat_id, 0),
             "created_at": int(time.time()),
         }
         if not self.ai.share_ocr(context):
@@ -1846,6 +1879,8 @@ class GroupBot:
         """Called on polling thread: SQLite and Telegram moderation are never in OCR thread."""
         for event, text, confidence in self.ocr.results():
             cid, uid = event["chat_id"], event["user_id"]
+            if not self.access.allowed(cid) or event.get("access_epoch", 0) != self.access.epochs.get(cid, 0):
+                continue
             if time.time() - event["created_at"] > 300:
                 continue
             # A media edit while OCR runs must not delete the changed message.
@@ -1936,12 +1971,15 @@ class GroupBot:
         if "my_chat_member" in update:
             event = update["my_chat_member"]
             chat = event.get("chat") or {}
-            if chat.get("type") in GROUP_TYPES and (
-                event.get("new_chat_member") or {}).get("status") in ADMIN_STATUSES | {"member", "restricted"}:
-                self.store.ensure_chat(chat["id"], chat.get("title"))
+            if chat.get("type") in GROUP_TYPES:
+                self.access.membership(event)
             return
         if "callback_query" in update:
-            return self._callback(update["callback_query"])
+            query = update["callback_query"]
+            chat = (query.get("message") or {}).get("chat") or {}
+            if chat.get("type") in GROUP_TYPES and not self.access.allowed(chat["id"]):
+                return
+            return self._callback(query)
         message = update.get("message") or update.get("edited_message")
         if not message:
             return
@@ -1953,6 +1991,11 @@ class GroupBot:
         if chat.get("type") not in GROUP_TYPES:
             return
         chat_id = chat["id"]
+        added = "edited_message" not in update and any(
+            m.get("id") == self.bot_id for m in message.get("new_chat_members", ()))
+        inviter = (message.get("from") or {}).get("id", 0) if added else None
+        if not self.access.admit(chat, inviter):
+            return
         self.store.ensure_chat(chat_id, chat.get("title"))
         if "edited_message" in update:
             self.slow.discard(chat_id, message.get("message_id"))

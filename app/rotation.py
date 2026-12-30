@@ -315,6 +315,8 @@ class RotationGuard:
 
     def process(self, key, attempt=0, deadline=None, followup=None):
         cid, mid = key[:2]
+        if not self.bot.access.allowed(cid):
+            return
         now = time.monotonic()
         deadline = deadline or now + 120
         if now >= deadline:

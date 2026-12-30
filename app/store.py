@@ -270,6 +270,25 @@ class Store:
               chat_id INTEGER PRIMARY KEY, title TEXT NOT NULL,
               settings TEXT NOT NULL, updated_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS bot_access (
+              chat_id INTEGER PRIMARY KEY CHECK(chat_id<0),
+              state TEXT NOT NULL CHECK(state IN ('allowed','pending','blocked')),
+              title TEXT NOT NULL, actor INTEGER NOT NULL, source TEXT NOT NULL,
+              models INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE INDEX IF NOT EXISTS idx_bot_access_state ON bot_access(state,chat_id);
+            CREATE TABLE IF NOT EXISTS bot_policy (
+              id INTEGER PRIMARY KEY CHECK(id=1),
+              mode TEXT NOT NULL CHECK(mode IN ('private','review','public')),
+              capacity INTEGER NOT NULL DEFAULT 0,
+              notify INTEGER NOT NULL DEFAULT 1,
+              auto_leave INTEGER NOT NULL DEFAULT 1,
+              revision INTEGER NOT NULL DEFAULT 1
+            );
+            INSERT OR IGNORE INTO bot_access(chat_id,state,title,actor,source,models)
+              SELECT chat_id,'allowed',title,0,'existing',1 FROM chats
+              WHERE chat_id<0 AND NOT EXISTS (SELECT 1 FROM bot_policy);
+            INSERT OR IGNORE INTO bot_policy(id,mode) VALUES(1,'private');
             CREATE TABLE IF NOT EXISTS ui_languages (
               owner_id INTEGER PRIMARY KEY, locale TEXT NOT NULL
             );
@@ -537,9 +556,14 @@ class Store:
         has_title = bool(title)
         title = str(title or _ui('未命名群组'))[:150]
         now = int(time.time())
-        self.db.execute(
+        added = self.db.execute(
             "INSERT OR IGNORE INTO chats VALUES(?,?,?,?)",
             (chat_id, title, json.dumps(DEFAULTS, ensure_ascii=False), now))
+        # This is a trusted registration primitive. Telegram updates must pass
+        # the admission gate before reaching it. Never overwrite a decision.
+        if added.rowcount and chat_id < 0:
+            self.db.execute("INSERT OR IGNORE INTO bot_access(chat_id,state,title,actor,source,models) "
+                            "VALUES(?,'allowed',?,0,'existing',1)", (chat_id, title))
         if has_title:
             self.db.execute("UPDATE chats SET title=?,updated_at=? WHERE chat_id=? AND title<>?",
                             (title, now, chat_id, title))
@@ -567,7 +591,8 @@ class Store:
 
     def chats(self):
         return [dict(r) for r in self.db.execute(
-            "SELECT chat_id,title FROM chats ORDER BY updated_at DESC LIMIT 100")]
+            "SELECT c.chat_id,c.title FROM chats c JOIN bot_access a USING(chat_id) "
+            "WHERE a.state='allowed' ORDER BY c.updated_at DESC LIMIT 100")]
 
     def settings(self, chat_id):
         row = self.db.execute("SELECT settings FROM chats WHERE chat_id=?", (int(chat_id),)).fetchone()
@@ -1224,7 +1249,8 @@ class Store:
         moment = int(time.time() if now is None else now)
         return [dict(r) for r in self.db.execute(
             "SELECT * FROM scheduled_messages WHERE enabled=1 AND next_run<=? "
-            "AND claim_until<=? ORDER BY next_run,id LIMIT ?",
+            "AND claim_until<=? AND EXISTS (SELECT 1 FROM bot_access a WHERE "
+            "a.chat_id=scheduled_messages.chat_id AND a.state='allowed') ORDER BY next_run,id LIMIT ?",
             (moment, moment, max(1, min(10, int(limit)))))]
 
     def claim_schedule(self, task_id, now=None, lease=90):

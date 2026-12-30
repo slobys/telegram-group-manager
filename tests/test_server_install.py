@@ -187,6 +187,22 @@ root install -m 755 -- 'source with spaces' 'destination with spaces'
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(str(self.project / "scripts/server-manager.sh"), result.stdout)
 
+    def test_owner_replaces_only_ids_and_recreates_running_bot(self):
+        self.provision_env()
+        env_file = self.project / ".env"
+        origin = env_file.read_bytes()
+        for ids in ("0", "-1001", "1,", "2, 3", "4503599627370496", "123\nBOT_TOKEN=bad"):
+            result = subprocess.run(["bash", "scripts/server-manager.sh", "owner", ids],
+                                    cwd=self.project, env=self.env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(origin, env_file.read_bytes())
+        result = subprocess.run(["bash", "scripts/server-manager.sh", "owner", "98765,321"],
+                                cwd=self.project, env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(self.token, result.stdout + result.stderr)
+        self.assertEqual(origin.replace(b"OWNER_IDS=", b"OWNER_IDS=98765,321"), env_file.read_bytes())
+        self.assertIn("docker compose up -d --no-deps --force-recreate groupbot", self.log.read_text())
+
     def test_help_does_not_mutate_system(self):
         result = self.run_manager("help")
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -81,7 +81,7 @@ bash install.sh
 3. 使用 /setjoingroups 允许加入群组。
 4. 使用 /setprivacy 选择该机器人并设为 Disable，让机器人能处理普通群消息。管理员机器人通常能读取更多群消息，修改后可能需要重新邀请才生效。
 
-先将机器人添加到**私人测试群**并提升为管理员。建议仅授予「删除消息」「限制/封禁用户」，不要授予不必要的添加管理员等权限。
+私聊自己的机器人发送 `/id`，在服务器执行 `gg owner` 并填写个人数字 ID。私聊 `/access` 打开[机器人授权管理](guide/access.md)。默认私有，请用所有者账号邀请机器人到**私人测试群**并提升为管理员。建议仅授予「删除消息」「限制/封禁用户」，不要授予不必要的添加管理员等权限。
 
 测试群里依次发送：
 
@@ -165,6 +165,8 @@ ssh -N -L 8765:127.0.0.1:8765 ubuntu@你的服务器IP
 在 **防刷屏 → 全群广告行为检测 → 视频广告检测** 按群开启。详见[视频检测、资源上限和关闭方法](./cross-account-flood.md#视频广告检测)。默认不启用语音模型。
 
 ## 八、升级与备份
+
+首次升级会保留原数据库登记的所有群。原 `OWNER_IDS` 账号现在可以管理全局授权，更新前请核对这份名单。升级后私聊 `/access` 核对历史授权。没有配置所有者时，老群继续工作，新群默认拒绝。详见[绑定与审核步骤](guide/access.md)。
 
 更换服务器请使用[服务器迁移向导](maintenance/migration.md)：A用`gg migrate export`导出加密包；B通过`prepare`模式准备环境后，再用`gg migrate import`导入。主菜单第8项提供交互入口。
 
@@ -253,7 +255,7 @@ curl -I --connect-timeout 10 --max-time 20 https://download.docker.com/
 | Docker 构建失败 | 服务器无法访问 Docker Hub、磁盘空间不足或 Docker 官方 apt 仓库暂不可用 |
 | Telegram getMe 失败 | 服务器出口无法访问 api.telegram.org 或 Bot Token 错误 |
 | 群广告未被删除 | 检查机器人管理员权限、Telegram privacy 设置，及群内 /links on |
-| 菜单不显示群 | 先邀请机器人加入测试群，发送 /panel，再私聊 /start |
+| 菜单不显示群 | 先确认群已授权、本人是群管理员，再在群内发送 /panel，点击管理面板按钮 |
 | 409 Conflict | 同一个 Bot Token 在其他进程中轮询；每个 Token 只启动一个 groupbot |
 | OCR 不生效 | gg ocr → 1、群日志 /setlog、/ocr review、关键词长度与语言包 |
 | gg / GG 未找到 | 旧安装重新运行在线安装命令；已更新源码可运行管理脚本 shortcuts；检查 /usr/local/bin 是否在 PATH 中及同名命令冲突 |

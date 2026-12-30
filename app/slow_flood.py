@@ -184,6 +184,8 @@ class SlowFlood:
 
     def process(self, key, attempt=0, deadline=None):
         cid, uid, _, mid = key
+        if not self.bot.access.allowed(cid):
+            return
         now = time.monotonic()
         deadline = now + 120 if deadline is None else deadline
         if now >= deadline:

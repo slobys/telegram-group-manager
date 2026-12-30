@@ -36,35 +36,46 @@ class GuardUI:
 
     def page(self,uid,cid,tab='home'):
         ai=self.bot.ai; conf=ai.repo.config(cid); b=self.bot._button
+        models=self.bot.access.models(cid)
         tr=lambda cn,en:self.text(uid,cn,en)
         kb=[]; lines=[tr('🧠 AI 智能群管','🧠 AI group moderation')]
         route=lambda action,arg:f'ag:{cid}:{action}:{arg}'
         if tab=='home':
+            if not models:
+                lines.append(tr('🔒 本群仅可本地检测。调用模型需机器人所有者在授权管理中放行。',
+                                '🔒 Local checks only. Ask the bot owner to grant model access.'))
             mode=tr('仅检测，不处罚','Detect only') if conf['observe_only'] else tr('自动删除并阶梯禁言','Delete + escalating mute')
             lines += [mode,tr('普通技术讨论先放行；只有疑似广告才调用模型。','Normal tech discussion passes locally; only suspected ads reach a model.'),
                       tr('此模块不替代原有防护；原链接拦截仍可能删技术链接。','Existing guards remain independent; legacy link blocking may still delete tech URLs.')]
             for key,cn,en in (('enabled','广告拦截总开关','Master switch'),('local_enabled','本地组合与广告记忆','Local rules and memory'),
                               ('semantic_enabled','AI 语义识别','AI semantics'),('images_enabled','图片与二维码识别','Images and QR')):
+                if key=='semantic_enabled' and not models:
+                    continue
                 kb.append([b(('✅ ' if conf[key] else '⭕ ')+tr(cn,en),route('toggle',key))])
             kb += [[b(tr('🔎 仅检测','🔎 Detect only'),route('mode','observe')),b(tr('⚖️ 自动处罚','⚖️ Automatic penalties'),route('mode','enforce'))],
                    [b(tr('⚙️ 模型与策略','⚙️ Models and policy'),route('view','config')),b(tr('📊 今日用量','📊 Usage'),route('view','usage'))],
                    [b(tr('📋 违规处理记录','📋 Cases'),route('view','cases')),b(tr('🧠 广告记忆库','🧠 Memory'),route('view','memory'))],
                    [b(tr('👥 黑白名单','👥 Lists'),route('view','lists')),b(tr('🧪 测试本地规则','🧪 Test local rules'),route('edit','test'))]]
         elif tab=='config':
-            profile=ai.config.profiles.get(conf['profile'])
-            lines += [tr('模型配置：','Profile: ')+conf['profile'],
-                      json.dumps(profile.public(),ensure_ascii=False) if profile else tr('尚未配置模型；本地识别仍可用。','No model configured; local checks remain available.'),
-                      tr('自动处罚阈值：','Auto-action threshold: ')+str(conf['threshold']),
+            if models:
+                profile=ai.config.profiles.get(conf['profile'])
+                lines += [tr('模型配置：','Profile: ')+conf['profile'],
+                          json.dumps(profile.public(),ensure_ascii=False) if profile else tr('尚未配置模型；本地识别仍可用。','No model configured; local checks remain available.')]
+            else:
+                lines.append(tr('🔒 未授权模型调用，仅本地检测。','🔒 No model access. Local checks only.'))
+            lines += [tr('自动处罚阈值：','Auto-action threshold: ')+str(conf['threshold']),
                       tr('每日 Token 上限：','Daily token cap: ')+str(conf['daily_tokens']),
                       tr('禁言阶梯（分钟，0为永久）：','Mute ladder (minutes, 0 = permanent): ')+str(conf['mute_minutes']),
                       tr('密钥与模型地址只在服务器配置文件/环境变量中管理，不要发送到 Telegram。','Manage secrets and endpoints in the server config/environment; never send keys to Telegram.')]
             from .images import capabilities
             lines.append(tr('本地图片工具：','Local image tools: ')+', '.join(name+(' ✅' if ready else ' ⭕') for name,ready in capabilities().items()))
-            for name in ai.config.profiles:
+            for name in ai.config.profiles if models else ():
                 token=self.choice(uid,cid,name)
                 kb.append([b(('✅ ' if conf['profile']==name else '')+name,route('profile',token))])
             for form,cn,en in (('policy','⏱️ 修改禁言阶梯','⏱️ Mute ladder'),('threshold','🎯 修改阈值','🎯 Threshold'),
                                ('budget','💰 每日额度','💰 Daily cap'),('patterns','📝 本地正则规则','📝 Local patterns')):
+                if form=='budget' and not models:
+                    continue
                 kb.append([b(tr(cn,en),route('edit',form))])
         elif tab=='usage':
             usage=ai.repo.usage(cid)
@@ -195,6 +206,7 @@ class GuardUI:
     def error(self,uid,exc):
         code=safe_error(exc)
         messages={'stale_confirmation':('确认已失效，请重新打开页面。','Confirmation expired; reopen the page.'),
+                  'model_access_denied':('请先让机器人所有者授权模型调用。','Ask the bot owner to grant model access first.'),
                   'stale_settings':('设置已变化，请重新预览。','Settings changed; preview again.'),
                   'missing_permissions':('需要超级群，以及机器人删除消息和限制成员权限。','Requires a supergroup and bot delete/restrict permissions.'),
                   'restriction_changed_or_not_owned':('禁言已变化或由其他管理员设置，未覆盖。','Restriction changed or belongs to another administrator; no override.'),

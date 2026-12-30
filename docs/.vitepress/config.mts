@@ -36,6 +36,7 @@ export default defineConfig({
     sidebar: [
       { text: '开始使用', items: [
         { text: '快速开始', link: '/guide/getting-started' },
+        { text: '机器人授权管理', link: '/guide/access' },
         { text: '全部功能导航', link: '/guide/features' },
         { text: '中文 / English 切换', link: '/guide/languages' },
         { text: '权限与按钮操作', link: '/guide/permissions' },

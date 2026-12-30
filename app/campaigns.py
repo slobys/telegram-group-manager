@@ -534,6 +534,8 @@ class Campaigns:
                 continue
             del self.pending[key]
             cid, eid = event["key"][0], event["state"]["id"]
+            if not self.bot.access.allowed(cid):
+                continue
             settings = cross_settings(self.bot.store.settings(cid))
             saved = self.get(cid, eid)
             if (

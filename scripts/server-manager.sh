@@ -144,6 +144,35 @@ configure_token() {
   info "Bot Token 已安全写入 .env"
 }
 
+owner_action() {
+  local ids="${1:-}" id running
+  local -a owners
+  [[ -f "${ENV_FILE}" ]] && token_ready || die "请先完成机器人安装"
+  if [[ -z "$ids" ]]; then
+    info "私聊本机器人发送 /id 获取个人数字 ID。保存会替换当前完整所有者名单。"
+    info "当前所有者 ID：$(env_get OWNER_IDS)"
+    tty_line "输入所有者 ID（多个用英文逗号分隔，留空取消）： " || return 0
+    ids="$REPLY"
+    [[ -n "$ids" ]] || return 0
+  fi
+  [[ "$ids" =~ ^[1-9][0-9]{0,15}(,[1-9][0-9]{0,15})*$ ]] ||
+    die "请填写个人数字 ID，多个用英文逗号分隔"
+  IFS=, read -r -a owners <<< "$ids"
+  for id in "${owners[@]}"; do
+    (( id < 4503599627370496 )) || die "个人 ID 超出范围"
+  done
+  check_config
+  running="$(dc ps -q groupbot)" || die "无法检查机器人状态，未修改所有者名单"
+  env_put OWNER_IDS "$ids"
+  if [[ -n "$running" ]]; then
+    dc up -d --no-deps --force-recreate groupbot ||
+      die "所有者已写入 .env，但容器更新失败。请排查 Docker 后再次执行 gg owner，旧权限可能仍生效。"
+    info "已应用新所有者名单。请用对应账号私聊机器人发送 /access"
+  else
+    info "所有者已保存。机器人当前未运行，下次启动时生效。"
+  fi
+}
+
 configure_action() {
   configure_token
   if command -v docker >/dev/null 2>&1; then
@@ -382,7 +411,7 @@ install() {
   install_shortcuts || warn "部署已完成，但快捷命令未安装；可运行 bash \"${APP_DIR}/scripts/server-manager.sh\" shortcuts 重试"
   info "部署命令完成，以下是当前容器状态："
   dc ps
-  info "接下来：私聊 @BotFather 创建并配置机器人，加入测试群设为管理员，发送 /check 和 /panel"
+  info "默认私有。先私聊机器人发送 /id，在服务器执行 gg owner 你的数字ID，然后私聊 /access 管理授权。"
   warn "首次启动请查看日志确认 Telegram 连接正常：bash \"${APP_DIR}/scripts/server-manager.sh\" logs"
 }
 
@@ -544,6 +573,7 @@ GroupGuard 服务器一键管理
 
   gg / GG                                               中文交互菜单
   gg update                                             先备份再更新 main 并重建容器
+  gg owner 个人数字ID                                   设置所有者，多个用英文逗号分隔，替换完整名单
   gg video on / off                                     安装本地视频和图片工具，或停用视频抽帧
   gg images on / off                                    安装或停用图片模板、图片文案、跨媒体和 AI 群管共用的图片工具
   gg shortcuts                                          安装 / 修复 gg 和 GG 快捷命令
@@ -615,6 +645,7 @@ case "${1:-menu}" in
   update) update ;;
   shortcuts) install_shortcuts ;;
   configure) configure_action ;;
+  owner) [[ $# -le 2 ]] || die "用法：gg owner 个人数字ID（多个用英文逗号分隔）"; owner_action "${2:-}" ;;
   status) show_status ;;
   logs) show_logs ;;
   logs-follow) dc logs -f --tail=80 groupbot ;;

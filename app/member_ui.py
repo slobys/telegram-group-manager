@@ -13,7 +13,7 @@ class MemberUI:
         self.last = {}
 
     def member(self,cid,uid):
-        if not self.bot.store.chat(cid) or self.bot.store.pending(cid,uid):
+        if not self.bot.access.allowed(cid) or not self.bot.store.chat(cid) or self.bot.store.pending(cid,uid):
             return False
         person = self.bot.api.safe("getChatMember",chat_id=cid,user_id=uid)
         if not isinstance(person,dict):

@@ -108,6 +108,8 @@ class FloodCleanup:
 
     def _send(self, bot, key, rows, reason, expires, attempt):
         cid, uid, _, epoch = key
+        if not bot.access.allowed(cid):
+            return
         settings = bot.store.settings(cid)
         if (settings["observe_only"] or settings["flood_cleanup"] == "trigger"
                 or settings.get("cleanup_epoch", 0) != epoch):

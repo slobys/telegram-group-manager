@@ -70,7 +70,7 @@ class Controller:
         if self.closed or message.get('sender_chat') or (message.get('from') or {}).get('is_bot'):
             return
         cid=message['chat']['id']; uid=(message.get('from') or {}).get('id')
-        if not uid or uid==self.bot.bot_id or not message.get('message_id'):
+        if not uid or uid==self.bot.bot_id or not message.get('message_id') or not self.bot.access.allowed(cid):
             return
         config=self.repo.config(cid)
         job=self.bot.cross_guard.poster_jobs.get((cid,message['message_id']))
@@ -228,6 +228,8 @@ class Controller:
             return self._queue_image(item,config)
         if not gate.get('suspect') or not config['semantic_enabled'] and not (item.get('image_hash') and config['images_enabled'] and item.get('jpeg')):
             return
+        if not self.bot.access.models(item['cid']):
+            return self._unavailable(item,'model_access_denied')
         profile=self.config.profiles.get(config['profile'])
         if profile is None or self.config.error:
             return self._unavailable(item,'model_profile_unconfigured')
@@ -266,7 +268,14 @@ class Controller:
             return
         return self.repo.record(item,uncertain(reason),'system','needs_review')
 
+    def _live_ocr(self,item):
+        ctx=item.get('keyword_context')
+        return (ctx and self.bot.access.allowed(item['cid'])
+                and ctx.get('access_epoch',0)==self.bot.access.epochs.get(item['cid'],0))
+
     def _valid(self,item):
+        if not self.bot.access.allowed(item['cid']):
+            return False
         config=self.repo.config(item['cid'])
         if item.get('rotation_only') and not self.bot.rotation.wants_review(item):
             return False
@@ -294,7 +303,7 @@ class Controller:
             if time.monotonic()>control_deadline: break
         for key,flight in list(self.flights.items()):
             future=flight['future']
-            if not future.running() and not future.done() and not any(i.get('keyword_context') or self._valid(i) for i in flight['items']) and future.cancel():
+            if not future.running() and not future.done() and not any(self._live_ocr(i) or self._valid(i) for i in flight['items']) and future.cancel():
                 del self.flights[key]
                 if flight['kind']=='model': self.repo.settle(flight['request_id'],{'input':0,'output':0,'total':0},cancelled=True)
                 continue
@@ -307,7 +316,7 @@ class Controller:
                     self.repo.settle(flight['request_id'],getattr(exc,'usage',None),error=True)
                     self.cooldown[flight['profile'].name]=time.monotonic()+30
                 for item in flight['items']:
-                    if flight['kind']=='image' and item.get('keyword_context'):
+                    if flight['kind']=='image' and self._live_ocr(item):
                         self.bot.ocr.submit(item['photo_id'],item['keyword_context'])
                     if self._valid(item): self._unavailable(item,'image_inspection_failed' if flight['kind']=='image' else 'ai_request_failed')
                 continue
@@ -321,7 +330,7 @@ class Controller:
                 continue
             if flight['kind']=='image':
                 for item in flight['items']:
-                    if item.get('keyword_context'):
+                    if self._live_ocr(item):
                         if result.get('ocr_truncated'):
                             self.bot.ocr.submit(item['photo_id'],item['keyword_context'])
                         else:
@@ -380,7 +389,7 @@ class Controller:
                 for item in flight['items']:
                     if self._valid(item): self._verdict(item,verdict,'ai')
         for pending in list(self.waiting):
-            profile=pending['profile']; items=[i for i in pending['items'] if self._valid(i)]
+            profile=pending['profile']; items=[i for i in pending['items'] if self._valid(i) and self.bot.access.models(i['cid'])]
             if not items:
                 self.waiting.remove(pending); continue
             if self.cooldown.get(profile.name,0)>time.monotonic():
@@ -506,7 +515,7 @@ class Controller:
         if raw is None: return
         case=dict(raw); cid,uid=case['chat_id'],case['user_id']; config=self.repo.config(cid)
         previous=json.loads(case['previous'])
-        if (case['status']=='corrected' or not config['enabled'] or config['observe_only']
+        if (not self.bot.access.allowed(cid) or case['status']=='corrected' or not config['enabled'] or config['observe_only']
                 or self.bot.store.settings(cid)['observe_only'] or config['revision']!=previous.get('revision')
                 or str(uid) in self.repo.listed(cid,'user_white') or not self.repo.current(cid,case['message_id'],case['version'])
                 or int(time.time())-case['created_at']>600):
@@ -593,11 +602,16 @@ class Controller:
                 if old['chat_id']!=cid or old['actor']!=actor or old['operation']!=signature: raise ValueError('idempotency_conflict')
                 return json.loads(old['result'])
         if op=='status':
-            result={'config':self.repo.config(cid),'usage':self.repo.usage(cid),'profiles':[p.public() for p in self.config.profiles.values()],
-                    'image_tools':images.capabilities(),'configuration_error':self.config.error,'queued':len(self.waiting)+len(self.flights)}
+            models=self.bot.access.models(cid)
+            result={'config':self.repo.config(cid),'usage':self.repo.usage(cid),'model_access':models,
+                    'profiles':[p.public() for p in self.config.profiles.values()] if models else [],
+                    'image_tools':images.capabilities(),'configuration_error':self.config.error if models else 'model_access_denied',
+                    'queued':len(self.waiting)+len(self.flights) if models else 0}
         elif op=='configure':
             changes=data.get('changes',{})
             if not isinstance(changes,dict) or type(data.get('revision')) is not int: raise ValueError('revision_required')
+            if not self.bot.access.models(cid) and ('profile' in changes or 'daily_tokens' in changes or changes.get('semantic_enabled') is True):
+                raise ValueError('model_access_denied')
             if changes.get('profile') and changes['profile'] not in self.config.profiles: raise ValueError('unknown_model_profile')
             if changes.get('images_enabled') is True and not all(images.capabilities().values()): raise ValueError('image_tools_unavailable')
             if changes.get('observe_only') is False and (not self.bot.is_supergroup(cid) or not self.bot.bot_can(cid,'can_delete_messages') or not self.bot.bot_can(cid,'can_restrict_members')):

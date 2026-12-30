@@ -260,7 +260,9 @@ def handle_command(bot, message):
     try:
         settings = bot.store.settings(chat_id)
         if command == "panel":
-            bot.send(chat_id, _ui('⚙️ 私聊 @{p0}，发送 /start 打开管理面板。', p0=bot.username))
+            bot.send(chat_id, _ui('⚙️ 私聊 @{p0}，发送 /start 打开管理面板。', p0=bot.username),
+                     reply_markup={"inline_keyboard": [[{"text": _ui("群组管理面板"),
+                         "url": f"https://t.me/{bot.username}?start=admin_{abs(chat_id)}"}]]})
         elif command == "settings":
             state = join_text('\n', (_ui('{p0}: {p1}', p0=key, p1=_ui('开') if settings[key] else _ui('关')) for key in sorted(TOGGLES)))
             bot.send(chat_id, _ui('⚙️ 本群设置\n{p0}\n日志目标：{p1}', p0=state, p1=settings['log_chat_id'] or _ui('关闭')))
