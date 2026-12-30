@@ -28,6 +28,10 @@ OPTIONS={
     'digest':('🗒 总结采样','🗒 Collect excerpts'),
     'daily':('📅 自动日报','📅 Daily group post'),
 }
+REPLY_FORMATS={
+    'rich':('自动排版','Formatted'),
+    'plain':('纯文本','Plain text'),
+}
 
 DOC='https://slobys.github.io/telegram-group-manager/moderation/ai-guard.html'
 
@@ -103,6 +107,10 @@ class GuardUI:
             for key,labels in OPTIONS.items():
                 if key=='questions' and not conf['qa'] or key=='daily' and not conf['digest']: continue
                 kb.append([b(('✅ ' if conf[key] else '⭕ ')+tr(*labels),route('toggle',key))])
+            lines.append(tr('回复格式适用于问答、总结和日报。自动排版会加粗重点，并用等宽字体显示菜单项。纯文本保留分段和列表。',
+                            'Reply format applies to answers, summaries and daily posts. Formatted uses bold and monospace. Plain text keeps paragraphs and lists.'))
+            kb.append([b(('✅ ' if conf['rich_replies']==(key=='rich') else '')+tr(*labels),route('format',key))
+                       for key,labels in REPLY_FORMATS.items()])
             kb += [[b(tr('📖 查看群规','📖 Rules'),route('view','rules')),b(tr('📝 编辑群规','📝 Edit rules'),route('edit','rules'))],
                    [b(tr('🔍 审核提示词','🔍 Risk keywords'),route('edit','watch')),b(tr('📋 违规记录','📋 Cases'),route('view','cases'))]]
             if conf['digest']:
@@ -220,6 +228,10 @@ class GuardUI:
                     'local_patterns':('本地正则规则','Local patterns')}
             lines=[]
             for key,value in data['changes'].items():
+                if key=='rich_replies':
+                    lines.append(tr('回复格式 · ','Reply format · ')+tr(*REPLY_FORMATS['rich' if value else 'plain']))
+                    lines.append(tr('仅影响之后的问答、总结和日报。','Only affects future answers, summaries and daily posts.'))
+                    continue
                 if key=='observe_only':
                     lines.append(tr('执行模式：','Mode: ')+(tr('仅检测，不处罚','Detect only') if value else tr('自动删除并阶梯禁言','Delete and escalate mute')))
                     continue
@@ -270,14 +282,14 @@ class GuardUI:
                 self.bot.answer(qid,self.text(uid,'已保存','Saved'))
                 tab='home'
                 changed=draft['data'].get('changes',{})
-                if (draft['op']=='set_rules' or set(changed) & {*FEATURES,'digest_hour','watch'}
+                if (draft['op']=='set_rules' or set(changed) & {*FEATURES,'digest_hour','watch','rich_replies'}
                         or 'profile' in changed and local_model(self.bot.ai.config.profiles.get(changed['profile']))):
                     tab='assistant' if self.bot.access.models(cid) else 'home'
                 if draft['op']=='dismiss_rule': tab='cases'
                 return self.show(uid,cid,tab,mid)
             self.drafts.pop(uid,None)
             conf=self.bot.ai.repo.config(cid)
-            if (action=='run' or arg in ('assistant','routes','watch','rules','digest_hour',*FEATURES)) and not self.bot.access.models(cid):
+            if (action in ('run','format') or arg in ('assistant','routes','watch','rules','digest_hour',*FEATURES)) and not self.bot.access.models(cid):
                 raise ValueError('model_access_denied')
             if action=='run':
                 helper=self.bot.ai.assistant
@@ -310,6 +322,12 @@ class GuardUI:
                 if not case or case['source']!='rule': raise ValueError('stale_case')
                 self.bot.answer(qid)
                 return self.preview(uid,cid,'dismiss_rule',{'id':case['id'],'version':case['version']},mid)
+            if action=='format':
+                if arg not in REPLY_FORMATS: raise ValueError('invalid_action')
+                if conf['rich_replies']==(arg=='rich'):
+                    return self.bot.answer(qid,self.text(uid,'已选用此格式','Already selected'))
+                self.bot.answer(qid)
+                return self.preview(uid,cid,'configure',{'changes':{'rich_replies':arg=='rich'},'revision':conf['revision']},mid)
             if action=='toggle' and arg in FEATURES and not conf[arg] and not local_model(self.bot.ai.config.profiles.get(conf['profile'])):
                 raise ValueError('local_model_required')
             self.bot.answer(qid)

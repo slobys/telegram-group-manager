@@ -630,7 +630,7 @@ class Controller:
         elif op=='configure':
             changes=data.get('changes',{})
             if not isinstance(changes,dict) or type(data.get('revision')) is not int: raise ValueError('revision_required')
-            if not self.bot.access.models(cid) and (set(changes) & {'profile','daily_tokens','watch','digest_hour'} or changes.get('semantic_enabled') is True):
+            if not self.bot.access.models(cid) and (set(changes) & {'profile','daily_tokens','watch','digest_hour','rich_replies'} or changes.get('semantic_enabled') is True):
                 raise ValueError('model_access_denied')
             if changes.get('profile') and changes['profile'] not in self.config.profiles: raise ValueError('unknown_model_profile')
             current=self.repo.config(cid)

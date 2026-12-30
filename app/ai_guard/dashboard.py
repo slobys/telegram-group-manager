@@ -25,6 +25,7 @@ def render(db,cid,tz):
         for key,label in (('enabled','总开关'),('local_enabled','本地规则'),('semantic_enabled','AI语义'),('images_enabled','图片识别'),
                           ('qa','Ollama 问答'),('questions','主动答疑'),('review','群规复核'),('digest','总结采样'),('daily','自动日报')):
             body+=f'<p>{label}：{"开启" if config.get(key,False) else "关闭"}</p>'
+        body+='<p>回复格式：'+('自动排版' if config.get('rich_replies',True) else '纯文本')+'</p>'
         body+='<p>禁言分钟阶梯（0为永久）：'+esc(config.get('mute_minutes',[1440,10080,0]))+'</p></div>'
         for table,title,columns,query in (
             ('ai_cases','最近判定和处罚',('编号','用户','结果','原因'),

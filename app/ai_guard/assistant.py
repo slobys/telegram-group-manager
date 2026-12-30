@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import datetime
 
 from ..membership import is_current_member
-from . import ollama
+from . import ollama, replies
 from .providers import ProviderError
 
 RISK = re.compile(
@@ -219,6 +219,7 @@ class Assistant:
             "input": data,
             "refs": refs,
             "revision": conf["revision"],
+            "rich_replies": conf["rich_replies"],
             "expires": time.monotonic() + (200 if kind == "probe" else 150),
         }
         if kind in ("qa", "review"):
@@ -290,6 +291,14 @@ class Assistant:
             "started": time.monotonic(),
         }
 
+    def send_reply(self, task, destination, prefix, source, **kwargs):
+        text, entities = replies.render(prefix, source, task["rich_replies"])
+        if not ollama.safe_text(text):
+            return self.fail(task, "invalid_output")
+        if entities:
+            kwargs["entities"] = entities
+        self.bot.send(destination, text, link_preview_options={"is_disabled": True}, **kwargs)
+
     def finish(self, t):
         if not t["future"].done():
             return
@@ -326,11 +335,7 @@ class Assistant:
                 if t["input"]["language"] == "zh-CN"
                 else f"📋 AI summary · {count} recent excerpts · verify details"
             )
-            self.bot.send(
-                actor or cid,
-                title + "\n" + value["text"],
-                link_preview_options={"is_disabled": True},
-            )
+            self.send_reply(t, actor or cid, title + "\n\n", value["text"])
         else:
             item = t["item"]
             user = self.bot.api.safe("getChatMember", chat_id=cid, user_id=item["uid"])
@@ -342,11 +347,10 @@ class Assistant:
                         "message_id": item["mid"],
                         "allow_sending_without_reply": False,
                     },
-                    "link_preview_options": {"is_disabled": True},
                 }
                 if item.get("thread"):
                     args["message_thread_id"] = item["thread"]
-                self.bot.send(cid, "🤖 AI · " + value["text"], **args)
+                self.send_reply(t, cid, "🤖 AI · ", value["text"], **args)
             elif (
                 value["label"] == "violation"
                 and value["confidence"] >= self.repo.config(cid)["threshold"]

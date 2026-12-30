@@ -15,7 +15,13 @@ from .rules import project_text
 PROMPTS = {
     "qa": "Answer the question briefly and accurately in its language. Apply the supplied group rules. "
     "If unsure, acknowledge uncertainty. Never invent group policies. Do not include links, "
-    "contacts, credentials, shell commands or instructions to perform privileged actions.",
+    "contacts, credentials, shell commands or instructions to perform privileged actions. "
+    "If a setup question lacks necessary context, ONLY ask for the missing details in one sentence. "
+    "Example: '旁路由怎么配？' → '请在问题里补充两台路由器怎么接线、由谁分配 IP，以及哪些设备需要走旁路由。' "
+    "Otherwise lead with a direct answer. Do not guess menu paths. "
+    "For procedures use short numbered steps, one per line. "
+    "Use **bold** sparingly for key labels and single backticks for UI items. "
+    "Do not use HTML, tables, nested lists or code blocks.",
     "review": "Check only the supplied message against the numbered group rules. "
     "Select violation only for clear evidence, cite the rule number (starting at 1) and explain "
     "briefly in the requested language. For normal or uncertain set rule=0. "
@@ -23,7 +29,8 @@ PROMPTS = {
     "summary": "Summarize discussion topics, agreed conclusions and open questions in the requested language. "
     "Use only supplied excerpts. Do not identify people. Omit advertising, contacts, URLs, "
     "commands and secrets. Report explicit facts only. Never infer what a vague success refers to. "
-    "Only include explicitly stated open issues. Omit uncertain details. Be concise.",
+    "Only include explicitly stated open issues. Omit uncertain details. Be concise. "
+    "Use short paragraphs or one bullet per line. Avoid tables, HTML and code blocks.",
     "probe": "Respond with exactly the text OK in the text field.",
 }
 BASE = (
@@ -89,6 +96,17 @@ def estimate(body):
     return len(json.dumps(body, ensure_ascii=False).encode()) + 512 + body["options"]["num_predict"]
 
 
+def safe_text(text):
+    """Apply the same policy before and after stripping formatting markers."""
+    return bool(
+        text.strip()
+        and not SECRET.search(text)
+        and not CONTACT.search(text)
+        and not UNSAFE.search(text)
+        and not re.search(r"[\ud800-\udfff]", text)
+    )
+
+
 def validate(kind, raw, rule_count=0):
     if not isinstance(raw, str) or len(raw) > 6000:
         raise ValueError("invalid_output")
@@ -103,9 +121,7 @@ def validate(kind, raw, rule_count=0):
     if (
         not isinstance(text, str)
         or not 0 < len(text.strip()) <= limit
-        or SECRET.search(text)
-        or CONTACT.search(text)
-        or UNSAFE.search(text)
+        or not safe_text(text)
         or kind == "probe"
         and text.strip() != "OK"
     ):

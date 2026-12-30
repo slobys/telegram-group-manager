@@ -11,7 +11,7 @@ DEFAULTS = {
     "daily_tokens": 20000, "threshold": 0.95,
     "mute_minutes": [1440, 10080, 0], "retention_days": 7,
     "content_chars": 800, "local_patterns": [],
-    "qa": False, "questions": False, "review": False, "watch": [],
+    "qa": False, "questions": False, "review": False, "watch": [], "rich_replies": True,
     "digest": False, "daily": False, "digest_hour": 21,
 }
 

@@ -6,15 +6,65 @@ import time
 import unittest
 from dataclasses import replace
 from datetime import datetime
+from itertools import pairwise
 from unittest.mock import patch
 
-from app.ai_guard import ollama, providers
+from app.ai_guard import ollama, providers, replies
 from app.ai_guard.config import AIConfig, home_profile
 from tests.test_ai_guard import SUSPECT, AIGuardFixture
 
 CID = -1001
 MODEL = "qwen3.5:9b-q8_0"
 SPEC = "100.88.0.2," + MODEL
+
+
+def entity_texts(message):
+    raw = message["text"].encode("utf-16-le")
+    result = []
+    for entity in message["entities"]:
+        start = 2 * entity["offset"]
+        end = start + 2 * entity["length"]
+        result.append((entity["type"], raw[start:end].decode("utf-16-le")))
+    return result
+
+
+class ReplyTests(unittest.TestCase):
+    def test_heading_nested_code_and_literal_symbols(self):
+        text, spans = replies.render(
+            "🤖 AI · ",
+            "### 🛠️ **检查 `LAN` 配置**\n* `A_B` < X & Y > Z\n+ 2 * 3 = 6\n\n\n**没闭合\n`x**2`",
+        )
+        self.assertEqual(
+            text, "🤖 AI\n\n🛠️ 检查 LAN 配置\n• A_B < X & Y > Z\n• 2 * 3 = 6\n\n**没闭合\nx**2"
+        )
+        self.assertEqual(
+            entity_texts({"text": text, "entities": spans}),
+            [
+                ("bold", "🛠️"),
+                ("bold", "检查"),
+                ("code", "LAN"),
+                ("bold", "配置"),
+                ("code", "A_B"),
+                ("code", "x**2"),
+            ],
+        )
+        for left, right in pairwise(spans):
+            self.assertLessEqual(left["offset"] + left["length"], right["offset"])
+
+    def test_entities_are_bounded_and_cannot_set_links_or_mentions(self):
+        source = "<b>literal</b> [label](target) " + "**🐈** " * 170
+        text, spans = replies.render("🤖 AI · ", source)
+        self.assertIn("<b>literal</b> [label](target)", text)
+        self.assertEqual(170, text.count("🐈"))
+        self.assertEqual(len(spans), replies.MAX_ENTITIES)
+        self.assertEqual(set(entity_texts({"text": text, "entities": spans})), {("bold", "🐈")})
+        self.assertEqual(replies.render("🤖 AI · ", source, False), (text, []))
+        self.assertEqual(replies.render("🤖 AI · ", "---"), ("", []))
+
+    def test_validation_rejects_invalid_unicode_and_fences(self):
+        for source in ("\ud800", "```\ntext\n```"):
+            with self.assertRaises(ValueError):
+                ollama.validate("qa", json.dumps({"text": source}))
 
 
 class AssistantTests(AIGuardFixture):
@@ -122,6 +172,38 @@ class AssistantTests(AIGuardFixture):
         self.drain()
         self.assertEqual(len(self.messages()), 3)
 
+    def test_telegram_layout_for_realistic_openwrt_steps(self):
+        self.changes(qa=True)
+        raw = (
+            "设置前先确认拓扑。\r\n\r\n1. **查看主路由 IP**\r\n"
+            "   - 进入 `网络` → `接口`，编辑 `LAN`。\n"
+            "2. **检查 DHCP**\n- 🧑‍💻 确认是否需要**关闭**该服务。"
+        )
+        self.helper.execute = lambda *a: ({"text": raw}, {"input": 20, "output": 60, "total": 80})
+        self.group("/ask OpenWrt 如何设置旁路由？", mid=23, message_thread_id=7)
+        self.drain()
+        (msg,) = self.messages()
+        self.assertEqual(
+            msg["text"],
+            "🤖 AI · 设置前先确认拓扑。\n\n1. 查看主路由 IP\n"
+            "• 进入 网络 → 接口，编辑 LAN。\n\n2. 检查 DHCP\n• 🧑‍💻 确认是否需要关闭该服务。",
+        )
+        self.assertNotIn("parse_mode", msg)
+        self.assertEqual(msg["reply_parameters"]["message_id"], 23)
+        self.assertEqual(msg["message_thread_id"], 7)
+        self.assertTrue(msg["link_preview_options"]["is_disabled"])
+        self.assertEqual(
+            entity_texts(msg),
+            [
+                ("bold", "查看主路由 IP"),
+                ("code", "网络"),
+                ("code", "接口"),
+                ("code", "LAN"),
+                ("bold", "检查 DHCP"),
+                ("bold", "关闭"),
+            ],
+        )
+
     def test_rule_only_review_and_no_ad_memory_or_sanctions(self):
         self.changes(review=True, watch=["辱骂"], observe_only=False)
         self.bot.store.set(CID, "rules_text", "禁止人身攻击\n禁止刷屏")
@@ -137,6 +219,80 @@ class AssistantTests(AIGuardFixture):
         self.confirm()
         self.assertEqual(self.ai.repo.case(CID, case["id"])["status"], "corrected")
         self.assertFalse(self.ai.repo.memory(CID))
+
+    def test_plain_text_switch_scoped_confirmed_and_persistent(self):
+        self.changes(qa=True)
+        self.click("view:assistant")
+
+        def buttons():
+            return [
+                b["text"]
+                for row in self.actions("editMessageText")[-1]["reply_markup"]["inline_keyboard"]
+                for b in row
+                if ":format:" in b.get("callback_data", "")
+            ]
+
+        self.assertEqual(buttons(), ["✅ 自动排版", "纯文本"])
+        self.click("format:plain", 2)
+        self.assertNotIn(2, self.bot.ai_ui.drafts)
+        self.click("format:bogus")
+        self.assertNotIn(1, self.bot.ai_ui.drafts)
+        self.click("format:plain")
+        self.assertTrue(self.ai.repo.config(CID)["rich_replies"])
+        self.confirm()
+        self.assertEqual(buttons(), ["自动排版", "✅ 纯文本"])
+        self.assertFalse(self.ai.repo.config(CID)["rich_replies"])
+        self.assertTrue(self.ai.repo.config(-1002)["rich_replies"])
+        self.helper.execute = lambda *a: (
+            {"text": "**检查** `LAN`\n- 连接"},
+            {"input": 8, "output": 6, "total": 14},
+        )
+        self.group("/ask 如何检查？")
+        self.drain()
+        (msg,) = self.messages()
+        self.assertEqual(msg["text"], "🤖 AI · 检查 LAN\n• 连接")
+        self.assertNotIn("entities", msg)
+        self.click("format:rich")
+        self.confirm()
+        self.assertTrue(self.ai.repo.config(CID)["rich_replies"])
+
+    def test_format_button_rechecks_model_permission(self):
+        self.click("format:plain")
+        with patch.object(self.bot.access, "models", return_value=False):
+            self.confirm()
+            self.click("format:plain")
+            self.assertNotIn(1, self.bot.ai_ui.drafts)
+        self.assertTrue(self.ai.repo.config(CID)["rich_replies"])
+        with self.assertRaises(ValueError):
+            self.changes(rich_replies="false")
+
+    def test_unsafe_output_after_formatting_is_not_sent(self):
+        self.changes(qa=True)
+        raw = "su**do** reboot"
+        self.assertTrue(ollama.safe_text(raw))
+        self.helper.execute = lambda *a: ({"text": raw}, {"input": 2, "output": 8, "total": 10})
+        self.group("/ask 怎么操作？")
+        self.drain()
+        self.assertFalse(self.messages())
+        self.assertEqual(self.helper.activity[CID][1], "invalid_output")
+        self.assertEqual(self.ai.repo.usage(CID)["tokens"], 10)
+
+    def test_manual_and_daily_summaries_keep_format_and_destination(self):
+        self.changes(digest=True)
+        self.helper.execute = lambda *a: (
+            {"text": "**网络**\n- `LAN` 正常"},
+            {"input": 8, "output": 7, "total": 15},
+        )
+        self.samples()
+        self.helper.summary(CID, 1)
+        self.drain()
+        self.changes(daily=True, digest_hour=datetime.now(self.store.tz).hour)
+        self.helper.idle_until = 0
+        self.drain()
+        self.assertEqual([m["chat_id"] for m in self.messages()], [1, CID])
+        for msg in self.messages():
+            self.assertEqual(entity_texts(msg), [("bold", "网络"), ("code", "LAN")])
+            self.assertTrue(msg["link_preview_options"]["is_disabled"])
 
     def test_review_and_privacy_guards(self):
         self.changes(review=True)
