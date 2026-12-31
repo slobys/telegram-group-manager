@@ -190,6 +190,13 @@ def signals(item, config, black=(), white=()):
     if benefit: labels.append('benefit')
     if pitch: labels.append('offer')
     if known: labels.append('combination')
+    if combination == "invoice_service":
+        labels.extend(("invoice_service", "commercial"))
+        # invoice_pitch already rejects wrapped quotations, replies and questions.
+        # Only ignore punctuation inside a verified standalone body, never metadata.
+        if not item["message"].get("reply_markup") and not item.get("media_text"):
+            protected = bool(quoted_or_code(item["message"]) or _REPORT.search(prose))
+            question = False
     if combination in ("piecework", "income_recruitment") or job_review:
         labels.append("piecework" if job_review else combination)
         # Only these complete pitches can use an internal rhetorical question.

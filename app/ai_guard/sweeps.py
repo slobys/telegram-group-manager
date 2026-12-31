@@ -8,8 +8,9 @@ from collections import OrderedDict
 from itertools import islice
 
 from ..moderation import compact
+from ..promotion import detect as promotion_detect
 from ..variants import simplify
-from . import ollama, providers
+from . import ollama, providers, rules, unified
 
 INTERVALS = (0, 30, 60, 120, 180, 360)
 COUNTS = (0, 20, 40, 80, 120, 160)
@@ -17,6 +18,8 @@ CAPACITIES = (200, 500, 1000)
 LIMITS = {"sweep_minutes": INTERVALS, "sweep_count": COUNTS, "sweep_capacity": CAPACITIES}
 CAPACITY = max(CAPACITIES)
 MAX_CHATS = 48
+RECHECK_LIMIT = 20
+RECHECK_SCAN = 100
 BATCH = 8
 MAX_AGE = 7 * 3600
 KINDS = ("job", "redirect", "adult", "gambling", "sales", "scam", "other")
@@ -219,11 +222,78 @@ class Sweeps:
         group = self.groups.get(cid)
         if not self.available(cid, conf):
             raise ValueError("sweep_inactive")
+        # Manual review also works after a restart, with an empty inbox, or
+        # during model backoff. Never resubmit saved excerpts to the model.
+        queued = 0
+        if conf["sweep_cleanup"] and self.can_remove(cid, conf):
+            queued = self.enqueue_saved(cid, conf, self.matches(cid, conf))
         if not group or not group["rows"] or group["revision"] != conf["revision"]:
-            raise ValueError("sweep_empty")
-        if group["next"] == 0 or group["due"] or group["retry"] > time.monotonic():
-            raise ValueError("sweep_busy")
-        group["next"] = self.next_tick = 0
+            if not queued:
+                raise ValueError("sweep_empty")
+        elif group["next"] == 0 or group["due"] or group["retry"] > time.monotonic():
+            if not queued:
+                raise ValueError("sweep_busy")
+        else:
+            group["next"] = self.next_tick = 0
+        return queued
+
+    def can_remove(self, cid, conf):
+        return (self.available(cid, conf) and not conf["observe_only"]
+                and not self.bot.store.settings(cid)["observe_only"])
+
+    @staticmethod
+    def confirmed_template(case, conf):
+        # Historical text is a privacy projection. A partial excerpt, a hidden
+        # destination, a photo, a quote or a forwarded version must not become
+        # a complete text-only promotion when reconstructed.
+        if (case["source"] != "sweep" or case["reason"] != "sweep_review"
+                or case["confidence"] < max(.95, unified.screening(conf)["threshold"])
+                or not case["text"] or len(case["text"]) > 240):
+            return None
+        message = {"text": case["text"], "chat": {"id": case["chat_id"]},
+                   "message_id": case["message_id"], "from": {"id": case["user_id"]}}
+        rule = promotion_detect(message)
+        if not rule:
+            return None
+        item = rules.prepare(message)
+        if (item["version"] != case["version"] or item["version"] != case["fingerprint"]
+                or item["has_contact"] or not rules.signals(item, unified.screening(conf))["local_ad"]):
+            return None
+        return rule
+
+    def matches(self, cid, conf):
+        if not self.can_remove(cid, conf):
+            return []
+        # Indexed per-group query, bounded work per button click. Keep only
+        # version-pinned IDs in confirmation drafts, never chat text.
+        rows = self.repo.db.execute(
+            "SELECT * FROM ai_cases WHERE chat_id=? AND source='sweep' AND status='needs_review' "
+            "AND stage='none' AND attempts=0 AND strike=0 AND previous='{}' AND reason='sweep_review' "
+            "AND confidence>=? AND created_at>=? ORDER BY id DESC LIMIT ?",
+            (cid, max(.95, unified.screening(conf)["threshold"]), int(time.time())-86400, RECHECK_SCAN))
+        matches = []
+        for case in rows:
+            if self.confirmed_template(case, conf) and self.eligible(case):
+                matches.append({"id":case["id"], "version":case["version"]})
+                if len(matches) >= RECHECK_LIMIT:
+                    break
+        return matches
+
+    def enqueue_saved(self, cid, conf, selected):
+        if not self.can_remove(cid, conf) or not 0 < len(selected) <= RECHECK_LIMIT:
+            return 0
+        queued = 0
+        for ref in selected:
+            case = self.repo.case(cid, ref["id"])
+            if (case and case["version"] == ref["version"] and not case["attempts"] and case["previous"] == "{}"
+                    and self.confirmed_template(case, conf) and self.remove(case, conf)):
+                queued += 1
+        return queued
+
+    def summary(self, cid):
+        return dict(self.repo.db.execute(
+            "SELECT status, COUNT(*) FROM ai_cases WHERE chat_id=? AND source='sweep' "
+            "AND created_at>=? GROUP BY status", (cid, int(time.time())-86400)))
 
     def status(self, cid):
         group = self.groups.get(cid)
@@ -400,8 +470,9 @@ class Sweeps:
             group["hits"] += 1
             self.bot.store.audit(cid, mid, row["uid"], "AI 广告识别", "observed", "ai",
                                  rule_key=kind, match_kind="sweep")
-            if (conf["sweep_cleanup"] and not conf["observe_only"] and not self.bot.store.settings(cid)["observe_only"]
-                    and row["cleanup"] and not row["hint"] and score/100 >= max(.98, conf["threshold"])):
+            if (conf["sweep_cleanup"] and not row["hint"] and self.can_remove(cid, conf)
+                    and (row["cleanup"] and score/100 >= max(.98, unified.screening(conf)["threshold"])
+                         or self.confirmed_template(case, conf))):
                 self.remove(case, conf)
         count = group["checked"] - checked
         if count:
@@ -416,14 +487,20 @@ class Sweeps:
             if group["rows"]:
                 group["next"] = next(iter(group["rows"].values()))["stamp"] + conf["sweep_minutes"]*60
 
+    def eligible(self, case):
+        cid, uid, mid = case["chat_id"], case["user_id"], case["message_id"]
+        return (case["source"] == "sweep" and case["status"] == "needs_review"
+                and case["stage"] == "none" and not case["strike"] and case["text"]
+                and 0 <= int(time.time()) - case["created_at"] <= 86400
+                and self.repo.db.execute("SELECT 1 FROM ai_seen WHERE chat_id=? AND message_id=? "
+                                         "AND user_id=? AND version=?", (cid, mid, uid, case["version"])).fetchone()
+                and not self.bot.store.already_removed(cid, mid, uid)
+                and not self.repo.has(cid, "user_white", uid)
+                and not self.repo.has(cid, "normal_fingerprint", case["version"]))
+
     def remove(self, case, conf):
         """Delete exactly the reviewed version. Never escalate, backfill or create ad memory."""
-        cid, uid, mid = case["chat_id"], case["user_id"], case["message_id"]
-        if (not self.available(cid, conf) or conf["observe_only"] or self.bot.store.settings(cid)["observe_only"]
-                or not case["text"] or int(time.time()) - case["created_at"] > 86400
-                or case["source"] != "sweep" or case["status"] != "needs_review"
-                or not self.repo.current(cid, mid, case["version"]) or self.bot.store.already_removed(cid, mid, uid)
-                or self.repo.has(cid, "user_white", uid) or self.repo.has(cid,"normal_fingerprint",case["version"])):
+        if not self.can_remove(case["chat_id"], conf) or not self.eligible(case):
             return False
         previous = {"delete_only":True, "revision":conf["revision"], "bot_owned":False, "queued_at":int(time.time())}
         self.repo.update_case(case["id"], stage="delete_wait", status="pending", previous=json.dumps(previous))

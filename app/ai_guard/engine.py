@@ -301,6 +301,8 @@ class Controller:
             if memory_id: item={**item,'memory_id':memory_id}
             verdict={'label':'ad','confidence':1.,'category':'commercial','intent':'sell',
                      'reason':'administrator_confirmed_memory' if memory_id else 'multiple_local_promotion_signals'}
+            if not memory_id and "invoice_service" in gate["signals"]:
+                verdict.update(reason="invoice_service")
             if not memory_id and "piecework" in gate["signals"]:
                 verdict.update(category="job",intent="redirect",reason="piecework_recruitment")
             if not memory_id and "income_recruitment" in gate["signals"]:
@@ -674,8 +676,18 @@ class Controller:
         return count+1,config['mute_minutes'][min(count,len(config['mute_minutes'])-1)]
 
     def _same_burst(self,item,config,person):
-        """Only merge with a pending or still active restriction from this group and topic."""
+        """Merge an active group mute, or a pending restriction within a topic burst."""
         window=self.unified.settings(item['cid'])['repeat_window']
+        # A delayed delivery or edit can arrive long after the burst window.
+        # Never count it as a new offence during our own still-confirmed mute.
+        if (unified.active(config) and person.get("status")=="restricted"
+                and person.get("can_send_messages") is False):
+            until=int(person.get("until_date") or 0)
+            if (not until or until>int(time.time())) and self.repo.db.execute(
+                    "SELECT 1 FROM ai_cases WHERE chat_id=? AND user_id=? AND strike>0 "
+                    "AND status='muted' AND until_at=? AND json_extract(previous,'$.bot_owned')=1 LIMIT 1",
+                    (item['cid'],item['uid'],until)).fetchone():
+                return True
         rows=self.repo.db.execute(
             "SELECT previous,stage,until_at,fingerprint FROM ai_cases WHERE chat_id=? AND user_id=? "
             "AND strike>0 AND created_at>=? AND status NOT IN ('corrected','cancelled','unmuted') "
@@ -725,7 +737,10 @@ class Controller:
                 or not self.bot.access.allowed(cid) or case['status']=='corrected' or not config['enabled'] or config['observe_only']
                 or self.unified.settings(cid)['observe_only'] or config['revision']!=previous.get('revision')
                 or self.repo.has(cid,'user_white',uid) or not self.repo.current(cid,case['message_id'],case['version'])
-                or case['source']=='sweep' and not self.sweeps.available(cid,config)
+                or case['source']=='sweep' and (not self.sweeps.available(cid,config)
+                    or int(time.time())-case["created_at"]>86400
+                    or not self.repo.db.execute("SELECT 1 FROM ai_seen WHERE chat_id=? AND message_id=? AND user_id=?",
+                                                (cid,case["message_id"],uid)).fetchone())
                 or int(time.time())-previous.get("queued_at",case["created_at"])>600):
             self.repo.update_case(case_id,stage='none',strike=0,status='cancelled' if case['status']!='corrected' else 'corrected'); return
         stage=case['stage']
@@ -747,6 +762,8 @@ class Controller:
                 self.bot.mark_removed(cid, [case['message_id']], by_ai=True)
                 self.bot.store.audit(cid,case['message_id'],uid,REASON,'deleted','ai',rule_key=case['category'],match_kind=case['source'])
                 self.bot.store.stat(cid,'deleted'); self.bot.store.stat(cid,'ai_ads')
+                if case['source']=='sweep':
+                    self.bot.store.stat(cid,'sweep_deleted')
                 if unified.active(config):
                     if case['source']=='backfill':
                         self.bot.store.stat(cid,'guard_backfill_ok')
@@ -874,6 +891,14 @@ class Controller:
             if (not result['enabled'] or not result['qa'] or result['profile']!=current['profile']
                     or any(current[key]!=result[key] for key in dialogue.SETTINGS)):
                 self.assistant.clear_dialogues(cid)
+        elif op=="sweep_batch":
+            conf=self.repo.config(cid)
+            if not self.bot.access.models(cid) or conf["revision"]!=data["revision"]:
+                raise ValueError("stale_settings")
+            queued=self.sweeps.enqueue_saved(cid,conf,data["selected"])
+            if not queued:
+                raise ValueError("sweep_stale")
+            result={"queued":queued}
         elif op=='sweep_case':
             conf=self.repo.config(cid)
             case=self.repo.case(cid,int(data["id"]))

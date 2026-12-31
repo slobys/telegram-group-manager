@@ -7,7 +7,7 @@ from tests import test_ad_copy as media, test_group_video as video
 from app.ai_guard import unified
 from app.api import TelegramAPIError
 from tests import test_ai_guard as ai, test_rotation as rotation
-from tests.test_promotion import ASK_PITCH, INCOME_PITCH, LATE_PITCH, PIECEWORK
+from tests.test_promotion import ASK_PITCH, INCOME_PITCH, LATE_PITCH, PIECEWORK, INVOICES, MINUTES, AUTHORS
 
 CID = -1001
 
@@ -52,6 +52,59 @@ class UnifiedTests(ai.AIGuardFixture):
             self.group(text, mid=mid, uid=mid)
         self.drain()
         self.assertEqual(self.deleted(), [1,2,3])
+
+    def test_invoice_rotations_replay_real_timings_once_without_model(self):
+        from app import group_ads, rotation
+        start,clock=int(time.time()),time.monotonic()
+        for mid,(text,minute,uid) in enumerate(zip(INVOICES,MINUTES,AUTHORS),1):
+            with patch("time.time",return_value=start+minute*60), patch("time.monotonic",return_value=clock+minute*60):
+                for _ in range(2):
+                    msg=self.group(text,mid=mid,uid=uid,date=start+minute*60,
+                                   entities=[{"type":"bold","offset":0,"length":len(text)}])
+                    self.drain()
+                self.assertEqual(group_ads.classify(msg),("invoice",2))
+                self.assertEqual(rotation.classify(msg),("invoice",2))
+        self.assertCountEqual(self.deleted(),range(1,10))
+        self.assertCountEqual(self.muted(),set(AUTHORS))
+        self.assertFalse(self.calls)
+        self.assertIn("代开发票推广",self.bot.ai_ui.page(1,CID,"cases")[0])
+
+    def test_live_bot_restriction_only_merges_while_confirmed(self):
+        self.changes(unified_windows=False)
+        self.group(INVOICES[0],uid=42,mid=1)
+        self.drain()
+        self.repo.db.execute("UPDATE ai_cases SET created_at=created_at-600 WHERE chat_id=?",(CID,))
+        self.group(INVOICES[1],uid=42,mid=2)
+        self.drain()
+        self.assertEqual(self.deleted(),[1,2])
+        self.assertEqual(self.muted(),[42])
+        self.api.members[42]={"status":"member"}
+        self.group(INVOICES[2],uid=42,mid=3)
+        self.drain()
+        self.assertEqual(self.muted(),[42,42])
+        self.assertEqual(self.repo.cases(CID)[0]["strike"],2)
+
+    def test_invoice_preview_and_exclusions(self):
+        text=INVOICES[1]
+        self.bot.ai_ui.drafts[1]={"cid":CID,"form":"test","expires":time.monotonic()+120}
+        self.bot.ai_ui.input({"from":{"id":1},"text":text})
+        self.assertIn("明确的广告组合 · 代开发票推广",self.actions("sendMessage")[-1]["text"])
+        self.repo.list_change(CID,"user_white","7",1)
+        self.group(text,mid=1,uid=7)
+        self.group(text,mid=2,uid=1)
+        self.group(text,mid=3,uid=22,reply_to_message={"message_id":20})
+        self.group("「"+text+"」",mid=4,uid=23)
+        self.group("代开增值税专用发票",mid=5,uid=24)
+        self.group("警惕有人发"+INVOICES[5],mid=6,uid=25)
+        self.group("代·开增值税-专用发票？",mid=7,uid=26)
+        self.group(text,mid=8,uid=27,entities=[{"type":"code","offset":0,"length":8}])
+        self.drain()
+        self.assertFalse(self.deleted() or self.muted() or self.calls)
+        self.changes(observe_only=True)
+        self.group(text,mid=9,uid=28)
+        self.drain()
+        self.assertEqual(self.repo.cases(CID)[0]["status"],"observed")
+        self.assertFalse(self.deleted() or self.muted())
 
     def test_piecework_first_post_and_replay_only_one_local_strike(self):
         self.store.set(CID, "promotion_mode", "enforce")

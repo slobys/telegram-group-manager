@@ -25,7 +25,62 @@ ASK_PITCH = "有想拍挪车🚗电话的吗？待遇一百一张"
 INCOME_PITCH = "我踏马，还在抱怨大环境不好？一天5万多，保底都3万，来几个不忙的兄弟，一个月包提奔驰大G，看我简届"
 
 
+# Visible text transcribed from the incident. The IDs below are synthetic.
+INVOICES = (
+    "◆‘代’开增值.税 ' 专.用·发.票¸🎊",
+    "🌻‘代·开?增值税专”用发‘票” c",
+    "🧡‘代·开?增值税专”用发‘票” 💚",
+    "j代,开#增值.税专用.发/票*✌️",
+    "🎁代,开#增值.税专用-发/票*s",
+    "○‘代·开增值.税 ' 专.用·发.票¸c",
+    "b‘代·开|增值税·专用“发票 * ~",
+    "*‘代’开;增值税’专用‘发票’💯",
+    "s·代·开/增值税-专用‘发票 . ▪️",
+)
+MINUTES = (0,0,2,6,9,12,14,14,16)
+AUTHORS = (21,22,23,24,25,26,22,21,23)
+EARLIER_INVOICE = "n代＊开．增值税·专用-发/票¸n"
+
+
 class PromotionRulesTests(unittest.TestCase):
+    def test_invoice_pitches_require_independent_visible_evidence(self):
+        from app import slow_flood, rotation, group_ads, similar_ads
+        for text in (*INVOICES, EARLIER_INVOICE, "代.開增值稅-專用發票", "代\u200b开·增值税/普通发票",
+                     "代-開-增值稅-專票", "低价代开增值税专用发票，联系我", "全国代开增值税专用发票 私聊我"):
+            with self.subTest(text=text):
+                msg={"text":text}
+                self.assertEqual(detect(msg),"invoice_service")
+                self.assertEqual(detect({"caption":text}),"invoice_service")
+                self.assertTrue(slow_flood.promotional(msg))
+                self.assertEqual(rotation.classify(msg),("invoice",2))
+                self.assertEqual(group_ads.classify(msg),("invoice",2))
+                self.assertTrue(similar_ads.first_signals(msg))
+
+    def test_invoice_avoid_false_positives_even_with_split_letters(self):
+        from app import slow_flood, rotation, group_ads, similar_ads
+        for text in ("发票", "增值税专用发票", "代开发票", "代开增值税专用发票", "代开 增值税 专用发票",
+                     "增值税专用发票代开流程", "如何代开增值税专用发票？", "税务局可以代开增值税专用发票吗",
+                     "代·开增值税-专用发票？", "“代·开增值税-专用发票”", "「代·开增值税-专用发票」",
+                     "举报："+INVOICES[1], "不要相信"+INVOICES[6], INVOICES[4]+"是骗子", "⚠️"+INVOICES[0],
+                     "/ask "+INVOICES[5], "代开增值税专用发票.md", "URL https://example.org/"+INVOICES[0],
+                     "代开"+chr(10)*2+"增值税·专·用发票", "qwe代·开增值税-专用发票", "代·开增值税-专用发票靠谱吗"):
+            with self.subTest(text=text):
+                msg={"text":text}
+                self.assertIsNone(detect(msg))
+                self.assertFalse(slow_flood.promotional(msg))
+                self.assertIsNone(rotation.classify(msg))
+                self.assertIsNone(group_ads.classify(msg))
+        for extra in ({"reply_to_message":{"message_id":17}}, {"forward_origin":{"type":"user"}},
+                      {"quote":{"text":"举报"}}, {"via_bot":{"id":99}}, {"sender_chat":{"id":9}},
+                      {"entities":[{"type":"code","offset":0,"length":6}]},
+                      {"entities":[{"type":"blockquote","offset":0,"length":8}]}):
+            msg={"text":INVOICES[0],**extra}
+            self.assertIsNone(detect(msg))
+            self.assertFalse(slow_flood.promotional(msg))
+            self.assertIsNone(group_ads.classify(msg))
+            self.assertIsNot(similar_ads.first_signals(msg),True)
+
+
     def test_job_pitch_order_and_question_boundaries(self):
         for text in (LATE_PITCH, ASK_PITCH, "有想拍挪車電話的嗎？待遇100/張",
                      "拍·违停，一张100元，手机清晰的来！", "有没有想拍违停的？每张给八十元"):
@@ -262,6 +317,20 @@ class PromotionWorkflowTests(unittest.TestCase):
 
     def deletes(self):
         return [p["message_id"] for m, p in self.api.calls if m == "deleteMessage"]
+
+    def test_invoice_first_post_observe_enforce_and_localized_reason(self):
+        self.store.set(-1001, "promotion_mode", "observe")
+        self.group(INVOICES[0])
+        self.assertFalse(self.deletes())
+        self.store.set(-1001, "promotion_mode", "enforce")
+        self.group(INVOICES[2],mid=2)
+        self.group(INVOICES[3],mid=3,uid=1)
+        self.group("请问代开增值税专用发票需要哪些材料？",mid=4,uid=7)
+        self.assertEqual(self.deletes(),[2])
+        self.assertEqual(self.store.audit_page(-1001)[0][0]["rule_key"],"代开发票推广")
+        self.store.set_ui_language(1,"en")
+        self.click("v:-1001:promotion")
+        self.assertIn("Invoice service promotion", self.page()["text"])
 
     def test_piecework_first_post_respects_settings_and_audit(self):
         self.group(PIECEWORK)

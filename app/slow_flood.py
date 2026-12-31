@@ -65,7 +65,7 @@ def promotion_evidence(message, *, protect=True):
     # A domain like example.org must not turn the surrounding pitch into an "example".
     surrounding = _LINK.sub(" ", text)
     folded = similar_ads._fold(surrounding)
-    if promotion.recruitment(message) in ("piecework", "income_recruitment"):
+    if promotion.invoice_pitch(message) or promotion.recruitment(message) in ("piecework", "income_recruitment"):
         # Use the same whole-message decision before generic question vetoes.
         return text, compact(folded), False
     if (

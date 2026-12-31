@@ -8,7 +8,7 @@ from app.ai_guard import providers, sweeps
 from app.ai_guard.config import Profile
 from app.api import TelegramAPIError
 from tests.test_ai_guard import AIGuardFixture
-from tests.test_promotion import ASK_PITCH
+from tests.test_promotion import ASK_PITCH, INVOICES, EARLIER_INVOICE
 
 CID = -1001
 MISS = "招募拍摄达人，待遇优厚，看我简届"
@@ -300,6 +300,144 @@ class ScheduledTests(AIGuardFixture):
         with self.assertRaisesRegex(ValueError,"local_model_required"):
             self.configure(sweep_minutes=60)
         self.assertFalse(self.batches)
+
+    def previous_finding(self, text, mid, score=95, reason="sweep_review", **extra):
+        # Recreate the old sweep's persisted data, without keeping a raw Telegram message.
+        from app.ai_guard import rules, ollama
+        row=rules.prepare({"chat":{"id":CID},"message_id":mid,"from":{"id":mid+100},"text":text,**extra})
+        self.repo.seen(CID,mid,row["uid"],row["version"])
+        row.update(text=ollama.project(text,240),targets=[])
+        return self.repo.record(row,{"label":"uncertain","confidence":score/100,"category":"sales",
+                                     "reason":reason},"sweep","needs_review")
+
+    def flush_deletions(self):
+        for _ in range(30):
+            self.ai.tick()
+            if not self.ai.active:
+                return
+        self.fail("deletions still queued")
+
+    def test_immediate_review_recovers_95_percent_persisted_cases_without_ollama(self):
+        self.enable(sweep_cleanup=True)
+        for mid,text in enumerate((EARLIER_INVOICE,*INVOICES[:8]),17):
+            self.previous_finding(text,mid)
+        self.assertFalse(self.sweep.groups)
+        self.click("sweep:now")
+        self.assertIn("排队或重试 9",self.actions("editMessageText")[-1]["text"])
+        self.assertFalse(self.actions("deleteMessage"))
+        self.click("sweep:now")
+        self.flush_deletions()
+        self.assertCountEqual([p["message_id"] for p in self.actions("deleteMessage")],range(17,26))
+        self.assertEqual(self.sweep.summary(CID),{"deleted":9})
+        self.assertIn("今日已补删 9",self.bot.ai_ui.page(1,CID,"sweep")[0])
+        self.assertFalse(self.post.called or self.actions("restrictChatMember") or self.repo.memory(CID))
+        self.assertTrue(all(not c["strike"] for c in self.repo.cases(CID)))
+
+    def test_saved_review_protects_weak_old_edited_private_and_corrected(self):
+        self.enable(sweep_cleanup=True)
+        text=INVOICES[1]
+        self.previous_finding(text,1,94)
+        self.previous_finding("请问开增值税专用发票需要多久？",2,100)
+        self.previous_finding(text,3,99,reason="bait")
+        self.previous_finding(text,4,99,quote={"text":"原文"})
+        self.previous_finding(text,5,99,photo=[{"file_id":"image"}])
+        self.previous_finding(text,6,99,entities=[{"type":"text_link","url":"https://example.org","length":3,"offset":0}])
+        self.previous_finding(text,7,99)
+        self.repo.seen(CID,7,107,"changed")
+        old=self.previous_finding(text,8,99)
+        self.repo.db.execute("UPDATE ai_cases SET created_at=created_at-86401 WHERE id=?",(old["id"],))
+        self.previous_finding(text,9)
+        self.repo.list_change(CID,"user_white","109",1)
+        self.repo.update_case(self.previous_finding(text,10)["id"],status="corrected")
+        self.previous_finding(text,11)
+        self.bot.mark_removed(CID,[11])
+        self.previous_finding("招募拍摄达人，待遇优厚，看我简届",12,95)
+        self.assertFalse(self.sweep.matches(CID,self.repo.config(CID)))
+        self.click("sweep:now")
+        self.flush_deletions()
+        self.assertFalse(self.actions("deleteMessage") or self.post.called)
+
+    def test_interrupted_delete_is_not_automatically_replayed(self):
+        self.enable(sweep_cleanup=True)
+        case=self.previous_finding(INVOICES[0],1)
+        self.repo.update_case(case["id"],previous='{"delete_only":true}')
+        self.previous_finding(INVOICES[0],2)
+        self.repo.seen(CID,2,555,case["version"])
+        self.assertFalse(self.sweep.matches(CID,self.repo.config(CID)))
+        self.click("sweep:now")
+        self.flush_deletions()
+        self.assertFalse(self.actions("deleteMessage") or self.post.called)
+
+    def test_recheck_pending_edits_timeouts_and_telegram_errors(self):
+        self.enable(sweep_cleanup=True)
+        for mid in range(1,5):
+            self.previous_finding(INVOICES[mid],mid)
+        self.click("sweep:now")
+        self.repo.seen(CID,1,101,"updated")
+        self.repo.db.execute("UPDATE ai_cases SET created_at=created_at-86401 WHERE message_id=2")
+        self.api.failures["deleteMessage"]=[TelegramAPIError("deleteMessage","forbidden",error_code=403)]
+        self.flush_deletions()
+        self.assertEqual(self.sweep.summary(CID),{"cancelled":1,"needs_review":1,"deleted":1})
+        self.assertIn("删除失败",self.bot.ai_ui.page(1,CID,"findings")[0])
+        self.assertEqual(self.store.stats(CID)["sweep_deleted"],1)
+        self.assertFalse(self.sweep.matches(CID,self.repo.config(CID)))
+        self.assertFalse(self.actions("restrictChatMember"))
+
+    def test_saved_review_respects_modes_threshold_and_permissions(self):
+        self.enable(sweep_cleanup=False)
+        self.previous_finding(INVOICES[2],1)
+        self.click("sweep:now")
+        self.assertFalse(self.ai.active)
+        self.configure(sweep_cleanup=True,observe_only=True)
+        self.click("sweep:now")
+        self.assertFalse(self.ai.active)
+        self.configure(observe_only=False,unified_mode="relaxed")
+        self.click("sweep:now")
+        self.assertFalse(self.ai.active)
+        self.configure(unified_mode="enhanced",threshold=.98)
+        self.click("sweep:now")
+        self.assertFalse(self.ai.active)
+        self.configure(threshold=.95)
+        self.store.set(CID,"observe_only",True)
+        self.click("sweep:now")
+        self.assertFalse(self.ai.active)
+        self.store.set(CID,"observe_only",False)
+        self.click("sweep:now")
+        self.api.members[101]={"status":"administrator"}
+        self.flush_deletions()
+        self.assertEqual(self.sweep.summary(CID),{"missing_permissions":1})
+        self.assertFalse(self.actions("deleteMessage") or self.actions("restrictChatMember"))
+
+    def test_batch_preview_pins_selection_and_does_not_delete_later_posts(self):
+        self.enable()
+        for mid in range(1,24):
+            self.previous_finding(INVOICES[0],mid)
+        self.click("view:findings")
+        self.assertIn("预览 20 条",str(self.actions("editMessageText")[-1]))
+        self.click("sweep:batch")
+        self.assertIn("确认补删以下 20 条",self.actions("editMessageText")[-1]["text"])
+        self.assertFalse(self.ai.active)
+        self.previous_finding(INVOICES[1],24)
+        self.repo.seen(CID,23,123,"newversion")
+        self.repo.list_change(CID,"user_white","122",1)
+        self.confirm()
+        self.flush_deletions()
+        self.assertCountEqual([p["message_id"] for p in self.actions("deleteMessage")],range(4,22))
+        self.assertFalse(self.actions("restrictChatMember") or self.post.called)
+        self.click("sweep:batch")
+        self.configure(sweep_minutes=0)
+        self.confirm()
+        self.assertFalse(self.ai.active)
+
+    def test_current_sweep_template_cleanup_and_new_queue_are_independent(self):
+        self.enable(sweep_cleanup=True)
+        self.previous_finding(INVOICES[1],17)
+        self.group("天气凉了注意保暖",mid=18)
+        self.click("sweep:now")
+        self.drain()
+        self.assertEqual(len(self.batches),1)
+        self.assertEqual(self.batches[0][0]["text"],"天气凉了注意保暖")
+        self.assertEqual([p["message_id"] for p in self.actions("deleteMessage")],[17])
 
     def test_eviction_and_batched_queue(self):
         self.enable()

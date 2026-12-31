@@ -55,6 +55,7 @@ def vetted(message, *, protect=True):
     if (
         not 5 <= len(body) <= 360
         or ((_REVIEW.search(body) or promotion._QUOTED.search(raw))
+            and not promotion.invoice_pitch(message)
             and promotion.recruitment(message) not in ("piecework", "income_recruitment"))
         or "⚠" in raw
         or message.get("media_group_id")
@@ -72,7 +73,7 @@ def classify(message):
 def classify_prose(prose, body, contact):
     known = promotion.detect({"text": prose}, has_contact=contact)
     family = {"video_earnings": "job", "piecework": "job", "income_recruitment": "job",
-              "gambling_profit": "gambling", "energy_rental": "energy"}.get(
+              "gambling_profit": "gambling", "energy_rental": "energy", "invoice_service": "invoice"}.get(
         known
     )
     if family:

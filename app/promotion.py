@@ -14,7 +14,7 @@ HINT = _ui('需要开启智能反垃圾。默认关闭，先观察；不读取�
 EFFECT = _ui('全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。')
 RULES = {"energy_rental": _ui('能量租赁推广'), "gambling_profit": _ui('博彩包赢招揽'),
          "video_earnings": _ui('刷视频赚钱引流'), "piecework": _ui('按件计酬招揽'),
-         "income_recruitment": _ui('高薪招募引流')}
+         "income_recruitment": _ui('高薪招募引流'), "invoice_service": _ui('代开发票推广')}
 
 _CHAIN = re.compile(r"(?<![a-z])(?:trx|tron|usdt)(?![a-z])|波场")
 _PRICE = re.compile(r"\d{1,8}(?:\.\d{1,8})?\s*(?:trx|usdt)(?![a-z])")
@@ -164,6 +164,48 @@ def recruitment(message):
     return None
 
 
+# An invoice name or a request to issue an invoice can be normal business chat.
+# Require a whole, deliberately disguised offer or a separate sales instruction.
+_INVOICE = re.compile(
+    r"(?P<lead>[a-z0-9]{0,2})(?P<offer>全国|低价|专业|长期|承接)?"
+    r"(?P<service>代开增值税(?:专用发票|普通发票|专票|普票|发票))"
+    r"(?P<cta>联系我|私聊我?|私信我?|找我|欢迎咨询|有需要联系我)?(?P<tail>[a-z0-9]{0,2})"
+)
+_WRAPPERS = (("“","”"), ("‘","’"), ("「","」"), ("『","』"), ('"', '"'), ("'", "'"), ("《","》"))
+
+
+def invoice_pitch(message):
+    """Return a grouping key, never assemble a pitch from multiple fields."""
+    raw = message.get("text") or message.get("caption") or ""
+    if not 7 <= len(raw) <= 120 or "代" not in raw or "增" not in raw:
+        return None
+    if (quoted_or_code(message) or any(message.get(k) for k in (
+            "forward_origin", "forward_from", "forward_from_chat", "forward_date",
+            "via_bot", "is_automatic_forward", "sender_chat"))):
+        return None
+    text = simplify(raw)
+    if text.startswith(("/", ">", chr(96))) or re.search(r"[\r\n⚠🚫❓❔⁉]", text):
+        return None
+    match = _INVOICE.fullmatch(compact(text))
+    if not match:
+        return None
+    core = match["service"]
+    # A question mark between split characters is noise only inside this exact
+    # template. Preserve trailing questions and quotes surrounding the whole line.
+    start, end = text.index("代"), text.rindex("票")
+    if ("?" in text[:start] or "?" in text[end:] or text.count("?") > 1
+            or any(text.startswith(a) and text.endswith(b) for a,b in _WRAPPERS)
+            or any(a in text[:start] and b in text[end:] and b not in text[start:end]
+                   for a,b in _WRAPPERS)):
+        return None
+    gaps = re.findall(r"(?<=[\u4e00-\u9fff])[^\u4e00-\u9fff]+(?=[\u4e00-\u9fff])", text[start:end+1])
+    noise = sum(bool(gap.strip()) for gap in gaps)
+    if match["cta"] or match["offer"] in ("低价","承接") or noise >= 2 or (
+            noise and (match["lead"] or match["tail"])):
+        return core
+    return None
+
+
 def detect(message, *, has_contact=False, include_review=False):
     """Return a stable rule ID, without retaining text or reading sender names.
 
@@ -173,6 +215,8 @@ def detect(message, *, has_contact=False, include_review=False):
     """
     if quoted_or_code(message):
         return None
+    if invoice_pitch(message):
+        return "invoice_service"
     if video_pitch(message):
         return "video_earnings"
     job = recruitment(message)
@@ -217,7 +261,7 @@ def hit(message, settings):
 def page(bot, cid):
     conf, b = bot.store.settings(cid), bot._button
     text = TITLE + "\n" + MODES[conf["promotion_mode"]] + "\n\n" + DESCRIPTION
-    text += "\n" + RULES["income_recruitment"] + "\n\n" + HINT + "\n\n" + EFFECT
+    text += "\n" + RULES["income_recruitment"] + " · " + RULES["invoice_service"] + "\n\n" + HINT + "\n\n" + EFFECT
     text += "\n\n" + _ui('🛡️ 智能反垃圾') + ": " + (_ui('开') if conf["spam_guard_enabled"] else _ui('关'))
     keyboard = [[b(("✅ " if conf["promotion_mode"] == mode else "")+label, f"ad:{cid}:promotion:{mode}")
                  for mode, label in MODES.items()]]

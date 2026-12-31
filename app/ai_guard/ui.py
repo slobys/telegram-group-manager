@@ -152,8 +152,8 @@ class GuardUI:
             lines += [tr("🕒 定时广告筛查","🕒 Scheduled ad review"),
                       tr("只补查初筛放过的文字和媒体说明。每批最多 8 条，仅发给本地 Ollama。待查内容保留在内存中，最长 7 小时。",
                          "Local Ollama rechecks passed text and captions in batches of up to 8. Pending excerpts stay in RAM for up to 7h."),
-                      tr("高置信补删仅处理有明确招揽证据的广告，不禁言。其他疑点由管理员复核。",
-                         "Cleanup only removes explicit high-confidence ads. No mutes. Review other findings manually.")]
+                      tr("疑点不等于已删除。明确广告模板至少 95%，其他明确招揽至少 98%，并遵守更高的群阈值。补删不禁言。",
+                         "Findings are not deletions. Verified templates require 95%, other explicit offers 98%, or the higher group threshold. No mutes.")]
             if not local_model(profile):
                 lines.append(tr("请先在模型与策略选择本地 Ollama。","Select local Ollama first."))
             elif not ready and (minutes or not (conf["semantic_enabled"] and conf["enabled"] and conf["daily_tokens"])):
@@ -172,6 +172,11 @@ class GuardUI:
                 lines += [f"{profile.model} · "+(tr("高置信补删","High-confidence cleanup") if auto else tr("仅复核","Review only")),
                           tr(*SWEEP_STATE[state])+tr(f" · 待查 {pending}/{capacity} · 本轮已查 {checked} · 疑点 {hits}",
                                                      f" · Pending {pending}/{capacity} · Checked {checked} · Findings {hits}")]
+                if auto:
+                    lines.append(tr("立即筛查还会补删近 24 小时符合条件的模板广告，每次最多 20 条。",
+                                    "Review now also queues up to 20 eligible template ads from the last 24h for deletion."))
+                elif conf["sweep_cleanup"]:
+                    lines.append(tr("⚠️ 仅检测或全局观察生效中，已暂停补删。","⚠️ Detect-only or global observation pauses cleanup."))
                 if pending and state in ("offline","budget"):
                     lines.append(tr(f"约 {eta} 分钟后重试，积压消息保留。",f"Retry in ~{eta} min. Backlog retained."))
                 elif pending and state!="running":
@@ -184,6 +189,16 @@ class GuardUI:
             findings=stats.get("sweep_hits",0)
             lines.append(tr(f"今日已查 {total} · 疑点 {findings} · 去重复用 {reused} · 超限或过期遗漏 {missed}",
                             f"Today · Checked {total} · Findings {findings} · Reused {reused} · Overflow/expired {missed}"))
+            if ready:
+                counts=ai.sweeps.summary(cid)
+                queued=counts.get("pending",0)+counts.get("retrying",0)
+                reviews=counts.get("needs_review",0)
+                removed=stats.get("sweep_deleted",0)
+                lines.append(tr(f"今日已补删 {removed} · 近 24 小时待复核 {reviews} · 排队或重试 {queued}",
+                                f"Deleted today {removed} · Last 24h: to review {reviews} · queued/retrying {queued}"))
+                if counts.get("missing_permissions"):
+                    lines.append(tr("⚠️ 有消息因权限不足或成员保护未删除，见筛查记录。",
+                                    "⚠️ Some messages were protected or could not be removed. See findings."))
             if not minutes or (minutes,count,capacity)!=(30,80,500):
                 kb.append([b(tr("⭐ 推荐 · 30 分钟或 80 条 · 缓存 500","⭐ 30 min or 80 posts · capacity 500"), route("sweep","preset"))])
             choices=[]
@@ -199,7 +214,8 @@ class GuardUI:
                              route("sweep",f"cap{n}")) for n in sweeps.CAPACITIES])
                 kb.append([b(("✅ " if conf["sweep_cleanup"] else "⭕ ")+tr("高置信补删","High-confidence cleanup"),route("sweep","cleanup"))])
             if ready:
-                kb.append([b(tr("立即筛查","Review now"),route("sweep","now"))])
+                label=tr("立即筛查并补删","Review and clean up now") if auto else tr("立即筛查","Review now")
+                kb.append([b(label,route("sweep","now"))])
             kb.append([b(tr("📋 筛查记录","📋 Review findings"),route("view","findings"))])
         elif tab=='unified':
             base=self.bot.store.settings(cid)
@@ -439,11 +455,19 @@ class GuardUI:
         elif tab in ('cases','findings'):
             if tab=='findings':
                 kb.append([b(tr("⬅️ 定时广告筛查","⬅️ Scheduled ad review"),route("view","sweep"))])
+                matches=ai.sweeps.matches(cid,conf) if models else []
+                if matches:
+                    kb.append([b(tr(f"🧹 批量补删 · 预览 {len(matches)} 条",f"🧹 Preview cleanup · {len(matches)}"),
+                                 route("sweep","batch"))])
+                lines.append(tr("近 24 小时内可补删。仅删消息，不禁言。","Delete eligible posts from the last 24h without muting."))
             for case in ai.repo.cases(cid,10, sweeps_only=tab=='findings'):
                 if case["source"]=="sweep":
                     why={"bait":tr("昵称与短句组合","Name and short text"),
                          "project":tr("疑似主页引流","Possible profile redirect")}.get(case["reason"],
                          tr("模型提示","Model finding"))
+                    template=ai.sweeps.confirmed_template(case,conf)
+                    if template:
+                        why=tr("代开发票推广","Invoice service promotion") if template=="invoice_service" else tr("明确广告模板","Verified ad template")
                     state={"needs_review":tr("待复核","Needs review"),"corrected":tr("已忽略","Ignored"),
                            "pending":tr("已排队","Queued"), "deleted":tr("已删除","Deleted"),"cancelled":tr("已失效","Expired"),
                            "missing_permissions":tr("权限不足或管理员保护","Missing permission or admin protected"),
@@ -451,9 +475,12 @@ class GuardUI:
                     score=f" · {case['confidence']:.0%}" if case["confidence"] else ""
                     lines.append(f"#{case['id']} · "+tr("定时筛查","Scheduled review")+f" · {why} · {state}{score}"+f"\nID {case['user_id']} · msg {case['message_id']}\n{case['text'][:180]}")
                     if case["status"]=="needs_review":
+                        if case["attempts"] or case["previous"]!="{}":
+                            lines.append(tr("删除失败，请检查权限和消息状态。","Deletion failed. Check permissions and message status."))
+                        elif not template and case["reason"]=="sweep_review":
+                            lines.append(tr("证据或分数不足，需人工确认。","Insufficient evidence or score. Check manually."))
                         controls=[b(tr("忽略","Ignore")+f" #{case['id']}",route("ignore",case["id"]))]
-                        if (case["text"] and time.time()-case["created_at"] <= 86400 and ai.sweeps.available(cid,conf)
-                                and not (conf["observe_only"] or self.bot.store.settings(cid)["observe_only"])):
+                        if ai.sweeps.can_remove(cid,conf) and ai.sweeps.eligible(case):
                             controls.insert(0,b(tr("仅删此条","Delete only")+f" #{case['id']}",route("removehit",case["id"])))
                         kb.append(controls)
                     continue
@@ -467,6 +494,8 @@ class GuardUI:
                     lines.append(f"#{case['id']} · {reason} · {case['status']} · user {case['user_id']} · msg {case['message_id']}")
                 else:
                     reason=case['reason'][:160]
+                    if case["source"]=="local" and reason.endswith("invoice_service"):
+                        reason=tr("代开发票推广","Invoice service promotion")
                     if case["source"]=="local" and reason.endswith("piecework_recruitment"):
                         reason=tr("按件计酬招揽","Paid task recruitment")
                     if case["source"]=="local" and reason.endswith("income_recruitment"):
@@ -589,8 +618,8 @@ class GuardUI:
                 else:
                     lines.append(tr("关闭后清空待查内容，同时停用高置信补删。","Disabling clears pending messages and disables cleanup."))
             if data["changes"].get("sweep_cleanup"):
-                lines.append(tr("仅在自动处罚模式下补删有招揽证据且置信度至少 98% 的广告。不禁言、不追删其他消息。",
-                                "In enforcement mode only, remove explicit solicitations at 98% or higher. No mutes or backfill."))
+                lines.append(tr("仅在自动处罚模式下补删。完整广告模板至少 95%，其他明确招揽至少 98%，同时遵守更高的群阈值。点立即筛查还会复核近 24 小时的模板疑点。仅删除，不禁言。",
+                                "Enforcement only. Verified templates require 95%, other explicit offers 98%, or the higher group threshold. Review now also checks template findings from the last 24h. No mutes."))
             if data["changes"].get("profile") and self.bot.ai.repo.config(cid)["sweep_minutes"]:
                 lines.append(tr("更换模型配置会关闭定时广告筛查并清空待查内容。","Changing profile disables scheduled review and clears its buffer."))
             if data['changes'].get('digest'):
@@ -614,6 +643,12 @@ class GuardUI:
                            'Clear Q&A memory and pending answers for everyone in this group. Messages, ad memory and summaries stay unchanged.')
         elif op=='set_rules':
             description=tr('替换全群 /rules 和审核依据，每行一条。','Replace /rules and review criteria. One rule per line.')+'\n'+data['text']
+        elif op=="sweep_batch":
+            rows=[self.bot.ai.repo.case(cid,ref["id"]) for ref in data["selected"]]
+            description=tr(f"确认补删以下 {len(rows)} 条广告？只删除列出的消息，不禁言。已编辑或受保护的消息会跳过。",
+                           f"Delete these {len(rows)} ads only? No mutes. Edited or protected posts are skipped.")
+            for case in rows:
+                description+=f"\n#{case['id']} · msg {case['message_id']} · {case['confidence']:.0%} · {case['text'][:120]}"
         elif op=="sweep_case":
             case=self.bot.ai.repo.case(cid,data["id"])
             effect=tr("只删除这条消息，不禁言，不加入广告记忆。","Delete this message only. No mute or memory.") if data["action"]=="remove" else tr("仅忽略这次提示。","Dismiss only this alert.")
@@ -634,7 +669,9 @@ class GuardUI:
         back='dialogue' if op=='clear_dialogues' or set(data.get('changes',{})) & SETTINGS else 'home'
         if set(data.get("changes",{})) & unified.KEYS: back="unified"
         if set(data.get("changes",{})) & SWEEP_LABELS.keys(): back="sweep"
-        if op=="sweep_case": back="findings"
+        if op in ("sweep_case","sweep_batch"):
+            text=tr("🔎 本次操作预览，10 分钟内有效。","🔎 One-time action. Confirm within 10 minutes.")+"\n"+description
+            back="findings"
         result=self.bot._edit_or_send(uid,mid,text,[[self.bot._button(self.text(uid,'✅ 确认执行','✅ Confirm'),f'ag:{cid}:confirm:{nonce}')],
             [self.bot._button(self.text(uid,'❌ 取消','❌ Cancel'),f'ag:{cid}:view:{back}')]])
         if isinstance(result,dict): self.drafts[uid]['mid']=result.get('message_id',mid)
@@ -649,8 +686,10 @@ class GuardUI:
                 draft=self.drafts.pop(uid,None)
                 if (not draft or draft['cid']!=cid or draft.get('nonce')!=arg or draft['mid']!=mid or draft['expires']<time.monotonic()):
                     raise ValueError('stale_confirmation')
-                self.bot.ai.control(uid,cid,draft['op'],draft['data'],request_id=draft['nonce'])
-                self.bot.answer(qid,self.text(uid,'已保存','Saved'))
+                result=self.bot.ai.control(uid,cid,draft['op'],draft['data'],request_id=draft['nonce'])
+                queued=result["data"]["queued"] if draft["op"]=="sweep_batch" else 0
+                self.bot.answer(qid,self.text(uid,f"已排队补删 {queued} 条，请刷新查看结果",f"{queued} queued for deletion. Refresh for results.")
+                                if queued else self.text(uid,'已保存','Saved'))
                 tab='home'
                 changed=draft['data'].get('changes',{})
                 if (draft['op']=='set_rules' or set(changed) & {*FEATURES,'digest_hour','watch','rich_replies'}
@@ -658,7 +697,7 @@ class GuardUI:
                     tab='assistant' if self.bot.access.models(cid) else 'home'
                 if set(changed) & REVIEW_KEYS: tab='adpolicy'
                 if set(changed) & SWEEP_LABELS.keys(): tab="sweep"
-                if draft["op"]=="sweep_case": tab="findings"
+                if draft["op"] in ("sweep_case","sweep_batch"): tab="findings"
                 if set(changed) & unified.KEYS: tab='unified'
                 if draft['op']=='dismiss_rule': tab='cases'
                 if draft['op']=='clear_dialogues' or set(changed) & SETTINGS: tab='dialogue'
@@ -671,9 +710,16 @@ class GuardUI:
                 if not self.bot.access.models(cid): raise ValueError("model_access_denied")
                 if arg=="now":
                     if not self.bot.is_admin(cid,uid): raise ValueError("not_group_admin")
-                    self.bot.ai.sweeps.request(cid,conf)
-                    self.bot.answer(qid,self.text(uid,"已排队，请稍后刷新","Queued. Refresh shortly."))
+                    queued=self.bot.ai.sweeps.request(cid,conf)
+                    self.bot.answer(qid,self.text(uid,f"已排队补删 {queued} 条，请刷新查看结果",f"{queued} queued for deletion. Refresh for results.")
+                                    if queued else self.text(uid,"已排队，请稍后刷新","Queued. Refresh shortly."))
                     return self.show(uid,cid,"sweep",mid)
+                if arg=="batch":
+                    if not self.bot.is_admin(cid,uid): raise ValueError("not_group_admin")
+                    selected=self.bot.ai.sweeps.matches(cid,conf)
+                    if not selected: raise ValueError("sweep_stale")
+                    self.bot.answer(qid)
+                    return self.preview(uid,cid,"sweep_batch",{"selected":selected,"revision":conf["revision"]},mid)
                 if arg=="preset":
                     changes={"sweep_minutes":30,"sweep_count":80,"sweep_capacity":500}
                 elif arg=="cleanup":
@@ -811,7 +857,7 @@ class GuardUI:
 
     def error(self,uid,exc):
         code=safe_error(exc)
-        messages={'sweep_empty':('暂无待查消息，开启后收到新消息再试。','No pending messages since enabling.'),
+        messages={'sweep_empty':('没有新消息或可自动补删的记录，请查看筛查记录。','No new messages or eligible automatic deletions. Check findings.'),
                   'sweep_capacity_busy':('待查条数超过新容量，请先筛查或选择更大容量。','Review the backlog first or choose a larger capacity.'),
                   'sweep_busy':('已排队或正在等待重试，请稍后刷新。','Queued or waiting to retry. Refresh later.'),
                   'sweep_inactive':('请检查定时筛查、AI 群管、语义识别、本地模型和额度。','Check scheduled review, AI, semantics, local model and budget.'),
@@ -854,6 +900,8 @@ class GuardUI:
                 status=self.text(uid,'明确的广告组合','Clear advertising combination') if local.get('local_ad') else (
                     self.text(uid,'疑似推广，需要进一步判断','Suspicious promotion; further review needed') if local.get('suspect') else self.text(uid,'未命中疑似组合','No suspicious combination'))
                 if local['protected']: status=self.text(uid,'已保护，仅供复核','Protected from automatic action')
+                if "invoice_service" in local["signals"]:
+                    status+=" · "+self.text(uid,"代开发票推广","Invoice service promotion")
                 if "piecework" in local["signals"]:
                     status+=" · "+self.text(uid,"按件计酬招揽","Paid task recruitment")
                 if "income_recruitment" in local["signals"]:
