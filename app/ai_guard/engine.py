@@ -16,7 +16,7 @@ from .config import AIConfig
 from .store import Repository
 from .assistant import Assistant, FEATURES
 from . import dialogue, ollama
-from . import rules, providers, images, sweeps, unified
+from . import rules, providers, images, sweeps, unified, independent
 
 LOG=logging.getLogger('groupguard.ai')
 REASON=_ui('AI 广告识别')
@@ -40,6 +40,8 @@ class Controller:
         self.controls=Queue(maxsize=64); self.closed=False; self.cooldown={}
         self.last_prune=0; self.server=None
         self.sweeps=sweeps.Sweeps(self)
+        self.independent=independent.Independent(self)
+        self.verifier=providers.verify
         self.assistant=Assistant(self)
 
     def _pool(self):
@@ -185,7 +187,7 @@ class Controller:
                 and not gate["suspect"] and not gate["local_ad"] and not gate["protected"]):
             # A Telegram photo is not marked normal until image checks finish.
             # The sweep only receives its visible caption, never the file or OCR.
-            self.sweeps.capture(item, message, config)
+            self.sweeps.capture({**item,"sweep_signals":gate["signals"]}, message, config)
         if (gate['normal'] or gate.get('full_only') and not config['semantic_enabled']) and not item.get('exact_memory'):
             if config['enabled']:
                 self.bot.store.stat(cid,'guard_passed')
@@ -338,22 +340,33 @@ class Controller:
             return self._unavailable(item,'vision_model_unconfigured')
         prompt_version=hashlib.sha256((providers.SYSTEM+json.dumps(providers.SCHEMA,sort_keys=True)).encode()).hexdigest()[:16]
         key=hashlib.sha256(f"{prompt_version}:{item['cid']}:{config['revision']}:{profile.signature}:{item['fingerprint']}:{bool(item.get('jpeg'))}".encode()).hexdigest()
+        return self._queue_model(item,profile,key)
+
+    def _queue_model(self,item,profile,key,*,verify=False):
         cached=self.repo.cache(item['cid'],key)
         if cached:
+            if verify:
+                self.bot.store.stat(item["cid"],"guard_verify_reused")
+                self.independent.finish(item,cached)
+                return True
             return self._verdict(item,cached,'cache')
-        if key in self.flights:
-            items=self.flights[key]['items']
-            if len(items)<100 and not any(i['mid']==item['mid'] and i['version']==item['version'] for i in items): items.append(item)
-            return
-        for waiting in self.waiting:
-            if waiting['key']==key:
-                if len(waiting['items'])<100 and not any(
-                        i['mid']==item['mid'] and i['version']==item['version'] for i in waiting['items']):
-                    waiting['items'].append(item)
-                return
+        pending=self.flights.get(key) or next((job for job in self.waiting if job["key"]==key),None)
+        if pending:
+            items=pending["items"]
+            if any(i['mid']==item['mid'] and i['version']==item['version'] for i in items):
+                return False
+            if len(items)>=100:
+                self._unavailable(item,'queue_full')
+                return False
+            items.append(item)
+            if verify:
+                self.bot.store.stat(item["cid"],"guard_verify_reused")
+            return True
         if len(self.waiting)+len(self.flights)>=self.config.queue_size:
-            return self._unavailable(item,'queue_full')
-        self.waiting.append({'key':key,'kind':'model','profile':profile,'items':[item]})
+            self._unavailable(item,'queue_full')
+            return False
+        self.waiting.append({'key':key,'kind':'model','profile':profile,'items':[item],'verify':verify})
+        return True
 
     def _inspect(self,file_id,poster=False,ocr=True):
         data=self.bot.api.fetch_photo(file_id,max_bytes=3_000_000)
@@ -362,6 +375,8 @@ class Controller:
         return self.image_reader(data)
 
     def _unavailable(self,item,reason):
+        if item.get("verify_id"):
+            return self.independent.finish(item)
         if item.get('poster_only'):
             return
         self.bot.store.stat(item['cid'],'guard_deferred')
@@ -380,6 +395,11 @@ class Controller:
         if not self.bot.access.allowed(item['cid']):
             return False
         config=self.repo.config(item['cid'])
+        if item.get("verify_id"):
+            case=self.repo.case(item["cid"],item["verify_id"])
+            if (not case or case["ai_check"]!="checking" or case["version"]!=item["version"]
+                    or not self.independent.eligible(case,config)):
+                return False
         if item.get('rotation_only') and not self.bot.rotation.wants_review(item):
             return False
         if item.get('poster_only'):
@@ -415,20 +435,29 @@ class Controller:
             future=flight['future']
             if not future.running() and not future.done() and not any(self._live_ocr(i) or self._valid(i) for i in flight['items']) and future.cancel():
                 del self.flights[key]
-                if flight['kind']=='model': self.repo.settle(flight['request_id'],{'input':0,'output':0,'total':0},cancelled=True)
+                if flight['kind']=='model':
+                    self.repo.settle(flight['request_id'],{'input':0,'output':0,'total':0},cancelled=True)
+                    if flight.get("verify"):
+                        for item in flight["items"]: self.independent.finish(item)
                 continue
             if not future.done(): continue
             del self.flights[key]
+            if flight.get("verify"):
+                # A single-slot local model may be holding up a manual sweep.
+                self.sweeps.next_tick=0
             try:
                 result=future.result()
             except Exception as exc:
                 if flight['kind']=='model':
                     self.repo.settle(flight['request_id'],getattr(exc,'usage',None),error=True)
-                    self.cooldown[flight['profile'].name]=time.monotonic()+30
+                    if not flight.get("verify"):
+                        self.cooldown[flight['profile'].name]=time.monotonic()+30
+                    else:
+                        self.cooldown[("verify",flight["profile"].pool)]=time.monotonic()+30
                 for item in flight['items']:
                     if flight['kind']=='image' and self._live_ocr(item):
                         self.bot.ocr.submit(item['photo_id'],item['keyword_context'])
-                    if self._valid(item): self._unavailable(item,'image_inspection_failed' if flight['kind']=='image' else 'ai_request_failed')
+                    if flight.get('verify') or self._valid(item): self._unavailable(item,'image_inspection_failed' if flight['kind']=='image' else 'ai_request_failed')
                 continue
             if flight['kind'] == 'video':
                 for item in flight['items']:
@@ -502,39 +531,52 @@ class Controller:
                 except Exception:
                     self.repo.settle(flight['request_id'],error=True)
                     for item in flight['items']:
-                        if self._valid(item): self._unavailable(item,'invalid_ai_output')
+                        if flight.get('verify') or self._valid(item): self._unavailable(item,'invalid_ai_output')
                     continue
                 first=flight['items'][0]
                 self.bot.store.stat(first['cid'],'guard_completed')
                 self.bot.store.stat(first['cid'],'guard_inference_ms',int((time.monotonic()-flight['started'])*1000))
                 self.repo.cache_put(first['cid'],key,verdict,ttl=3600)
                 for item in flight['items']:
-                    if self._valid(item): self._verdict(item,verdict,'ai')
-        for pending in sorted(self.waiting,key=lambda p:p['kind']=='assistant'):
+                    if flight.get("verify"):
+                        self.independent.finish(item,verdict)
+                    elif self._valid(item):
+                        self._verdict(item,verdict,'ai')
+        for pending in sorted(self.waiting,key=lambda p:(p['kind']=='assistant',p.get("verify",False))):
             if pending['kind']=='assistant':
                 if (pending['expires']<time.monotonic() or
                     self._slots(pending['profile'])):
                     self.assistant.dispatch(pending)
                 continue
             profile=pending['profile']; items=[i for i in pending['items'] if self._valid(i) and self.bot.access.models(i['cid'])]
+            verify=pending.get("verify",False)
+            if verify:
+                for stale in pending["items"]:
+                    if stale not in items: self.independent.finish(stale)
             if not items:
                 self.waiting.remove(pending); continue
-            if self.cooldown.get(profile.name,0)>time.monotonic():
+            if (self.cooldown.get(profile.name,0)>time.monotonic() or
+                    verify and self.cooldown.get(("verify",profile.pool),0)>time.monotonic()):
                 self.waiting.remove(pending)
                 for item in items: self._unavailable(item,'provider_cooldown')
                 continue
             if not self._slots(profile): continue
+            if verify and any(f.get("verify") for f in self.flights.values()): continue
             self.waiting.remove(pending); first=items[0]
             request_id=uuid.uuid4().hex
-            amount=providers.reservation(profile,first['text'],bool(first.get('jpeg')),first['targets'])
+            amount=providers.reservation(profile,first['text'],bool(first.get('jpeg')),first['targets'],
+                                         system=providers.VERIFY_SYSTEM if verify else providers.SYSTEM)
             if not self.repo.reserve(request_id,first['cid'],profile,amount,self.repo.config(first['cid'])['daily_tokens']):
                 for item in items: self._unavailable(item,'daily_budget_exhausted')
                 continue
             try:
-                future=self._pool().submit(self.classifier,profile,first['text'],first['targets'],first.get('jpeg'))
+                future=self._pool().submit(self.verifier if verify else self.classifier,profile,first['text'],first['targets'],first.get('jpeg'))
             except RuntimeError:
-                self.repo.settle(request_id,error=True)
+                self.repo.settle(request_id,{'total':0},cancelled=True)
+                for item in items: self._unavailable(item,'worker_unavailable')
                 continue
+            if verify:
+                self.bot.store.stat(first["cid"],"guard_verify_requests")
             self.bot.store.stat(first['cid'],'guard_model')
             self.flights[pending['key']]={**pending,'items':items,'future':future,'request_id':request_id,'started':time.monotonic()}
         apply_deadline=time.monotonic()+.25
@@ -615,10 +657,13 @@ class Controller:
                 message,edited=item.pop('capture')
                 self.assistant.capture(item,message,config,edited)
             return  # Cache normal outcomes, never persist normal chat text.
+        if (source in ("ai","cache") and verdict["label"]=="ad" and verdict["confidence"]<.85
+                and not gate["strong"] and not gate["local_ad"]):
+            return
         case=self.repo.record(item,verdict,source)
         self.bot.store.audit(item['cid'],item['mid'],item['uid'],REASON,'observed','ai',
                              rule_key=verdict['category'],match_kind=source)
-        if (verdict['label']!='ad' or verdict['confidence']<config['threshold'] or config['observe_only']
+        if (verdict['label']!='ad' or config['observe_only']
                 or item.get('observing') or self.unified.settings(item['cid'])['observe_only']
                 or case['version']!=item['version'] or case['strike'] or case['stage']!='none'
                 or case['status'] in ('corrected','confirmed','deleted')):
@@ -627,8 +672,16 @@ class Controller:
                 or gate['strong'] and
                 set(gate['signals']) & {'solicitation','commercial','profile','custom_pattern'}):
             self.repo.update_case(case['id'],status='needs_review')
-            return  # A model must not turn one URL or QR into an automatic mute.
-        self._sanction(item,config,case)
+            if source in ("ai","cache") or source=="memory" and item.get("exact_memory"):
+                message = item.get("message",{})
+                risk = (item.get("forwarded") or message.get("reply_markup") or message.get("media_group_id")
+                        or sweeps.hint(message,item.get("local_text") or item["text"])
+                        or item.get("unsafe_media") or item.get("low_ocr") or item.get("sensitive_qr")
+                        or item.get("has_contact") and "contact" not in gate["signals"])
+                self.independent.consider(case,config,protected=risk,thread=item["thread"])
+            return
+        if verdict['confidence']>=config['threshold']:
+            self._sanction(item,config,case)
 
     def _sanction(self,item,config,case,*,deleted=False):
         delete_only=unified.active(config) and not config["unified_ladder"]
@@ -737,8 +790,10 @@ class Controller:
                 or not self.bot.access.allowed(cid) or case['status']=='corrected' or not config['enabled'] or config['observe_only']
                 or self.unified.settings(cid)['observe_only'] or config['revision']!=previous.get('revision')
                 or self.repo.has(cid,'user_white',uid) or not self.repo.current(cid,case['message_id'],case['version'])
-                or case['source']=='sweep' and (not self.sweeps.available(cid,config)
-                    or int(time.time())-case["created_at"]>86400
+                or previous.get("independent") and case["source"]!="memory" and not self.bot.access.models(cid)
+                or case['source']=='sweep' and not self.sweeps.available(cid,config)
+                or (case['source']=='sweep' or previous.get("independent")) and (
+                    not 0 <= int(time.time())-case["created_at"] <= 86400
                     or not self.repo.db.execute("SELECT 1 FROM ai_seen WHERE chat_id=? AND message_id=? AND user_id=?",
                                                 (cid,case["message_id"],uid)).fetchone())
                 or int(time.time())-previous.get("queued_at",case["created_at"])>600):
@@ -764,10 +819,12 @@ class Controller:
                 self.bot.store.stat(cid,'deleted'); self.bot.store.stat(cid,'ai_ads')
                 if case['source']=='sweep':
                     self.bot.store.stat(cid,'sweep_deleted')
+                if previous.get("independent") and case["source"]!="memory":
+                    self.bot.store.stat(cid,"guard_independent_deleted")
                 if unified.active(config):
                     if case['source']=='backfill':
                         self.bot.store.stat(cid,'guard_backfill_ok')
-                    elif case['source']!='sweep':
+                    elif case['source']!='sweep' and not previous.get('independent'):
                         self.unified.backfill(case,config)
                     self.unified.discard(cid,case['message_id'])
                 if delete_only: return
@@ -844,7 +901,7 @@ class Controller:
         elif op=='configure':
             changes=data.get('changes',{})
             if not isinstance(changes,dict) or type(data.get('revision')) is not int: raise ValueError('revision_required')
-            if not self.bot.access.models(cid) and (set(changes) & {'ad_mode','review_score','risk_enabled','second_review','profile','daily_tokens','watch','digest_hour','rich_replies',*dialogue.SETTINGS} or changes.get('semantic_enabled') is True):
+            if not self.bot.access.models(cid) and (set(changes) & {'decision_mode','ad_mode','review_score','risk_enabled','second_review','profile','daily_tokens','watch','digest_hour','rich_replies',*dialogue.SETTINGS} or changes.get('semantic_enabled') is True):
                 raise ValueError('model_access_denied')
             if changes.get('profile') and changes['profile'] not in self.config.profiles: raise ValueError('unknown_model_profile')
             current=self.repo.config(cid)
@@ -906,7 +963,7 @@ class Controller:
                     or case["version"]!=data["version"] or conf["revision"]!=data["revision"]):
                 raise ValueError("stale_settings")
             if data["action"]=="ignore":
-                self.repo.update_case(case["id"],status="corrected")
+                self.repo.update_case(case["id"],status="corrected",ai_check="")
             elif data["action"]!="remove" or not self.sweeps.remove(case,conf):
                 raise ValueError("sweep_stale")
             result={"status": self.repo.case(cid,case["id"])["status"]}

@@ -6,7 +6,7 @@ from datetime import datetime
 
 from .dialogue import DEFAULT_MODE, MODES
 from .store import DEFAULTS, MODERATION_MODES
-from . import unified
+from . import independent, unified
 
 
 def render(db,cid,tz):
@@ -28,6 +28,9 @@ def render(db,cid,tz):
         for label,value in (('今日AI请求',usage[0]),('记账Token',usage[1]),('含估算请求',usage[2]),
                             ('统一智能防护',unified.PRESETS[config['unified_mode']][0] if unified.active(config) else '未接管'),
                             ('广告审核模式',unified.PRESETS[config['unified_mode']][0] if unified.active(config) else MODERATION_MODES[config['ad_mode']][0]),
+                            ('AI 独立判定',independent.MODES[config["decision_mode"]][0]),
+                            ('独立删除',stats.get("guard_independent_deleted",0)),
+                            ('二审请求',stats.get("guard_verify_requests",0)),
                             ('同广告回删成功',stats.get('guard_backfill_ok',0)),('刷屏确认广告',stats.get('guard_window_ads',0)),
                             ('进入群管',stats.get('guard_checked',0)),('广告送审请求',stats.get('guard_model',0)),
                             ('复核判为正常',stats.get('guard_reviewed_normal',0)),('合并处罚',stats.get('guard_merged',0)),

@@ -17,6 +17,7 @@ MODERATION_MODES = {
 DEFAULTS = {
     "unified_enabled": False, "unified_mode": "enhanced", "unified_review": True,
     "unified_history": True, "unified_ladder": True, "unified_windows": True,
+    "decision_mode": "enhanced",
     "ad_mode": "enhanced", "review_score": 60, "risk_enabled": True, "second_review": True,
     "ad_edits": True, "flexible_rotation": True,
     "sweep_minutes": 0, "sweep_count": 80, "sweep_capacity": 500, "sweep_cleanup": False,
@@ -90,9 +91,15 @@ class Repository:
                     self.db.execute('ALTER TABLE '+table+' ADD COLUMN '+column+' '+definition)
         if 'memory_id' not in {row[1] for row in self.db.execute('PRAGMA table_info(ai_cases)')}:
             self.db.execute('ALTER TABLE ai_cases ADD COLUMN memory_id INTEGER NOT NULL DEFAULT 0')
+        columns = {r[1] for r in self.db.execute("PRAGMA table_info(ai_cases)")}
+        if "ai_check" not in columns:
+            self.db.execute("ALTER TABLE ai_cases ADD COLUMN ai_check TEXT NOT NULL DEFAULT ''")
+        if "check_score" not in columns:
+            self.db.execute("ALTER TABLE ai_cases ADD COLUMN check_score REAL")
         self.db.execute("CREATE INDEX IF NOT EXISTS ai_memory_photo ON ai_memory(chat_id,image_id_hash) WHERE active=1")
         # Restarting must never replay an uncertain external operation silently.
         self.db.execute("UPDATE ai_cases SET status='needs_review',stage='none' WHERE stage IN ('deleting','muting','unmuting')")
+        self.db.execute("UPDATE ai_cases SET ai_check='unavailable' WHERE ai_check='checking' AND status='needs_review'")
         self.db.execute("UPDATE ai_requests SET status='interrupted' WHERE status='pending'")
 
     @contextmanager
@@ -119,7 +126,10 @@ class Repository:
         for key, value in changes.items():
             if isinstance(DEFAULTS[key], bool) and type(value) is not bool:
                 raise ValueError("invalid_boolean")
-        from . import sweeps, unified
+        from . import sweeps, unified, independent
+        mode = changes.get("decision_mode", config["decision_mode"])
+        if not isinstance(mode, str) or mode not in independent.MODES:
+            raise ValueError("invalid_policy")
         for key, choices in sweeps.LIMITS.items():
             if key in changes and (type(changes[key]) is not int or changes[key] not in choices):
                 raise ValueError("invalid_policy")
@@ -262,7 +272,7 @@ class Repository:
         stats=self.store.stats(cid,day)
         for name in ('checked','passed','local','memory','model','cached','reviewed_normal','risk','deferred',
                      'inference_ms','completed','protected','merged','retry_ok','retry_failed','model_ads',
-                     'unified','disputed','backfill_queued','backfill_ok','window_ads','delete_only_fallback'):
+                     'unified','disputed','backfill_queued','backfill_ok','window_ads','delete_only_fallback','independent_deleted','verify_requests','verify_reused','verify_failed'):
             result[name]=stats.get('guard_'+name,0)
         result['bulk_requested']=stats.get('flood_cleanup_requested',0)+stats.get('cross_cleanup_requested',0)
         result['accounts']=self.db.execute(
@@ -308,7 +318,7 @@ class Repository:
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,message_id) DO UPDATE SET version=excluded.version,
           fingerprint=excluded.fingerprint,text=excluded.text,domains=excluded.domains,image_hash=excluded.image_hash,perceptual=excluded.perceptual,label=excluded.label,
           confidence=excluded.confidence,category=excluded.category,reason=excluded.reason,source=excluded.source,status=excluded.status,updated_at=excluded.updated_at,
-          created_at=excluded.created_at,attempts=0,next_at=0,until_at=0,previous='{}'""",
+          created_at=excluded.created_at,ai_check='',check_score=NULL,attempts=0,next_at=0,until_at=0,previous='{}'""",
           (item['cid'],item['mid'],item['uid'],item['version'],item['fingerprint'],item['text'],json.dumps(item['targets']),item.get('image_hash',''),item.get('perceptual',''),
            verdict['label'],verdict['confidence'],verdict['category'],verdict['reason'][:160],source,status,now,now))
         self.db.execute('UPDATE ai_cases SET urls=?,image_id_hash=?,memory_id=? WHERE chat_id=? AND message_id=?',
@@ -316,7 +326,7 @@ class Repository:
         return dict(self.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND message_id=?",(item['cid'],item['mid'])).fetchone())
 
     def update_case(self, case_id, **changes):
-        allowed={'status','stage','strike','until_at','previous','attempts','next_at'}
+        allowed={'ai_check','check_score','status','stage','strike','until_at','previous','attempts','next_at'}
         if not changes or set(changes)-allowed:
             raise ValueError("invalid_case_update")
         changes['updated_at']=int(time.time())
@@ -344,10 +354,17 @@ class Repository:
 
     def feedback(self, cid, case_id, actor, label):
         case=self.case(cid,case_id)
-        if not case or case['source'] in ('rule','sweep') or label not in ('ad','normal'):
+        if not case or case['source']=='rule' or label not in ('ad','normal'):
             raise ValueError("invalid_feedback")
+        if case["source"]=="sweep":
+            from .sweeps import Sweeps
+            if (case["stage"]!="none" or case["reason"]!="sweep_review"
+                    or label=="ad" and not Sweeps.can_memorize(case)):
+                raise ValueError("invalid_feedback")
         with self.transaction():
             self.db.execute("INSERT INTO ai_feedback(chat_id,case_id,actor,label,created_at) VALUES(?,?,?,?,?)",(cid,case_id,actor,label,int(time.time())))
+            if case["ai_check"]=="checking":
+                self.update_case(case_id,ai_check="")
             if label=='ad':
                 self.db.execute("INSERT INTO ai_memory(chat_id,case_id,fingerprint,text,domains,image_hash,perceptual,actor,created_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,fingerprint) DO UPDATE SET active=1,actor=excluded.actor,case_id=excluded.case_id",
                     (cid,case_id,case['fingerprint'],case['text'],case['domains'],case['image_hash'],case['perceptual'],actor,int(time.time())))

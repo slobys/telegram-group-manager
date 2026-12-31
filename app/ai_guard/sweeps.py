@@ -10,7 +10,7 @@ from itertools import islice
 from ..moderation import compact
 from ..promotion import detect as promotion_detect
 from ..variants import simplify
-from . import ollama, providers, rules, unified
+from . import independent, ollama, providers, rules, unified
 
 INTERVALS = (0, 30, 60, 120, 180, 360)
 COUNTS = (0, 20, 40, 80, 120, 160)
@@ -45,8 +45,7 @@ _PROMPT = (
 _BAIT_NAME = re.compile(r"极品甜妹|反差萌妹|同城约会|看我(?:签名|简介|主页)|同城可约")
 _BAIT_TEXT = re.compile(r"(?:清纯|甜美|清纯甜美|可爱|反差)(?:风|系)|(?:当前|现在|今晚|今天)(?:有空|空闲|可约)")
 _PROJECT = re.compile(r"(?:我的?)?(?:主页|简介|签名)(?:上)?(?:展示着?|有|更新了?)(?:最新|新)?项目(?:的)?(?:情况|详情|介绍|信息)?")
-# No deletion on the strength of the model alone. Only tightly bounded, explicit
-# contact instructions AND a commercial promise can qualify for opt-in cleanup.
+# The conservative path requires a task, a commercial promise and a contact instruction.
 _OFFER = re.compile(r"日[赚入]|返佣|高薪|保底|日结|包赢|稳赚|一百一张|待遇(?:优厚|丰厚)|佣金[0-9一二三四五六七八九十百千万]")
 _TASK = re.compile(r"招募|兼职|招聘|接单|招人|代充|出售|拍摄?|兄弟|刷单|投资|代理|球赛")
 _CTA = re.compile(r"加我|私[聊信]我|找我|联系(?:我|客服)|扫码加入|进群领取|下单找|(?:点|看|戳|查)我(?:的)?(?:主页|签名|简[介届屇])")
@@ -144,10 +143,13 @@ class Sweeps:
             return
         changed = {k for k in before if before[k] != after[k]} - {"revision"}
         if (group["revision"] != before["revision"] or not self.available(cid, after)
-                or changed - LIMITS.keys()):
+                or changed - LIMITS.keys() - {"decision_mode","sweep_cleanup"}):
             self.forget(cid)
             return
-        # Timing-only changes do not invalidate existing samples or an outstanding request.
+        # Changes to timing or decision policy must not discard unscreened messages.
+        # An in-flight request under the old policy cannot authorize a new action.
+        if changed & {"decision_mode","sweep_cleanup"}:
+            group["results"].clear()
         group.update(revision=after["revision"], count=after["sweep_count"])
         if group["rows"] and group["next"] and "sweep_minutes" in changed:
             group["next"] = next(iter(group["rows"].values()))["stamp"] + after["sweep_minutes"]*60
@@ -208,7 +210,11 @@ class Sweeps:
                    and not message.get("video") and len(original) <= min(240, conf["content_chars"])
                    and not _VETO.search(original) and not _VETO.search(folded)
                    and not item["targets"] and bool(_TASK.search(folded) and _OFFER.search(folded) and _CTA.search(folded)))
+        protected = (bool(message.get("reply_markup") or message.get("media_group_id"))
+                     or len(original)>min(240,conf["content_chars"])
+                     or bool(item["targets"] and "contact" not in item.get("sweep_signals", ())))
         rows[mid] = dict(cid=cid, mid=mid, uid=uid, thread=item["thread"], version=item["version"],
+                         protected=protected,
                          fingerprint=item["fingerprint"], text=text, targets=[], received=item["received"],
                          hint=hint(message, original), cleanup=cleanup, stamp=now)
         if len(rows) > min(CAPACITY, conf["sweep_capacity"]):
@@ -223,10 +229,10 @@ class Sweeps:
         if not self.available(cid, conf):
             raise ValueError("sweep_inactive")
         # Manual review also works after a restart, with an empty inbox, or
-        # during model backoff. Never resubmit saved excerpts to the model.
+        # during model backoff. Only borderline cases need a fresh, blind check.
         queued = 0
         if conf["sweep_cleanup"] and self.can_remove(cid, conf):
-            queued = self.enqueue_saved(cid, conf, self.matches(cid, conf))
+            queued = self.enqueue_saved(cid, conf, self.matches(cid, conf, manual=True), manual=True)
         if not group or not group["rows"] or group["revision"] != conf["revision"]:
             if not queued:
                 raise ValueError("sweep_empty")
@@ -261,33 +267,85 @@ class Sweeps:
             return None
         return rule
 
-    def matches(self, cid, conf):
+    @staticmethod
+    def can_memorize(case):
+        if (case["source"]!="sweep" or case["reason"]!="sweep_review" or case["ai_check"] in ("protected","checking")
+                or case["status"] not in ("needs_review","deleted") or case["stage"]!="none"
+                or not case["text"] or case["confidence"]<.85 or not independent.safe(case["text"])):
+            return False
+        item=rules.prepare({"text":case["text"], "chat":{"id":case["chat_id"]},
+                            "from":{"id":case["user_id"]},"message_id":case["message_id"]})
+        return (item["version"]==case["version"]==case["fingerprint"] and not item["has_contact"])
+
+    def saved_action(self, case, conf, manual):
+        # Reconstruct only complete, unaltered plain text. No inference on a partial
+        # projection, an old quoted post or a finding previously dismissed by an admin.
+        if case["ai_check"] in ("protected","checking","disagree"):
+            return None
+        if case["source"]=="sweep":
+            if case["reason"]!="sweep_review" or not self.eligible(case):
+                return None
+        elif (not manual or case["source"] not in ("ai","cache") or case["label"]!="ad"
+              or case["reason"].startswith("[protected]") or case["status"]!="needs_review"
+              or not self.ai.independent.eligible(case,conf)):
+            return None
+        if self.confirmed_template(case,conf):
+            return "template"
+        if not conf["sweep_cleanup"] or case["ai_check"]=="unavailable" and int(time.time())-case["updated_at"]<300:
+            return None
+        text = case["text"]
+        if not text or len(text)>240 or not independent.safe(text):
+            return None
+        restored = rules.prepare({"chat":{"id":case["chat_id"]}, "from":{"id":case["user_id"]},
+                                  "message_id":case["message_id"], "text":text})
+        if (restored["version"]!=case["version"] or case["version"]!=case["fingerprint"]
+                or restored["has_contact"] or rules.signals(restored,conf)["protected"]):
+            return None
+        if (case["source"]=="sweep" and not _VETO.search(text)
+                and _TASK.search(text) and _OFFER.search(text) and _CTA.search(text)):
+            if case["confidence"]>=max(.98, unified.screening(conf)["threshold"]):
+                return "offer"
+            if case["category"] not in ("job","redirect","scam"):
+                return None  # A contradictory offer category needs human review.
+        action=independent.decision(conf,case)
+        return action if action=="direct" or manual and action=="checking" else None
+
+    def matches(self, cid, conf, *, manual=False):
         if not self.can_remove(cid, conf):
             return []
         # Indexed per-group query, bounded work per button click. Keep only
         # version-pinned IDs in confirmation drafts, never chat text.
         rows = self.repo.db.execute(
-            "SELECT * FROM ai_cases WHERE chat_id=? AND source='sweep' AND status='needs_review' "
-            "AND stage='none' AND attempts=0 AND strike=0 AND previous='{}' AND reason='sweep_review' "
+            "SELECT * FROM ai_cases WHERE chat_id=? AND status='needs_review' "
+            "AND ((source='sweep' AND reason='sweep_review') OR "
+            "(? AND source IN ('ai','cache') AND label='ad' AND reason NOT LIKE '[protected]%')) "
+            "AND stage='none' AND attempts=0 AND strike=0 AND previous='{}' "
+            "AND ai_check NOT IN ('protected','checking','disagree') "
             "AND confidence>=? AND created_at>=? ORDER BY id DESC LIMIT ?",
-            (cid, max(.95, unified.screening(conf)["threshold"]), int(time.time())-86400, RECHECK_SCAN))
+            (cid, manual, min(max(.95,unified.screening(conf)["threshold"]),independent.cutoffs(conf)[1]),
+             int(time.time())-86400, RECHECK_SCAN))
         matches = []
         for case in rows:
-            if self.confirmed_template(case, conf) and self.eligible(case):
+            if self.saved_action(case, conf, manual):
                 matches.append({"id":case["id"], "version":case["version"]})
                 if len(matches) >= RECHECK_LIMIT:
                     break
         return matches
 
-    def enqueue_saved(self, cid, conf, selected):
+    def enqueue_saved(self, cid, conf, selected, *, manual=False):
         if not self.can_remove(cid, conf) or not 0 < len(selected) <= RECHECK_LIMIT:
             return 0
         queued = 0
         for ref in selected:
             case = self.repo.case(cid, ref["id"])
-            if (case and case["version"] == ref["version"] and not case["attempts"] and case["previous"] == "{}"
-                    and self.confirmed_template(case, conf) and self.remove(case, conf)):
-                queued += 1
+            if (not case or case["version"]!=ref["version"] or case["attempts"]
+                    or case["previous"]!="{}"):
+                continue
+            action = self.saved_action(case,conf,manual)
+            if action in ("template","offer"):
+                queued += int(self.remove(case,conf))
+            elif action:
+                queued += int(self.ai.independent.consider(case,conf,thread="saved"))
         return queued
 
     def summary(self, cid):
@@ -319,7 +377,7 @@ class Sweeps:
     def signature(row):
         # Version includes media and hidden destinations. Never share a result across
         # topics, safety gates, or a different nickname-derived hint.
-        return row["thread"], row["version"], row["hint"], row["cleanup"]
+        return row["thread"], row["version"], row["hint"], row["cleanup"], row["protected"]
 
     def expire(self, cid, group, now):
         expired = []
@@ -414,7 +472,8 @@ class Sweeps:
             self.bot.store.stat(cid, "guard_model")
             group.update(state="running", retry=0, busy={row["mid"] for row in items})
             ai.flights[request_id] = dict(kind="sweep", profile=profile, future=future, items=items, keys=keys,
-                                          group=group, cid=cid, request_id=request_id, started=now)
+                                          group=group, cid=cid, request_id=request_id, started=now,
+                                          decision=conf["decision_mode"], cleanup=conf["sweep_cleanup"])
             return
 
     def finish(self, key, flight):
@@ -436,6 +495,7 @@ class Sweeps:
         self.next_tick = 0
         conf = self.repo.config(cid)
         if (self.groups.get(cid) is not group or conf["revision"] != group["revision"]
+                or flight["decision"]!=conf["decision_mode"] or flight["cleanup"]!=conf["sweep_cleanup"]
                 or flight["profile"] != self.ai.config.profiles.get(conf["profile"])
                 or not self.available(cid, conf)):
             return
@@ -462,7 +522,7 @@ class Sweeps:
             group["checked"] += 1
             score, kind = group["results"][self.signature(row)]
             # Weak profile bait always stays human-only, even if the model says ad.
-            if score < 70 and not row["hint"]:
+            if score < 85 and not row["hint"]:
                 continue
             verdict = {"label": "uncertain", "confidence": score/100, "category": kind,
                        "reason": row["hint"] or "sweep_review"}
@@ -470,10 +530,12 @@ class Sweeps:
             group["hits"] += 1
             self.bot.store.audit(cid, mid, row["uid"], "AI 广告识别", "observed", "ai",
                                  rule_key=kind, match_kind="sweep")
-            if (conf["sweep_cleanup"] and not row["hint"] and self.can_remove(cid, conf)
-                    and (row["cleanup"] and score/100 >= max(.98, unified.screening(conf)["threshold"])
-                         or self.confirmed_template(case, conf))):
-                self.remove(case, conf)
+            if not row["hint"] and conf["sweep_cleanup"] and self.can_remove(cid,conf):
+                if (row["cleanup"] and score/100 >= max(.98, unified.screening(conf)["threshold"])
+                        or self.confirmed_template(case, conf)):
+                    self.remove(case,conf)
+                else:
+                    self.ai.independent.consider(case,conf,protected=row["protected"],thread=row["thread"])
         count = group["checked"] - checked
         if count:
             self.bot.store.stat(cid, "sweep_checked", count)
@@ -503,7 +565,7 @@ class Sweeps:
         if not self.can_remove(case["chat_id"], conf) or not self.eligible(case):
             return False
         previous = {"delete_only":True, "revision":conf["revision"], "bot_owned":False, "queued_at":int(time.time())}
-        self.repo.update_case(case["id"], stage="delete_wait", status="pending", previous=json.dumps(previous))
+        self.repo.update_case(case["id"], stage="delete_wait", status="pending", ai_check="", previous=json.dumps(previous))
         # The poller applies the standard retry and time limits on its next tick.
         # Never block a single poll by synchronously deleting a whole batch.
         return True
