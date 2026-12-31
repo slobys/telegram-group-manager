@@ -2052,6 +2052,7 @@ class GroupBot:
         if message.get("left_chat_member"):
             left = message["left_chat_member"].get("id")
             if left:
+                self.ai.assistant.clear_dialogues(chat_id, left)
                 self.raffles.drop_member(chat_id, left)
                 previous = self.store.pending(chat_id, left)
                 if previous and previous.get("message_id"):

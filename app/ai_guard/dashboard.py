@@ -26,6 +26,12 @@ def render(db,cid,tz):
                           ('qa','Ollama 问答'),('questions','主动答疑'),('review','群规复核'),('digest','总结采样'),('daily','自动日报')):
             body+=f'<p>{label}：{"开启" if config.get(key,False) else "关闭"}</p>'
         body+='<p>回复格式：'+('自动排版' if config.get('rich_replies',True) else '纯文本')+'</p>'
+        if config.get('qa') and config.get('dialogue', True):
+            limits = ' · '.join(esc(config.get(key, default)) + unit for key, default, unit in (
+                ('dialogue_turns', 5, ' 轮'), ('dialogue_minutes', 30, ' 分钟'), ('dialogue_chars', 4000, ' 字')))
+            body+='<p>对话记忆：'+limits+' · 直接续聊：'+('开启' if config.get('followups',True) else '关闭')+'</p>'
+        else:
+            body+='<p>对话记忆：未启用</p>'
         body+='<p>禁言分钟阶梯（0为永久）：'+esc(config.get('mute_minutes',[1440,10080,0]))+'</p></div>'
         for table,title,columns,query in (
             ('ai_cases','最近判定和处罚',('编号','用户','结果','原因'),

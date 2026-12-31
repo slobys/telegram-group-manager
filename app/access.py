@@ -137,9 +137,12 @@ class Access:
 
     def membership(self, event):
         member = event.get("new_chat_member") or {}
-        if not is_current_member(member) or (member.get("user") or {}).get("id") != self.bot.bot_id:
+        if (member.get("user") or {}).get("id") != self.bot.bot_id:
             return
         chat = event["chat"]
+        if not is_current_member(member):
+            self.bot.ai.assistant.forget(chat["id"])
+            return
         old = event.get("old_chat_member") or {}
         joining = old.get("status") in ("left", "kicked") or (
             old.get("status") == "restricted" and not old.get("is_member")

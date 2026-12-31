@@ -11,6 +11,7 @@ from collections import OrderedDict
 from ..i18n import render, msg
 from .management import safe_error
 from .assistant import FEATURES, FAILURES
+from .dialogue import PRESETS, SETTINGS
 from .ollama import local as local_model, SECRET
 from .config import ROUTES
 
@@ -31,6 +32,13 @@ OPTIONS={
 REPLY_FORMATS={
     'rich':('自动排版','Formatted'),
     'plain':('纯文本','Plain text'),
+}
+DIALOGUE_LABELS={
+    'dialogue':('🧠 对话记忆','🧠 Conversation memory'),
+    'followups':('💬 直接续聊（无需问号）','💬 Continue without a question mark'),
+    'dialogue_turns':('记忆轮数','Turns'),
+    'dialogue_minutes':('有效期（分钟）','Lifetime in minutes'),
+    'dialogue_chars':('历史字数上限','History characters'),
 }
 
 DOC='https://slobys.github.io/telegram-group-manager/moderation/ai-guard.html'
@@ -104,6 +112,10 @@ class GuardUI:
                        b(tr('🔌 连接测试与预热','🔌 Test and warm up'),route('run','probe'))])
             kb.append([b(tr('⚙️ 模型与策略','⚙️ Models and policy'),route('view','config'))])
             kb.append([b(('✅ ' if conf['enabled'] else '⭕ ')+tr('AI 群管总开关','Master switch'),route('toggle','enabled'))])
+            if conf['qa'] and conf['dialogue']:
+                lines.append(tr('回复自己的 AI 答案可继续对话。/new 重开当前话题，/forget 清除你在本群的问答记忆。',
+                                'Reply to your own AI answer to continue. /new resets this topic, /forget clears your Q&A in this group.'))
+            kb.append([b(tr(*DIALOGUE_LABELS['dialogue'])+' · '+(tr('开启','On') if conf['dialogue'] else tr('关闭','Off')),route('view','dialogue'))])
             for key,labels in OPTIONS.items():
                 if key=='questions' and not conf['qa'] or key=='daily' and not conf['digest']: continue
                 kb.append([b(('✅ ' if conf[key] else '⭕ ')+tr(*labels),route('toggle',key))])
@@ -117,6 +129,32 @@ class GuardUI:
                 kb.append([b(tr('📑 立即总结','📑 Summarize now'),route('run','summary')),
                            b(f"🕘 {conf['digest_hour']:02}:00 {self.bot.store.tz}",route('edit','digest_hour'))])
             kb.append([{'text':tr('📖 Windows 接入教程','📖 Windows setup'),'url':DOC.replace('ai-guard.html','ollama.html')}])
+        elif tab=='dialogue' and models:
+            lines.append(tr('🧠 对话记忆 · 仅本群','🧠 Conversation memory · This group'))
+            if not (conf['enabled'] and conf['qa'] and local_model(profile)):
+                lines.append(tr('当前未运行。请在本地助手选择模型，打开总开关和指定问答。','Inactive. Select Ollama and enable the master switch and Ask the bot.'))
+            lines.append(tr('用 /ask 提问，再回复机器人给你的回答。只沿用你在本群、当前话题、这条对话里的前文。回答在群内公开。',
+                            'Ask with /ask, then reply to your own answer. Context stays in your thread, group and topic. Answers are public in the group.'))
+            lines.append(tr('每轮为一问一答。仅存内存，到期或重启后清除。更改下方设置会清空本群问答记忆。',
+                            'One turn is a question and answer. In RAM only, lost on expiry or restart. Changing these settings clears group Q&A memory.'))
+            for key in ('dialogue','followups'):
+                if key=='followups' and not conf['dialogue']: continue
+                kb.append([b(('✅ ' if conf[key] else '⭕ ')+tr(*DIALOGUE_LABELS[key]),route('dialog',key))])
+            if conf['dialogue']:
+                for key,options in PRESETS.items():
+                    kb.append([b(tr(*DIALOGUE_LABELS[key])+' · '+str(conf[key]),route('view','dialogue'))])
+                    kb.append([b(('✅ ' if conf[key]==n else '')+str(n),route('dialog',f'{key}={n}')) for n in options])
+            kb += [[b(tr('🧹 清除本群问答记忆','🧹 Clear group Q&A memory'), route('dialog','clear'))],
+                   [b(tr('📖 功能说明','📖 How it works'),route('view','dialogue_help'))],
+                   [b(tr('🏠 返回本地助手','🏠 Back to assistant'),route('view','assistant'))]]
+        elif tab=='dialogue_help' and models:
+            lines += [tr('同一话题中回复自己收到的 AI 回答即可追问。关掉直接续聊时，请在回复中加问号或使用 /ask。关掉记忆后只做单轮回答。',
+                         'Reply to an AI answer you received. With follow-ups off, use a question mark or /ask in your reply. With memory off, each question stands alone.'),
+                      tr('单独发送 /ask 或 @机器人 会另起一条对话。/new 清除你在当前话题的记忆。/forget 清除你在本群所有话题的记忆。',
+                         'A standalone /ask or mention starts a separate chain. /new resets your current topic. /forget clears your memory across this group.'),
+                      tr('不回读聊天记录。历史按轮数、时长和字数限制，额度不足时优先舍弃较早的内容。清除不删除群消息，不影响广告记忆和总结。',
+                         'No chat history fetch. Context is bounded by turns, age, size and budget. Clearing does not delete messages or affect ad memory or summaries.')]
+            kb.append([b(tr('⬅️ 返回对话记忆','⬅️ Back to conversation memory'),route('view','dialogue'))])
         elif tab=='routes' and models:
             lines.append(tr('🔀 本群线路 · ','🔀 Group route · ')+route_name(profile))
             lines.append(tr('home 跟随服务器默认线路。固定线路只影响本群。故障时继续本地过滤，不自动改投其他线路。',
@@ -220,7 +258,7 @@ class GuardUI:
         while len(self.drafts)>200: self.drafts.popitem(last=False)
         tr=lambda cn,en:self.text(uid,cn,en)
         if op=='configure':
-            labels={**OPTIONS,'digest_hour':('日报整点','Daily hour'),'watch':('额外审核词','Extra risk words'),
+            labels={**OPTIONS,**DIALOGUE_LABELS,'digest_hour':('日报整点','Daily hour'),'watch':('额外审核词','Extra risk words'),
                     'enabled':('AI 群管总开关','Master switch'),'local_enabled':('本地组合与广告记忆','Local rules and memory'),
                     'semantic_enabled':('AI语义识别','AI semantics'),'images_enabled':('图片与二维码识别','Images and QR'),
                     'profile':('模型配置','Model profile'),'threshold':('自动处罚阈值','Action threshold'),
@@ -244,11 +282,19 @@ class GuardUI:
                 lines.append(tr('请先告知群成员。内存保留24小时内最多60条脱敏片段，生成总结时发送给本地模型。','Notify members first. Up to 60 masked excerpts in RAM for 24h, sent to your local model for summaries.'))
             if any(data['changes'].get(x) for x in ('qa','questions','daily')):
                 lines.append(tr('机器人会在群内发言，仅检测模式下也会发送。','Public messages may be sent even in detect-only mode.'))
+            if data['changes'].get('qa'):
+                if self.bot.ai.repo.config(cid)['dialogue']:
+                    lines.append(tr('对话记忆已开启，按用户和话题临时保留问答。可在本地助手 → 对话记忆调整。','Conversation memory is on, separated by user and topic. Adjust it under Local assistant → Conversation memory.'))
             if 'profile' in data['changes']:
-                lines.append(tr('切换配置会清空摘要素材。快捷线路间切换保留助手开关，随后请测试连接。切换其他模型会关闭助手功能。',
-                                'Switching clears excerpts. Quick routes keep assistant switches. Test after switching. Other profile changes turn features off.'))
+                lines.append(tr('切换配置会清空摘要素材和问答记忆。快捷线路间切换保留助手开关，随后请测试连接。切换其他模型会关闭助手功能。',
+                                'Switching clears excerpts and Q&A memory. Quick routes keep assistant switches. Test after switching. Other profile changes turn features off.'))
+            if set(data['changes']) & SETTINGS:
+                lines.append(tr('将清空本群所有人的问答记忆，并取消未发出的问答。','Clears all Q&A memory and pending answers in this group.'))
             lines.append(tr('仅影响本群。','Only this group changes.'))
             description='\n'.join(lines)
+        elif op=='clear_dialogues':
+            description=tr('清除本群所有成员的问答记忆，并取消未发出的问答。群消息、广告记忆库和群聊总结不变。',
+                           'Clear Q&A memory and pending answers for everyone in this group. Messages, ad memory and summaries stay unchanged.')
         elif op=='set_rules':
             description=tr('替换全群 /rules 和审核依据，每行一条。','Replace /rules and review criteria. One rule per line.')+'\n'+data['text']
         elif op=='dismiss_rule':
@@ -264,8 +310,9 @@ class GuardUI:
         else:
             description=tr('移除广告记忆','Remove ad memory')+' #'+str(data['id'])
         text=self.text(uid,'🔎 AI群管操作预览；确认后持续生效。本次确认10分钟内有效。','🔎 AI moderation preview. Settings persist after confirmation; this request expires in 10 minutes.')+'\n'+description
+        back='dialogue' if op=='clear_dialogues' or set(data.get('changes',{})) & SETTINGS else 'home'
         result=self.bot._edit_or_send(uid,mid,text,[[self.bot._button(self.text(uid,'✅ 确认执行','✅ Confirm'),f'ag:{cid}:confirm:{nonce}')],
-            [self.bot._button(self.text(uid,'❌ 取消','❌ Cancel'),f'ag:{cid}:view:home')]])
+            [self.bot._button(self.text(uid,'❌ 取消','❌ Cancel'),f'ag:{cid}:view:{back}')]])
         if isinstance(result,dict): self.drafts[uid]['mid']=result.get('message_id',mid)
         return result
 
@@ -286,11 +333,30 @@ class GuardUI:
                         or 'profile' in changed and local_model(self.bot.ai.config.profiles.get(changed['profile']))):
                     tab='assistant' if self.bot.access.models(cid) else 'home'
                 if draft['op']=='dismiss_rule': tab='cases'
+                if draft['op']=='clear_dialogues' or set(changed) & SETTINGS: tab='dialogue'
                 return self.show(uid,cid,tab,mid)
             self.drafts.pop(uid,None)
             conf=self.bot.ai.repo.config(cid)
-            if (action in ('run','format') or arg in ('assistant','routes','watch','rules','digest_hour',*FEATURES)) and not self.bot.access.models(cid):
+            if (action in ('run','format','dialog') or arg in ('assistant','routes','watch','rules','digest_hour','dialogue','dialogue_help',*FEATURES)) and not self.bot.access.models(cid):
                 raise ValueError('model_access_denied')
+            if action=='dialog':
+                data={'revision':conf['revision']}
+                if arg=='clear':
+                    self.bot.answer(qid)
+                    return self.preview(uid,cid,'clear_dialogues',data,mid)
+                key,sep,number=arg.partition('=')
+                if not sep and key in ('dialogue','followups'):
+                    value=not conf[key]
+                elif key in PRESETS and number in {str(n) for n in PRESETS[key]}:
+                    value=int(number)
+                else:
+                    raise ValueError('invalid_policy')
+                if key!='dialogue' and not conf['dialogue']: raise ValueError('feature_disabled')
+                if conf[key]==value:
+                    return self.bot.answer(qid,self.text(uid,'已选用此设置','Already selected'))
+                self.bot.answer(qid)
+                data['changes']={key:value}
+                return self.preview(uid,cid,'configure',data,mid)
             if action=='run':
                 helper=self.bot.ai.assistant
                 if arg=='probe': helper.enqueue(cid,'probe',actor=uid)
@@ -298,7 +364,7 @@ class GuardUI:
                 else: raise ValueError('invalid_action')
                 return self.bot.answer(qid,self.text(uid,'已排队，结果将私聊发送。','Queued. Results will arrive privately.'))
             if action=='view':
-                if arg not in ('home','config','usage','cases','memory','lists','assistant','routes','rules'): raise ValueError('invalid_page')
+                if arg not in ('home','config','usage','cases','memory','lists','assistant','routes','rules','dialogue','dialogue_help'): raise ValueError('invalid_page')
                 self.bot.answer(qid); return self.show(uid,cid,arg,mid)
             if action=='edit':
                 hints={'rules':('发送新群规。每行一条，最多30条，每条400字以内，合计最多1500字。','Send one rule per line. Up to 30 lines, 400 characters each, 1500 total.'),

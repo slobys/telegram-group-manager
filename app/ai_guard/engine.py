@@ -15,7 +15,7 @@ from ..i18n import msg as _ui
 from .config import AIConfig
 from .store import Repository
 from .assistant import Assistant, FEATURES
-from . import ollama
+from . import dialogue, ollama
 from . import rules, providers, images
 
 LOG=logging.getLogger('groupguard.ai')
@@ -630,7 +630,7 @@ class Controller:
         elif op=='configure':
             changes=data.get('changes',{})
             if not isinstance(changes,dict) or type(data.get('revision')) is not int: raise ValueError('revision_required')
-            if not self.bot.access.models(cid) and (set(changes) & {'profile','daily_tokens','watch','digest_hour','rich_replies'} or changes.get('semantic_enabled') is True):
+            if not self.bot.access.models(cid) and (set(changes) & {'profile','daily_tokens','watch','digest_hour','rich_replies',*dialogue.SETTINGS} or changes.get('semantic_enabled') is True):
                 raise ValueError('model_access_denied')
             if changes.get('profile') and changes['profile'] not in self.config.profiles: raise ValueError('unknown_model_profile')
             current=self.repo.config(cid)
@@ -651,7 +651,16 @@ class Controller:
                 self.assistant.activity.pop(cid,None)
                 self.assistant.probes.pop(cid,None)
             if not result['enabled'] or not result['digest'] or result['profile']!=current['profile']:
-                self.assistant.forget(cid)
+                self.assistant.history.pop(cid,None)
+            if (not result['enabled'] or not result['qa'] or result['profile']!=current['profile']
+                    or any(current[key]!=result[key] for key in dialogue.SETTINGS)):
+                self.assistant.clear_dialogues(cid)
+        elif op=='clear_dialogues':
+            if not self.bot.access.models(cid): raise ValueError('model_access_denied')
+            if type(data.get('revision')) is not int or data['revision']!=self.repo.config(cid)['revision']:
+                raise ValueError('stale_settings')
+            self.assistant.clear_dialogues(cid)
+            result={'cleared':True}
         elif op=='set_rules':
             if not self.bot.access.models(cid): raise ValueError('model_access_denied')
             text=data.get('text')
@@ -659,6 +668,7 @@ class Controller:
                     or data.get('before')!=self.bot.store.settings(cid)['rules_text']):
                 raise ValueError('stale_settings')
             self.bot.store.set(cid,'rules_text',text.strip())
+            self.assistant.clear_dialogues(cid)
             result={'saved':True}
         elif op=='dismiss_rule':
             case=self.repo.case(cid,int(data['id']))
@@ -669,7 +679,10 @@ class Controller:
         elif op=='cases': result=self.repo.cases(cid,data.get('limit',20))
         elif op=='usage': result=self.repo.usage(cid,data.get('day'))
         elif op=='lists': result={kind:self.repo.listed(cid,kind) for kind in ('user_white','domain_white','domain_black')}
-        elif op=='list': result={'value':self.repo.list_change(cid,data['kind'],data['value'],actor,data.get('remove',False))}
+        elif op=='list':
+            result={'value':self.repo.list_change(cid,data['kind'],data['value'],actor,data.get('remove',False))}
+            if data['kind']=='user_white':
+                self.assistant.clear_dialogues(cid,int(data['value']))
         elif op=='memory': result=self.repo.memory(cid)
         elif op=='memory_remove':
             if not self.repo.db.execute('SELECT 1 FROM ai_memory WHERE chat_id=? AND id=?',(cid,int(data['id']))).fetchone(): raise ValueError('memory_not_found')
