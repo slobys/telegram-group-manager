@@ -132,6 +132,11 @@ def linked(rows, settings):
             and len({r["uid"] for r in selected if r["grade"] == 2}) >= 2
         ):
             return selected[::-1]
+    if settings["rotation_cadence"] and settings.get("flexible") and last["grade"] == 2:
+        # A strictly periodic match wins. Irregular waves need strong independent
+        # evidence from every selected author, never a model-only first post.
+        strong = [r for r in rows if r["grade"] == 2]
+        return linked(strong, {**settings, "rotation_cadence": False})
     return []
 
 
@@ -156,6 +161,14 @@ class RotationGuard:
         self.db.executemany(
             f"UPDATE {self.table} SET removed=1 WHERE chat_id=? AND mid=?", ((cid, mid) for mid in ids)
         )
+
+    def claim_penalty(self, cid, mid):
+        # A pending AI mute and either long-window rule must share ownership.
+        # Keep the evidence for counting and deleting the author's other ads.
+        for table in ("rotation_ads", "group_ads"):
+            self.db.execute(
+                f"UPDATE {table} SET punished=1 WHERE chat_id=? AND mid=?", (cid, mid)
+            )
 
     def classify(self, message):
         return classify(message)
@@ -202,6 +215,13 @@ class RotationGuard:
             "ORDER BY sent DESC,mid DESC LIMIT -1 OFFSET ?)",
             (scope[0], *scope, MAX_ROWS),
         )
+
+    def has_strong(self, item):
+        return bool(self.db.execute(
+            "SELECT 1 FROM rotation_ads WHERE chat_id=? AND mid=? AND uid=? AND fingerprint=? "
+            "AND grade=2 AND removed=0",
+            (item["cid"], item["mid"], item["uid"], item["version"]),
+        ).fetchone())
 
     def wants_review(self, item):
         return bool(
@@ -260,7 +280,7 @@ class RotationGuard:
             return None
         # Freeze the original selection. Retries may lose evidence but may
         # never substitute a different user's unrelated earlier message.
-        return cid, mid, tuple(r["mid"] for r in rows)
+        return cid, mid, tuple((r["mid"],r["fingerprint"]) for r in rows)
 
     def _matches(self, key, s):
         cid, mid = key[:2]
@@ -273,7 +293,7 @@ class RotationGuard:
         revision = config["revision"] if config["enabled"] and not config["observe_only"] else -1
         rows = self.db.execute(
             "SELECT * FROM rotation_ads r WHERE chat_id=? AND topic=? AND category=? "
-            "AND mid<=? AND sent<=? AND expires>=? AND fingerprint<>'' "
+            "AND (sent<? OR (sent=? AND mid<=?)) AND expires>=? AND fingerprint<>'' "
             "AND (grade=2 OR (grade=1 AND ai_revision=?)) AND (? OR fingerprint=?) "
             "AND NOT EXISTS (SELECT 1 FROM ai_lists a WHERE a.chat_id=r.chat_id AND "
             "((a.kind='user_white' AND a.value=CAST(r.uid AS TEXT)) OR "
@@ -282,8 +302,9 @@ class RotationGuard:
                 cid,
                 anchor["topic"],
                 anchor["category"],
-                mid,
                 anchor["sent"],
+                anchor["sent"],
+                mid,
                 int(time.time()),
                 revision,
                 s[self.prefix + "semantic"],
@@ -291,10 +312,17 @@ class RotationGuard:
             ),
         ).fetchall()
         if len(key) > 2:
-            rows = [r for r in rows if r["mid"] in key[2]]
+            rows = [r for r in rows if (r["mid"],r["fingerprint"]) in key[2]]
         if not rows or rows[-1]["mid"] != mid:
             return []
-        return linked(rows, s)
+        return self.select(rows, self._timing(s, config))
+
+    @staticmethod
+    def _timing(s, config):
+        if (config["enabled"] and config["ad_mode"] in ("enhanced", "full")
+                and config["flexible_rotation"] and not config["observe_only"]):
+            return {**s, "flexible": True}
+        return s
 
     def _delete(self, cid, row):
         if row["removed"]:
@@ -334,7 +362,7 @@ class RotationGuard:
         people = {uid: self.bot.campaigns.member(cid, uid) for uid in {r["uid"] for r in rows}}
         if not people[rows[-1]["uid"]]:
             return
-        rows = self.select([r for r in rows if people[r["uid"]]], s)
+        rows = self.select([r for r in rows if people[r["uid"]]], self._timing(s, self.bot.ai.repo.config(cid)))
         if not rows:
             return
         if not self.bot.bot_can(cid, "can_delete_messages"):
@@ -368,12 +396,7 @@ class RotationGuard:
                     continue
                 if punish and uid not in done and (s[self.prefix + "scope"] == "all" or row["mid"] == mid):
                     done.add(uid)
-                    # Both windows may include this post. Mark the same evidence
-                    # in each to avoid escalating the same account twice.
-                    for table in ("rotation_ads", "group_ads"):
-                        self.db.execute(
-                            f"UPDATE {table} SET punished=1 WHERE chat_id=? AND mid=?", (cid, row["mid"])
-                        )
+                    self.claim_penalty(cid, row["mid"])
                     settings = {
                         **s,
                         "flood_penalty": "mute",

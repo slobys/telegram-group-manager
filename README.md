@@ -72,7 +72,7 @@ gg update
 | --- | --- |
 | 违禁词 | 自定义规则、13类词库、繁简/拆字/多音字混写/上下文缩写及同音、搜索、导入导出、精确例外 |
 | 智能反垃圾 | 伪装链接、隐藏链接、批量提及、可选广告组合识别、域名白名单、观察模式与防护记录 |
-| AI智能群管（可选） | 疑似广告才调用模型、图片/二维码预筛、额度与指纹缓存、阶梯禁言、纠正与解禁、认证管理API与OpenClaw Skill |
+| AI智能群管（可选） | 默认智能增强，优先本地识别、图片/二维码预筛、额度与指纹缓存、阶梯禁言、纠正与解禁、认证管理API与OpenClaw Skill |
 | 防刷屏 | 个人频率、重复文字和图片、媒体连发。[普通刷屏和协同广告](docs/cross-account-flood.md#双重触发)可分别设置，[广告模板识别](docs/cross-account-flood.md#广告模板识别)可合并更换联系方式或推广链接的文案。支持[智能首发保护](docs/cross-account-flood.md#智能首发保护)、[事件复核与解禁](docs/cross-account-flood.md#刷屏事件与误判处理) |
 | [图片广告模板识别](docs/cross-account-flood.md#图片广告模板识别) | 按群开启，可一起清理更换客服账号或二维码的同款推广海报。支持本地识别，首次开启仅观察 |
 | [图片广告文案识别](docs/cross-account-flood.md#图片广告文案识别)、[跨媒体广告识别](docs/cross-account-flood.md#跨媒体广告识别) | 用本地 OCR 比对不同版式的海报，也能合并纯文字和图片中的同款推广。两项独立设置，默认关闭 |
@@ -89,7 +89,7 @@ gg update
 | --- | --- |
 | [服务器部署与维护](docs/server-one-click.md) | 安装、旧版升级、gg/GG、备份恢复准备、OCR、看板和排障 |
 | [服务器迁移](docs/maintenance/migration.md) | A导出加密包、B准备与导入、数据核对及失败恢复 |
-| [AI智能群管](docs/moderation/ai-guard.md) | 模型配置、多级过滤、处罚、广告记忆、用量与OpenClaw Skill |
+| [AI智能群管](docs/moderation/ai-guard.md) | 四档审核模式、防误伤设置、模型配置、处罚、广告记忆、用量与OpenClaw Skill |
 | [Ollama 本地助手](docs/moderation/ollama.md) | SSH 反向隧道、Tailscale、WireGuard 和 HTTPS 可按群切换，支持[多人协同对话](docs/moderation/ollama.md#多轮对话记忆)、群规复核和总结 |
 | [中文按钮操作](docs/button-management.md) | 管理员与成员各项功能入口、表单、预览确认 |
 | [词库与中文变体](docs/word-library.md) | 启用分类、短词/同音识别、例外、导入格式及来源 |

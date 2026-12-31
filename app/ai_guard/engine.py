@@ -84,7 +84,7 @@ class Controller:
             job=None
         settings=None
         group_job=None
-        if eligible and not is_edit and (message.get('photo') or message.get('document') or message.get('video')):
+        if eligible and (not is_edit or config['ad_edits'] and message.get('edit_date')) and (message.get('photo') or message.get('document') or message.get('video')):
             settings=self.bot.store.settings(cid)
             group_job=self.bot.group_ads.image_job(message, settings)
         if not config['enabled'] and not job and not group_job:
@@ -95,13 +95,24 @@ class Controller:
             self.repo.db.execute("DELETE FROM ai_seen WHERE chat_id=? AND message_id=?", (cid,message['message_id']))
             return  # The original handler invalidates removed messages.
         item=rules.prepare(message,config['content_chars'])
+        if ollama.SECRET.search(item['local_text']):
+            item['text']='[private]'
+            item['urls']=[]
         settings=settings or self.bot.store.settings(cid)
         item['observing']=settings['observe_only']
         item['thread']=message.get('message_thread_id',0)
         item['received']=int(time.time())
+        if config['enabled'] and is_edit:
+            self.repo.db.execute("UPDATE ai_cases SET stage='none',status='cancelled',strike=0 "
+                                 "WHERE chat_id=? AND message_id=? AND stage='delete_wait' AND version<>?",
+                                 (cid,item['mid'],item['version']))
         if config['enabled']:
             self.repo.seen(cid,item['mid'],uid,item['version'])
-        if str(uid) in self.repo.listed(cid,'user_white'):
+        if is_edit and not config['ad_edits']:
+            if not job:
+                return
+            config={**config,'enabled':False}
+        if self.repo.has(cid,'user_white',uid):
             return
         previous=self.repo.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND message_id=?",(cid,item['mid'])).fetchone()
         if previous and (previous['version']==item['version'] or previous['strike'] or previous['stage']!='none'):
@@ -112,11 +123,26 @@ class Controller:
             return self._unavailable(item,'message_too_old')
         if self.repo.has(cid,'normal_fingerprint',item['fingerprint']):
             return
-        gate=rules.signals(item,config,self.repo.listed(cid,'domain_black'),self.repo.listed(cid,'domain_white'))
-        if (config['enabled'] and config['semantic_enabled'] and settings['anti_flood']
+        if config['enabled']:
+            self.bot.store.stat(cid,'guard_checked')
+            if config['local_enabled']:
+                item['exact_memory']=self.repo.exact_memory(cid,item['fingerprint'])
+            if config['risk_enabled'] and config['ad_mode'] in ('enhanced','full'):
+                item['recent_risk']=self.repo.recent_risk(cid,uid)
+        gate=self._signals(item,config)
+        if gate['risk'] and config['enabled']:
+            self.bot.store.stat(cid,'guard_risk')
+        if (gate['window_only'] and not item.get('exact_memory') and config['ad_mode']!='full'
+                and not item.get('photo_id') and not group_job and not job
+                and settings['anti_flood'] and settings['rotation_mode'] in ('enforce','mute')
+                and self.bot.rotation.has_strong(item)):
+            # Let the opt-in multi-author rule own its known examples instead of
+            # spending a model request and punishing a single ambiguous post.
+            return
+        if (config['enabled'] and config['semantic_enabled'] and settings['anti_flood'] and not item.get('exact_memory')
                 and settings['rotation_mode']!='off' and self.bot.rotation.wants_review(item)):
             item['rotation_review']=True
-            if gate['normal'] and not item.get('photo_id'):
+            if not gate['local_ad'] and not gate['classic'] and not gate.get('full_only'):
                 # Classify only the flagged text. Do not grant this extra path
                 # the independent AI module's single-message punishment rights.
                 item['rotation_only']=True
@@ -127,8 +153,18 @@ class Controller:
             if self.bot.store.already_removed(cid, item['mid'], uid) or not config['enabled']:
                 return
             group_job=None
-        if gate['normal']:
+        if gate.get('full_only') and config['enabled'] and config['semantic_enabled']:
+            # Full review is optional. Route cleared messages back to the existing
+            # assistant only after a normal result; never forward reply history to the classifier.
+            if config['qa'] or config['review'] or config['digest']:
+                item['capture'] = ({k:message[k] for k in ('text','chat','from','message_id','is_topic_message',
+                                      'message_thread_id','via_bot','external_reply','entities') if k in message},is_edit)
+                if message.get('reply_to_message'):
+                    item['capture'][0]['reply_to_message']={k:v for k,v in message['reply_to_message'].items()
+                        if k in ('from','chat','message_id','message_thread_id','is_topic_message','forward_origin','sender_chat')}
+        if (gate['normal'] or gate.get('full_only') and not config['semantic_enabled']) and not item.get('exact_memory'):
             if config['enabled']:
+                self.bot.store.stat(cid,'guard_passed')
                 self.assistant.capture(item,message,config,is_edit)
             return
         # Local group-only inspection already passed the admin-list check.
@@ -159,7 +195,7 @@ class Controller:
                 if item.get('poster_job') or item.get('group_job'):
                     if (config['enabled'] and config['images_enabled'] and
                             not (config['local_enabled'] and (gate['local_ad'] or
-                                 rules.remembered(item,self.repo.memory(cid))))):
+                                 rules.remembered(item,self.repo.candidates(item))))):
                         return self._queue_image(item,config)
                     # Local templates do not opt the chat into AI or external image transfer.
                     self._queue_image({**item,'poster_only':True},config)
@@ -221,20 +257,35 @@ class Controller:
                         return True
         return False
 
+    def _signals(self,item,config):
+        cid=item['cid']
+        return rules.signals(item,config,self.repo.listed(cid,'domain_black'),self.repo.listed(cid,'domain_white'))
+
     def _route(self,item,config,gate=None):
-        gate=gate or rules.signals(item,config,self.repo.listed(item['cid'],'domain_black'),self.repo.listed(item['cid'],'domain_white'))
-        if gate['normal'] or self.repo.has(item['cid'],'normal_fingerprint',item['fingerprint']):
+        gate=gate or self._signals(item,config)
+        if self.repo.has(item['cid'],'normal_fingerprint',item['fingerprint']):
             return
-        memory=rules.remembered(item,self.repo.memory(item['cid'])) if config['local_enabled'] else None
-        if memory or config['local_enabled'] and gate['local_ad']:
-            if memory: item={**item,'memory_id':memory['id']}
+        memory_id=item.get('exact_memory')
+        if not memory_id and config['local_enabled'] and (item['targets'] or item.get('image_id_hash')):
+            memory=rules.remembered(item,self.repo.candidates(item))
+            memory_id=memory['id'] if memory else None
+        item['gate']=gate
+        if gate['normal'] and not memory_id:
+            return
+        if not gate['protected'] and (memory_id or config['local_enabled'] and gate['local_ad']):
+            if memory_id: item={**item,'memory_id':memory_id}
             verdict={'label':'ad','confidence':1.,'category':'commercial','intent':'sell',
-                     'reason':'administrator_confirmed_memory' if memory else 'multiple_local_promotion_signals'}
-            self._verdict(item,verdict,'memory' if memory else 'local')
+                     'reason':'administrator_confirmed_memory' if memory_id else 'multiple_local_promotion_signals'}
+            self._verdict(item,verdict,'memory' if memory_id else 'local')
             return
         if item.get('photo_id') and config['images_enabled'] and not item.get('image_hash'):
             return self._queue_image(item,config)
+        if gate['review'] and (not gate['suspect'] or not config['semantic_enabled'] and not item.get('jpeg')):
+            return self._unavailable(item,'context_requires_review')
         if not gate.get('suspect') or not config['semantic_enabled'] and not (item.get('image_hash') and config['images_enabled'] and item.get('jpeg')):
+            return
+        if ollama.SECRET.search(item['local_text']):
+            self.bot.store.stat(item['cid'],'guard_deferred')
             return
         if not self.bot.access.models(item['cid']):
             return self._unavailable(item,'model_access_denied')
@@ -259,7 +310,9 @@ class Controller:
             return
         for waiting in self.waiting:
             if waiting['key']==key:
-                if len(waiting['items'])<100: waiting['items'].append(item)
+                if len(waiting['items'])<100 and not any(
+                        i['mid']==item['mid'] and i['version']==item['version'] for i in waiting['items']):
+                    waiting['items'].append(item)
                 return
         if len(self.waiting)+len(self.flights)>=self.config.queue_size:
             return self._unavailable(item,'queue_full')
@@ -274,6 +327,11 @@ class Controller:
     def _unavailable(self,item,reason):
         if item.get('poster_only'):
             return
+        self.bot.store.stat(item['cid'],'guard_deferred')
+        if ollama.SECRET.search(item.get('local_text','')):
+            return
+        if 'gate' in item and not item['gate']['strong'] and not item['gate']['risk']:
+            return  # No normal chat transcript when full review is unavailable.
         return self.repo.record(item,uncertain(reason),'system','needs_review')
 
     def _live_ocr(self,item):
@@ -355,7 +413,17 @@ class Controller:
                         enriched['qr']=[]
                     projected=rules.prepare({'message_id':item['mid'],'from':{'id':item['uid']},'chat':{'id':item['cid']},
                         'text':item['local_text']+'\n'+('' if result.get('sensitive_qr') else result.get('ocr',''))+'\n'+'\n'.join(enriched.get('qr',[]))},self.repo.config(item['cid'])['content_chars'])
+                    if not result.get('sensitive_qr'):
+                        enriched['unsafe_media']=len(enriched.get('qr',[]))>1
+                        enriched['media_text']='\n'.join([result.get('ocr',''),*enriched.get('qr',[])])
+                        enriched['low_ocr']=bool(result.get('ocr') and (
+                            result.get('ocr_confidence',0)<self.bot.store.settings(item['cid'])['groupad_confidence']
+                            or result.get('ocr_truncated')))
                     enriched['text']=projected['text']; enriched['local_text']=projected['local_text']
+                    if ollama.SECRET.search(enriched['local_text']):
+                        enriched['text']='[private]'
+                        enriched.pop('jpeg',None)
+                        projected['urls']=[]
                     enriched['targets']=sorted(set(item['targets']+projected['targets']))[:40]
                     enriched['urls']=sorted(set(item.get('urls',[])+projected.get('urls',[])))[:20]
                     enriched['has_contact']=projected['has_contact'] or item['has_contact']
@@ -397,6 +465,8 @@ class Controller:
                         if self._valid(item): self._unavailable(item,'invalid_ai_output')
                     continue
                 first=flight['items'][0]
+                self.bot.store.stat(first['cid'],'guard_completed')
+                self.bot.store.stat(first['cid'],'guard_inference_ms',int((time.monotonic()-flight['started'])*1000))
                 self.repo.cache_put(first['cid'],key,verdict,ttl=3600)
                 for item in flight['items']:
                     if self._valid(item): self._verdict(item,verdict,'ai')
@@ -425,7 +495,8 @@ class Controller:
             except RuntimeError:
                 self.repo.settle(request_id,error=True)
                 continue
-            self.flights[pending['key']]={**pending,'items':items,'future':future,'request_id':request_id}
+            self.bot.store.stat(first['cid'],'guard_model')
+            self.flights[pending['key']]={**pending,'items':items,'future':future,'request_id':request_id,'started':time.monotonic()}
         apply_deadline=time.monotonic()+.25
         for _ in range(16):
             if not self.verdicts: break
@@ -450,10 +521,28 @@ class Controller:
     def _apply_verdict(self,item,verdict,source):
         if not self._valid(item): return
         config=self.repo.config(item['cid'])
+        gate=item.get('gate') or ({'strong':False,'protected':False}
+                                  if verdict['label']=='normal' else self._signals(item,config))
+        if source in ('cache','local','memory'):
+            self.bot.store.stat(item['cid'],'guard_'+('cached' if source=='cache' else source))
+        if source in ('ai','cache'):
+            if verdict['label']=='normal' and gate['strong']:
+                self.bot.store.stat(item['cid'],'guard_reviewed_normal')
+            if verdict['label']=='ad':
+                self.bot.store.stat(item['cid'],'guard_model_ads')
+        if gate.get('full_only') and verdict['label']=='uncertain':
+            return  # Ordinary full-review traffic must not create a chat archive.
+        if gate['protected'] and verdict['label']!='normal':
+            self.bot.store.stat(item['cid'],'guard_protected')
+            self.repo.record(item,{**verdict,'reason':'[protected] '+verdict['reason']},source,'needs_review')
+            self.bot.store.audit(item['cid'],item['mid'],item['uid'],REASON,'observed','ai',
+                                 rule_key=verdict['category'],match_kind=source)
+            return
         if (item.get('rotation_review') or verdict['label']=='normal') and source in ('ai','cache'):
             self.bot.rotation.review(item,config,verdict)
             if verdict['label']=='normal':
                 self.bot.group_ads.reject(item)
+                self.bot.slow.reject(item)
             if not self._valid(item): return
         if item.get('rotation_only'):
             return
@@ -468,16 +557,22 @@ class Controller:
                 self.bot.poster_result(item,item['poster_candidate'])
             if not self._valid(item): return
         if verdict['label']=='normal':
+            if item.get('capture'):
+                message,edited=item.pop('capture')
+                self.assistant.capture(item,message,config,edited)
             return  # Cache normal outcomes, never persist normal chat text.
         case=self.repo.record(item,verdict,source)
         self.bot.store.audit(item['cid'],item['mid'],item['uid'],REASON,'observed','ai',
                              rule_key=verdict['category'],match_kind=source)
         if (verdict['label']!='ad' or verdict['confidence']<config['threshold'] or config['observe_only']
                 or item.get('observing') or self.bot.store.settings(item['cid'])['observe_only']
-                or case['strike'] or case['stage']!='none' or case['status'] in ('corrected','deleted')):
+                or case['version']!=item['version'] or case['strike'] or case['stage']!='none'
+                or case['status'] in ('corrected','confirmed','deleted')):
             return
-        gate=rules.signals(item,config,self.repo.listed(item['cid'],'domain_black'),self.repo.listed(item['cid'],'domain_white'))
-        if not gate.get('local_ad') and not set(gate['signals']) & {'solicitation','commercial','price','custom_pattern'}:
+        if not (gate['local_ad'] or (source=='memory' and item.get('exact_memory') and gate['memory_evidence'])
+                or gate['strong'] and
+                set(gate['signals']) & {'solicitation','commercial','profile','custom_pattern'}):
+            self.repo.update_case(case['id'],status='needs_review')
             return  # A model must not turn one URL or QR into an automatic mute.
         try:
             person=self._member(item['cid'],item['uid'])
@@ -486,30 +581,42 @@ class Controller:
                 self.repo.update_case(case['id'],status='missing_permissions'); return
         except TelegramAPIError:
             self.repo.update_case(case['id'],status='needs_review'); return
+        item['burst_key']=rules.burst_key(item['local_text'])
         same_burst=self._same_burst(item,config,person)
+        if same_burst:
+            self.bot.store.stat(item['cid'],'guard_merged')
         ordinal=minutes=0
         if not same_burst:
-            ordinal=self.repo.db.execute(
-                "SELECT COUNT(*) FROM ai_cases WHERE chat_id=? AND user_id=? AND strike>0 AND status<>'corrected'",
-                (item['cid'],item['uid'])).fetchone()[0]+1
-            minutes=config['mute_minutes'][min(ordinal-1,len(config['mute_minutes'])-1)]
+            # A pending ordinal reserves the wave for duplicate detection only.
+            ordinal,minutes=self._ladder(item['cid'],item['uid'],config)
         previous={'member':{k:v for k,v in person.items() if k in ('status','until_date') or k.startswith('can_') and type(v) is bool},
                   'revision':config['revision'],'bot_owned':False,'thread':item['thread'],
-                  'received':item['received'],'delete_only':same_burst}
+                  'received':item['received'],'delete_only':same_burst,'burst_key':item['burst_key']}
         self.repo.update_case(case['id'],strike=ordinal,stage='delete_wait',status='pending',
                               until_at=int(time.time())+minutes*60 if minutes else 0,previous=json.dumps(previous))
         self._step(case['id'])
+
+    def _ladder(self,cid,uid,config):
+        # Never count a provisional, failed, cancelled or corrected action, even on old databases.
+        count=self.repo.db.execute(
+            "SELECT COUNT(*) FROM ai_cases WHERE chat_id=? AND user_id=? AND strike>0 "
+            "AND status IN ('muted','unmuted','confirmed','unmute_needs_review') "
+            "AND (status='unmuted' OR json_extract(previous,'$.bot_owned')=1)",(cid,uid)).fetchone()[0]
+        return count+1,config['mute_minutes'][min(count,len(config['mute_minutes'])-1)]
 
     def _same_burst(self,item,config,person):
         """Only merge with a pending or still active restriction from this group and topic."""
         window=self.bot.store.settings(item['cid'])['repeat_window']
         rows=self.repo.db.execute(
-            "SELECT previous,stage,until_at FROM ai_cases WHERE chat_id=? AND user_id=? "
-            "AND fingerprint=? AND strike>0 AND created_at>=? AND status NOT IN ('corrected','cancelled','unmuted') "
+            "SELECT previous,stage,until_at,fingerprint FROM ai_cases WHERE chat_id=? AND user_id=? "
+            "AND strike>0 AND created_at>=? AND status NOT IN ('corrected','cancelled','unmuted') "
             "ORDER BY id DESC LIMIT 20",
-            (item['cid'],item['uid'],item['fingerprint'],item['received']-window))
+            (item['cid'],item['uid'],item['received']-window))
         for prior in rows:
             owner=json.loads(prior['previous'])
+            if prior['fingerprint']!=item['fingerprint'] and (
+                    not item.get('burst_key') or item['burst_key']!=owner.get('burst_key')):
+                continue
             if (owner.get('thread')!=item['thread'] or owner.get('revision')!=config['revision']
                     or abs(item['received']-owner.get('received',0))>window):
                 continue
@@ -523,11 +630,13 @@ class Controller:
 
     def _retry(self,case,stage,exc):
         attempts=case['attempts']+1
-        if attempts>=4 or exc.error_code in (400,401,403):
-            self.repo.update_case(case['id'],stage='none',status='needs_review',attempts=attempts)
+        if (attempts>=4 or exc.error_code in (400,401,403)
+                or stage=='mute_wait' and exc.error_code!=429):
+            self.repo.update_case(case['id'],stage='none',status='needs_review',strike=0,attempts=attempts)
+            self.bot.store.stat(case['chat_id'],'guard_retry_failed')
         else:
             retry=exc.retry_after if type(exc.retry_after) is int else 0
-            delay=max(min(max(0,retry),300),min(2**attempts,30))
+            delay=max(retry,min(2**attempts,30))
             self.repo.update_case(case['id'],stage=stage,status='retrying',attempts=attempts,next_at=int(time.time())+delay)
 
     def _step(self,case_id):
@@ -535,26 +644,31 @@ class Controller:
         if raw is None: return
         case=dict(raw); cid,uid=case['chat_id'],case['user_id']; config=self.repo.config(cid)
         previous=json.loads(case['previous'])
-        if (not self.bot.access.allowed(cid) or case['status']=='corrected' or not config['enabled'] or config['observe_only']
+        if case['stage'] not in ('delete_wait','mute_wait'):
+            return
+        if (self.repo.has(cid,'normal_fingerprint',case['fingerprint'])
+                or case['memory_id'] and not self.repo.db.execute(
+                    'SELECT 1 FROM ai_memory WHERE chat_id=? AND id=? AND active=1',(cid,case['memory_id'])).fetchone()
+                or not self.bot.access.allowed(cid) or case['status']=='corrected' or not config['enabled'] or config['observe_only']
                 or self.bot.store.settings(cid)['observe_only'] or config['revision']!=previous.get('revision')
                 or str(uid) in self.repo.listed(cid,'user_white') or not self.repo.current(cid,case['message_id'],case['version'])
                 or int(time.time())-case['created_at']>600):
-            self.repo.update_case(case_id,stage='none',status='cancelled' if case['status']!='corrected' else 'corrected'); return
+            self.repo.update_case(case_id,stage='none',strike=0,status='cancelled' if case['status']!='corrected' else 'corrected'); return
         stage=case['stage']
         try:
             person=self._member(cid,uid)
             if not person or not self.bot.bot_can(cid,'can_delete_messages') or not self.bot.bot_can(cid,'can_restrict_members'):
-                self.repo.update_case(case_id,stage='none',status='missing_permissions'); return
+                self.repo.update_case(case_id,stage='none',strike=0,status='missing_permissions'); return
             if stage=='delete_wait':
                 self.repo.update_case(case_id,stage='deleting')
-                try:
-                    result=self.bot.api.call('deleteMessage',chat_id=cid,message_id=case['message_id'])
-                except TelegramAPIError as exc:
-                    if not (case['attempts'] and exc.error_code==400 and 'message to delete not found' in str(exc).lower()): raise
-                    result=True
+                result=self.bot.api.call('deleteMessage',chat_id=cid,message_id=case['message_id'])
                 if result is not True: raise TelegramAPIError('deleteMessage','request_not_confirmed')
+                if case['attempts']: self.bot.store.stat(cid,'guard_retry_ok')
                 delete_only=previous.get('delete_only',False)
-                self.repo.update_case(case_id,stage='none' if delete_only else 'mute_wait',status='deleted',attempts=0,next_at=0)
+                ordinal,minutes=(0,0) if delete_only else self._ladder(cid,uid,config)
+                self.repo.update_case(case_id,stage='none' if delete_only else 'mute_wait',status='deleted',
+                                      strike=ordinal,until_at=int(time.time())+minutes*60 if minutes else 0,
+                                      attempts=0,next_at=0)
                 self.bot.mark_removed(cid, [case['message_id']], by_ai=True)
                 self.bot.store.audit(cid,case['message_id'],uid,REASON,'deleted','ai',rule_key=case['category'],match_kind=case['source'])
                 self.bot.store.stat(cid,'deleted'); self.bot.store.stat(cid,'ai_ads')
@@ -562,14 +676,16 @@ class Controller:
                 stage='mute_wait'; case=self.repo.case(cid,case_id)
                 person=self._member(cid,uid)  # Recheck after deletion and before muting.
                 if not person:
-                    self.repo.update_case(case_id,stage='none',status='admin_or_left'); return
+                    self.repo.update_case(case_id,stage='none',strike=0,status='admin_or_left'); return
             if stage=='mute_wait':
+                if case['attempts'] and self._ladder(cid,uid,config)[0]!=case['strike']:
+                    self.repo.update_case(case_id,stage='none',status='needs_review',strike=0); return
                 if case['until_at'] and case['until_at']<=int(time.time())+30:
-                    self.repo.update_case(case_id,stage='none',status='mute_expired'); return
+                    self.repo.update_case(case_id,stage='none',strike=0,status='mute_expired'); return
                 if person.get('status')=='restricted' and person.get('can_send_messages') is False:
                     current=int(person.get('until_date') or 0)
                     if not current or case['until_at'] and current>=case['until_at']:
-                        self.repo.update_case(case_id,stage='none',status='existing_restriction'); return
+                        self.repo.update_case(case_id,stage='none',strike=0,status='existing_restriction'); return
                 self.repo.update_case(case_id,stage='muting')
                 result=self.bot.api.call('restrictChatMember',chat_id=cid,user_id=uid,permissions=RESTRICTED,
                                           use_independent_chat_permissions=True,until_date=case['until_at'])
@@ -630,7 +746,7 @@ class Controller:
         elif op=='configure':
             changes=data.get('changes',{})
             if not isinstance(changes,dict) or type(data.get('revision')) is not int: raise ValueError('revision_required')
-            if not self.bot.access.models(cid) and (set(changes) & {'profile','daily_tokens','watch','digest_hour','rich_replies',*dialogue.SETTINGS} or changes.get('semantic_enabled') is True):
+            if not self.bot.access.models(cid) and (set(changes) & {'ad_mode','review_score','risk_enabled','second_review','profile','daily_tokens','watch','digest_hour','rich_replies',*dialogue.SETTINGS} or changes.get('semantic_enabled') is True):
                 raise ValueError('model_access_denied')
             if changes.get('profile') and changes['profile'] not in self.config.profiles: raise ValueError('unknown_model_profile')
             current=self.repo.config(cid)
@@ -709,7 +825,7 @@ class Controller:
             if not 1<=len(text)<=1600: raise ValueError('invalid_text')
             item=rules.prepare({'text':text,'chat':{'id':cid},'from':{'id':actor},'message_id':0})
             result={'local':rules.signals(item,self.repo.config(cid),self.repo.listed(cid,'domain_black'),self.repo.listed(cid,'domain_white')),
-                    'memory':bool(rules.remembered(item,self.repo.memory(cid))),'ai_called':False}
+                    'memory':bool(rules.remembered(item,self.repo.candidates(item))),'ai_called':False}
         else: raise ValueError('unknown_operation')
         response={'ok':True,'data':result}
         if request_id:

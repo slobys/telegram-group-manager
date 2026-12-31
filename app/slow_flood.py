@@ -48,7 +48,7 @@ def promotion_evidence(message, *, protect=True):
         not text
         or len(text) > 1500
         or message.get("sender_chat")
-        or promotion.quoted_or_reply(message)
+        or promotion.quoted_or_code(message)
         or any(
             message.get(k)
             for k in (
@@ -118,6 +118,12 @@ class SlowFlood:
             "UPDATE slow_promotions SET fingerprint='' WHERE chat_id=? AND mid=?", (cid, mid)
         )
 
+    def reject(self, item):
+        self.db.execute(
+            "UPDATE slow_promotions SET fingerprint='' WHERE chat_id=? AND mid=? AND fingerprint=?",
+            (item["cid"], item["mid"], item["version"]),
+        )
+
     def removed(self, cid, ids):
         # Completed ads still count in the rolling window, even after audit log rotation.
         self.db.executemany(
@@ -156,22 +162,25 @@ class SlowFlood:
             (*scope, *scope, MAX_ROWS),
         )
         key = (*scope, mid)
-        if self._matches(key, settings, now):
+        rows = self._matches(key, settings, now)
+        if rows:
             if settings["observe_only"] or settings["slow_mode"] == "observe":
                 self.bot.store.audit(cid, mid, uid, REASON, "observed")
             else:
-                return key
+                return (*key, tuple((r["mid"], r["fingerprint"]) for r in rows))
         return None
 
     def _matches(self, key, settings, now):
-        cid, uid, topic, mid = key
+        cid, uid, topic, mid = key[:4]
         rows = self.db.execute(
-            "SELECT mid,sent,removed FROM slow_promotions AS s WHERE chat_id=? AND uid=? AND topic=? "
-            "AND expires>=? AND mid<=? AND fingerprint<>'' AND NOT EXISTS (SELECT 1 FROM ai_lists AS a "
+            "SELECT mid,sent,removed,fingerprint FROM slow_promotions AS s WHERE chat_id=? AND uid=? AND topic=? "
+            "AND expires>=? AND fingerprint<>'' AND NOT EXISTS (SELECT 1 FROM ai_lists AS a "
             "WHERE a.chat_id=s.chat_id AND a.kind='normal_fingerprint' AND a.value=s.fingerprint) "
             "ORDER BY sent,mid",
-            (cid, uid, topic, now, mid),
+            (cid, uid, topic, now),
         ).fetchall()
+        if len(key)>4:
+            rows = [r for r in rows if (r["mid"],r["fingerprint"]) in key[4]]
         if not rows or rows[-1]["mid"] != mid:
             return []
         # Count separate episodes, including the trigger. A burst of album items is one episode.
@@ -183,7 +192,7 @@ class SlowFlood:
         return rows if count >= settings["slow_limit"] else []
 
     def process(self, key, attempt=0, deadline=None):
-        cid, uid, _, mid = key
+        cid, uid, _, mid = key[:4]
         if not self.bot.access.allowed(cid):
             return
         now = time.monotonic()

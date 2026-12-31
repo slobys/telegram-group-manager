@@ -53,6 +53,13 @@ def quoted_or_reply(message):
     )
 
 
+def quoted_or_code(message):
+    return quoted_or_reply(message) or any(
+        e.get("type") in ("pre", "code", "blockquote", "expandable_blockquote")
+        for _, e in _entities(message)
+    )
+
+
 def video_pitch(message):
     """Canonicalize only a complete solicitation. Do not consult a sender's profile."""
     raw = message.get("text") or message.get("caption") or ""
@@ -80,9 +87,13 @@ def detect(message, *, has_contact=False):
     Features must co-occur in a bounded paragraph/window. A lone link/contact,
     price, crypto token, sports term or homophone is never sufficient.
     """
+    if quoted_or_code(message):
+        return None
     if video_pitch(message):
         return "video_earnings"
     content = message.get("text") or message.get("caption") or ""
+    if re.search(r"[“”「」『』]|被骗|靠谱吗",content):
+        return None
     buttons = [b for row in (message.get("reply_markup") or {}).get("inline_keyboard", [])[:20]
                for b in row[:8] if isinstance(b, dict)]
     text = "\n".join([str(content)[:4096]] + [str(b.get("text") or "")[:80] for b in buttons])

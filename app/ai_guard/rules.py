@@ -7,7 +7,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 
 from ..moderation import normalize, compact, extract_domains, obfuscated_domains, _MENTION, _entities, _LINK
-from ..promotion import detect as promotion_detect, quoted_or_reply
+from ..promotion import detect as promotion_detect, quoted_or_code
 from ..variants import aliases, simplify, join_short_gaps
 
 _CTA = re.compile(r"私聊|私信|加我|加群|进群|入群|扫码|联系(?:我|客服)|立即(?:购买|下单)|领取|欢迎订阅|加入.{0,8}群|\b(?:dm me|pm me|buy now|join us|contact me)\b", re.I)
@@ -17,6 +17,30 @@ _QUESTION = re.compile(r"如何|怎么|为什么|求助|报错|请问|有没有�
 _WARNING = re.compile(r"警惕|谨防|反诈|骗局|不要相信|不要参与|诈骗示例|广告样本|风险提示|举报此|\b(?:scam warning|beware|do not trust)\b",re.I)
 _TECH = re.compile(r"vpn|openwrt|github|vps|ollama|ai\b|软路由|代理|机场|节点|docker|debian|linux",re.I)
 _OFFER = re.compile(r"出售|售卖|另售|接单|现货|欢迎订阅|限时促销|出租|租赁|\b(?:for sale|selling|buy now)\b",re.I)
+
+
+_REPORT = re.compile(
+    r'(?:有人|别人|骗子|收到|群里).{0,16}(?:发|私聊|私信|广告|说|骗)|我被私聊|原文是|'
+    r'举报|别信|勿信|不要相信|不要参与|诈骗(?:吗|么|示例)|是不是(?:骗子|骗局|诈骗)|'
+    r'真假|真的假的|避雷|靠谱吗|广告样本|反诈|我(?:买过|用过|试过|之前买|刚买|上次买)|'
+    r'\b(?:is this a scam|scam warning|do not trust|reported spam)\b', re.I)
+_PITCH = re.compile(r'高薪|日结|佣金|赚钱|保本|高收益|理财|副业|兼职|返利|躺赚|代理节点|机场|套餐|招聘|稳赚|福利|代充|接单')
+_ENTRY = re.compile(r'(?:点|看|见|查|进|在|详情|戳|移步).{0,6}(?:主页|简介|头像|签名|个人页)|(?:主页|简介|头像).{0,6}(?:入口|链接|联系|有群|领取)')
+_BILLING = re.compile(r'(?:月付|年付|每月|每年|仅需|低至|价格|只要)\s*[￥¥$]?\s*\d')
+_RETURN = re.compile(r'保本|高收益|高薪|日结|躺赚|返利|稳赚|日入|日赚')
+_SUFFIX = re.compile(r'(?<!\d)\d{1,8}[\W_]*$')
+_DEST = re.compile(r'@[a-z0-9_]{4,32}|(?:https?://|t\.me/)[^\s，。]+', re.I)
+
+
+def burst_key(text):
+    """One-way grouping key for penalties only. Never use it to decide deletion."""
+    body = _DEST.sub(' ', normalize(text))
+    body = compact(_SUFFIX.sub('', body))
+    return hashlib.sha256(body.encode()).hexdigest() if len(body) >= 6 else ''
+
+
+def protected_context(message, text):
+    return bool(quoted_or_code(message) or _REPORT.search(text) or re.search(r'[“”‘’「」『』]',text))
 
 
 @lru_cache(maxsize=128)
@@ -59,6 +83,12 @@ def prepare(message, limit=800, *, fingerprint_only=False):
         photo=document
     photo_id=photo.get('file_unique_id') or photo.get('file_id') or ''
     body={'text':text,'targets':targets,'image':photo_id,'forward':bool(message.get('forward_origin') or message.get('forward_from'))}
+    # A formatting-only edit can turn a pitch into a quoted report. Invalidate
+    # old results without recording another member's text or changing plain IDs.
+    if quoted_or_code(message):
+        body['quoted']=True
+    if any(e.get('type')=='text_mention' for _,e in _entities(message)):
+        body['mention']=True
     video=message.get('video')
     if video:
         body['video']=video.get('file_unique_id') or video.get('file_id')
@@ -85,7 +115,7 @@ def prepare(message, limit=800, *, fingerprint_only=False):
             'forwarded':body['forward'],'has_contact':bool(mentions or domains or any(e.get('type') in ('text_link','text_mention') for _,e in _entities(message))),
             # Preserve the quote/reply veto locally without copying another user's message.
             'message':{'text':original,'caption':message.get('caption',''),'entities':message.get('entities',[]),
-                       'quote':quoted_or_reply(message),
+                       'quote':body.get('quoted',False),
                        'caption_entities':message.get('caption_entities',[]),'reply_markup':message.get('reply_markup',{})}}
 
 
@@ -107,12 +137,19 @@ def normalize_domain(value):
 
 def signals(item, config, black=(), white=()):
     text=aliases().rewrite(join_short_gaps(simplify(item.get('local_text') or item['text'])))
-    if _WARNING.search(text):
-        return {'normal':True,'signals':[],'local_ad':False}
+    mode=config.get('ad_mode','enhanced')
+    full=(mode=='full' and bool(item['message'].get('text','').strip())
+          and not text.lstrip().startswith('/') and not item.get('photo_id'))
+    prose=_LINK.sub(' ',text)
+    warning=bool(_WARNING.search(prose))
+    question=bool(_QUESTION.search(prose) or re.search(r'[?？]',prose))
+    protected=protected_context(item['message'], prose)
     contact=item.get('has_contact') or bool(item.get('qr'))
-    cta=bool(_CTA.search(text)); sell=bool(_SELL.search(text)); price=bool(_PRICE.search(text))
-    if _QUESTION.search(text) and not cta and not (bool(_OFFER.search(text)) and contact):
-        return {'normal':True,'signals':[],'local_ad':False}
+    cta=bool(_CTA.search(prose)); sell=bool(_SELL.search(prose)); price=bool(_PRICE.search(prose))
+    price=price or bool(_BILLING.search(prose))
+    entry=bool(_ENTRY.search(prose))
+    pitch=bool(_PITCH.search(prose))
+    benefit=bool(_RETURN.search(prose))
     labels=[]
     if cta: labels.append('solicitation')
     if sell: labels.append('commercial')
@@ -124,12 +161,51 @@ def signals(item, config, black=(), white=()):
     if any(listed(d,black) for d in target_domains): labels.append('blacklisted_domain')
     if item.get('qr'): labels.append('qr')
     if any(p.search(text[:512]) for p in compile_patterns(config['local_patterns'])): labels.append('custom_pattern')
-    # A URL, forwarding origin, sport or tech term alone does not reach this gate.
-    suspect=len(labels)>=2 and any(v in labels for v in ('solicitation','commercial','custom_pattern','blacklisted_domain'))
-    known_combination=bool(promotion_detect(item['message']))
-    local_ad=not _QUESTION.search(text) and (known_combination or cta and bool(_OFFER.search(text)) and (price or contact))
-    suspect=suspect or known_combination
-    return {'normal':not suspect and not local_ad and not item.get('photo_id'),'signals':labels,'suspect':suspect,'local_ad':local_ad}
+    # Local score is a routing hint, never the model's confidence or punishment authority.
+    classic=len(labels)>=2 and any(v in labels for v in ('solicitation','commercial','custom_pattern','blacklisted_domain'))
+    known=bool(promotion_detect(item['message']))
+    if item.get('media_text'):
+        known=known or bool(promotion_detect({'text':item['media_text']}, has_contact=contact))
+    direct=bool(known or cta and _OFFER.search(prose) and (price or contact))
+    if entry: labels.append('profile')
+    if benefit: labels.append('benefit')
+    if pitch: labels.append('offer')
+    if known: labels.append('combination')
+    score=min(100, 30*sell + 30*cta + 35*entry + 20*price + 20*benefit +
+              15*pitch + 15*('contact' in labels) + 40*('custom_pattern' in labels)
+              + 40*('blacklisted_domain' in labels) + 80*known)
+    expanded=bool((entry and (pitch or benefit or sell or price)) or
+                  (benefit and (cta or contact)) or (pitch and cta and price))
+    risk=bool(item.get('recent_risk') and (cta or entry or sell or benefit or 'custom_pattern' in labels))
+    if risk: score=min(100, score+25)
+    strong=direct or classic or expanded
+    if warning and not (re.search(r'谨防(?:假冒|仿冒|冒充|假货)',prose) and cta and (contact or price) and (sell or benefit)):
+        protected=True
+    if question or (_TECH.search(prose) and re.search(r'排查|问题|故障|测评|体验|评测|教程|配置|求推荐|有没有|交流',prose)):
+        protected=True
+    if item.get('low_ocr') or item.get('unsafe_media'): protected=True
+    ambiguous=protected or warning or question
+    local_ad=direct and not ambiguous
+    suspect=classic or direct
+    if mode=='balanced':
+        suspect=suspect or expanded and score>=max(75,config.get('review_score',60))
+    if mode in ('enhanced','full'):
+        suspect=suspect or (expanded or risk) and score>=config.get('review_score',60)
+    if question and not cta and not entry and not direct and not (sell and contact):
+        suspect=False
+    # Without model access or review the ambiguous case still cannot be auto-penalised.
+    review=bool(ambiguous and suspect)
+    if review and not config.get('second_review',True):
+        suspect=False
+    full_only=bool(full and not suspect and not local_ad and not item.get('photo_id'))
+    suspect=bool(suspect or full_only)
+    return {'normal':not suspect and not local_ad and not item.get('photo_id'),
+            'signals':labels,'suspect':suspect,'local_ad':local_ad,'protected':protected,
+            'review':review,'strong':strong,'score':score,'risk':risk,'classic':classic,
+            'memory_evidence':bool((entry or cta) and (pitch or sell or benefit or price)),
+            'full_only':full_only,
+            'window_only':bool(expanded and entry and not (classic or direct or cta or price or risk)
+                               and not re.search(r'高薪|稳赚|保本|日入|日赚',prose))}
 
 
 def remembered(item, memories):

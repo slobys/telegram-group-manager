@@ -5,6 +5,7 @@ import sqlite3
 from datetime import datetime
 
 from .dialogue import DEFAULT_MODE, MODES
+from .store import DEFAULTS, MODERATION_MODES
 
 
 def render(db,cid,tz):
@@ -15,16 +16,22 @@ def render(db,cid,tz):
     body+='<p>只读概览。修改配置、复核或解禁，请在 Telegram 私聊的 AI 智能群管页面操作。</p>'
     try:
         row=db.execute('SELECT config FROM ai_settings WHERE chat_id=?',(cid,)).fetchone()
-        config=json.loads(row[0]) if row else {}
+        config={**DEFAULTS,**(json.loads(row[0]) if row else {})}
         day=datetime.now(tz).date().isoformat()
         usage=db.execute('SELECT COUNT(*),COALESCE(SUM(charged),0),COALESCE(SUM(estimated),0) FROM ai_requests WHERE chat_id=? AND day=?',(cid,day)).fetchone()
+        stats=dict(db.execute("SELECT name,count FROM stats WHERE chat_id=? AND day=?",(cid,day)))
         body+='<div class="grid">'
         for label,value in (('今日AI请求',usage[0]),('记账Token',usage[1]),('含估算请求',usage[2]),
+                            ('广告审核模式',MODERATION_MODES[config.get('ad_mode','enhanced')][0]),
+                            ('进入群管',stats.get('guard_checked',0)),('广告送审请求',stats.get('guard_model',0)),
+                            ('复核判为正常',stats.get('guard_reviewed_normal',0)),('合并处罚',stats.get('guard_merged',0)),
                             ('执行模式','仅检测' if config.get('observe_only',True) else '自动处罚'),
                             ('模型配置',config.get('profile','default')),('处罚阈值',config.get('threshold',.95))):
             body+=f'<div class="card"><div class="metric">{esc(value)}</div><p>{esc(label)}</p></div>'
         body+='</div><h2>开关与策略</h2><div class="card">'
         for key,label in (('enabled','总开关'),('local_enabled','本地规则'),('semantic_enabled','AI语义'),('images_enabled','图片识别'),
+                          ('second_review','争议内容复核'),('risk_enabled','近期风险评分'),
+                          ('ad_edits','编辑后重新检测'),('flexible_rotation','不定时检测'),
                           ('qa','Ollama 问答'),('questions','主动答疑'),('review','群规复核'),('digest','总结采样'),('daily','自动日报')):
             body+=f'<p>{label}：{"开启" if config.get(key,False) else "关闭"}</p>'
         body+='<p>回复格式：'+('自动排版' if config.get('rich_replies',True) else '纯文本')+'</p>'

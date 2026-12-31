@@ -1,6 +1,8 @@
 """Short-lived deletion candidates, independent of rate counters and strikes."""
 from collections import OrderedDict, deque
 from dataclasses import dataclass
+import hashlib
+import json
 import time
 
 from .api import TelegramAPIError
@@ -24,8 +26,11 @@ class FloodCleanup:
         self.by_sender = {}
         self.pending = deque(maxlen=128)
         self.retry_after = 0
+        self.singles = OrderedDict()
+        self.single_pause = 0
 
     def discard(self, cid, mid):
+        self.singles.pop((cid,mid),None)
         key = self.rows.pop((cid, mid), None)
         if key:
             bucket = self.by_sender[key]
@@ -91,7 +96,13 @@ class FloodCleanup:
         bucket = self.by_sender.get(key)
         if not bucket:
             return
-        trigger = self.candidate(message, received)
+        self.submit_candidate(bot, key, self.candidate(message, received), settings, reason, received)
+
+    def submit_candidate(self, bot, key, trigger, settings, reason, received):
+        mode = settings["flood_cleanup"]
+        bucket = self.by_sender.get(key)
+        if not bucket or mode == "trigger" or settings["observe_only"]:
+            return
         if not trigger:
             return
         window = settings[{"短时刷屏": "flood_window", "媒体刷屏": "media_flood_window",
@@ -142,7 +153,74 @@ class FloodCleanup:
             bot.mark_removed(cid, ids)
             bot.store.stat(cid, "flood_cleanup_requested", len(ids))
 
+    @staticmethod
+    def delete_one(bot, cid, mid):
+        try:
+            ok = bot.api.safe("deleteMessage",chat_id=cid,message_id=mid)
+            return ok, getattr(bot.api, "last_error", None) if ok is None else None
+        except TelegramAPIError as exc:
+            return False, exc
+
+    @staticmethod
+    def policy(bot, cid):
+        state = (bot.store.settings(cid), bot.store.word_revision(cid),
+                 bot.store.filters(cid, "domain"), bot.ai.repo.config(cid)["revision"])
+        return hashlib.sha256(json.dumps(state, sort_keys=True, ensure_ascii=False).encode()).digest()
+
+    def defer(self, bot, cid, mid, uid, reason, details, error, *, source="text",
+              windows=None, flood=None, deadline=None, attempt=0):
+        """Only retry deletion. Retain digests/IDs, never the original text or command."""
+        now = time.monotonic()
+        deadline = deadline or now + 120
+        if not error or (error.error_code not in (None,429) and error.error_code < 500):
+            return
+        delay = max(2 ** (attempt+1), error.retry_after if type(error.retry_after) is int else 0)
+        if error.error_code == 429:
+            self.single_pause = max(self.single_pause, now+delay)
+        if attempt >= 2 or now+delay >= deadline or len(self.singles) >= 128:
+            bot.store.stat(cid, "guard_retry_failed")
+            return
+        self.singles[cid,mid] = (now+delay,deadline,attempt+1,self.policy(bot,cid),uid,
+                                 reason,details,source,windows,flood)
+
+    def retry_single(self, bot, now):
+        if now < self.single_pause:
+            return
+        for (cid,mid), task in list(self.singles.items()):
+            due,deadline,attempt,policy,uid,reason,details,source,windows,flood = task
+            if now < due:
+                continue
+            del self.singles[cid,mid]
+            if (now >= deadline or not bot.access.allowed(cid) or policy != self.policy(bot,cid)
+                    or bot.store.already_removed(cid,mid,uid) or bot.ai.repo.has(cid,"user_white",uid)):
+                continue
+            try:
+                person = bot.api.call("getChatMember", chat_id=cid, user_id=uid)
+                if (not person or person.get("status") not in ("member","restricted")
+                        or not bot.bot_can(cid,"can_delete_messages")):
+                    return
+                ok = bot.api.call("deleteMessage",chat_id=cid,message_id=mid)
+            except TelegramAPIError as error:
+                self.defer(bot,cid,mid,uid,reason,details,error,source=source,windows=windows,
+                           flood=flood,deadline=deadline,attempt=attempt)
+                return
+            if ok is True:
+                bot.store.audit(cid,mid,uid,reason,"deleted",source,**details)
+                bot.mark_removed(cid,[mid])
+                bot.store.stat(cid,"deleted")
+                bot.store.stat(cid,"guard_retry_ok")
+                if source=="ocr":
+                    bot.store.stat(cid,"ocr_deleted")
+                if flood:
+                    key,trigger,received=flood
+                    self.submit_candidate(bot,key,trigger,bot.store.settings(cid),reason,received)
+                if windows:
+                    bot._process_long_windows(*windows)
+            return  # At most one network job per polling iteration.
+
     def retry(self, bot):
+        if self.singles:
+            self.retry_single(bot,time.monotonic())
         now = time.monotonic()
         self.prune(now)
         if now < self.retry_after:

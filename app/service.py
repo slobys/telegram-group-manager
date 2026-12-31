@@ -1622,6 +1622,8 @@ class GroupBot:
             self.cleanup.discard(cid, mid)
             # AI owns the corresponding sanction, including pending mute retries.
             self.cross_guard.mark_processed(cid, mid, handled=by_ai)
+            if by_ai:
+                self.rotation.claim_penalty(cid, mid)
             if self.ocr.available:
                 self._invalidate_ocr(cid, mid)
         if by_ai:
@@ -1732,9 +1734,20 @@ class GroupBot:
                 reason = promotion.REASON
         if not reason and cross:
             reason = CROSS_REASON
-        slow = None if is_edit else self.slow.record(message, settings, received[1])
-        rotation = None if is_edit else self.rotation.record(message, settings, received[1])
-        group_ads = None if is_edit else self.group_ads.record(message, settings, received[1])
+        slow = rotation = group_ads = None
+        if not is_edit or self.ai.repo.config(chat_id)["ad_edits"]:
+            current = message
+            if is_edit:
+                # Re-evaluate the current version at edit time. One row per message,
+                # independent of how often a caption or contact was changed.
+                current = {**message, "date": message.get("edit_date", received[1])}
+                for table in ("slow_promotions", "rotation_ads", "group_ads"):
+                    self.store.db.execute(
+                        f"DELETE FROM {table} WHERE chat_id=? AND mid=? AND fingerprint='' AND removed=0",
+                        (chat_id, message["message_id"]))
+            slow = self.slow.record(current, settings, received[1])
+            rotation = self.rotation.record(current, settings, received[1])
+            group_ads = self.group_ads.record(current, settings, received[1])
         if (slow or rotation or group_ads) and not reason:
             self._process_long_windows(slow, rotation, group_ads)
             return False
@@ -1770,8 +1783,13 @@ class GroupBot:
             if reason == CROSS_REASON:
                 deleted = self.campaigns.process(cross, message, settings)
             else:
-                deleted = self.api.safe("deleteMessage", chat_id=chat_id,
-                                        message_id=message["message_id"])
+                deleted, error = self.cleanup.delete_one(self, chat_id, message["message_id"])
+                if error:
+                    flood = None
+                    if reason in FLOOD_REASONS or reason == _ui('重复图片刷屏'):
+                        flood = (self.cleanup.key(message,settings),self.cleanup.candidate(message,received),received)
+                    self.cleanup.defer(self,chat_id,message["message_id"],user_id,reason,details,error,
+                                       windows=(slow,rotation,group_ads),flood=flood)
                 self.store.audit(chat_id, message["message_id"], user_id, reason,
                                  "deleted" if deleted is True else "failed", **details)
             if deleted is True:
@@ -1954,8 +1972,9 @@ class GroupBot:
             if mode != "delete" or not self.bot_can(cid, "can_delete_messages"):
                 self.store.audit(cid, event["message_id"], uid, _ui('OCR违禁词'), "failed", "ocr", **details)
                 continue
-            deleted = self.api.safe(
-                "deleteMessage", chat_id=cid, message_id=event["message_id"])
+            deleted, error = self.cleanup.delete_one(self, cid, event["message_id"])
+            if error:
+                self.cleanup.defer(self,cid,event["message_id"],uid,_ui('OCR违禁词'),details,error,source="ocr")
             self.store.audit(cid, event["message_id"], uid, _ui('OCR违禁词'),
                              "deleted" if deleted is True else "failed", "ocr", **details)
             if deleted is True:
@@ -2032,7 +2051,10 @@ class GroupBot:
             self.private_access.remember((message.get("from") or {}).get("id"), chat_id)
             for joined in message.get("new_chat_members", ()):
                 self.private_access.remember(joined.get("id"), chat_id)
+        if not self.ai.repo.accept_version(message, update):
+            return
         if "edited_message" in update:
+            self.cleanup.discard(chat_id, message.get("message_id"))
             self.slow.discard(chat_id, message.get("message_id"))
             self.rotation.discard(chat_id, message.get("message_id"))
             self.group_ads.discard(chat_id, message.get("message_id"))
@@ -2059,6 +2081,8 @@ class GroupBot:
                     self.api.safe("deleteMessage", chat_id=chat_id,
                                   message_id=previous["message_id"])
                 self.store.del_pending(chat_id, left)
+            return
+        if (chat_id,message.get("message_id")) in self.cleanup.singles:
             return
         # Public member commands are messages too: inspect them before any
         # command can reply, create an order, or bypass the flood counters.

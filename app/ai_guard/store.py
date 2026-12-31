@@ -7,7 +7,16 @@ from datetime import datetime, timedelta
 
 from .dialogue import DEFAULT_MODE, MODES, PRESETS
 
+MODERATION_MODES = {
+    'economy': ('节能', 'Economy'),
+    'balanced': ('均衡', 'Balanced'),
+    'enhanced': ('智能增强', 'Enhanced'),
+    'full': ('全量审核', 'Full review'),
+}
+
 DEFAULTS = {
+    "ad_mode": "enhanced", "review_score": 60, "risk_enabled": True, "second_review": True,
+    "ad_edits": True, "flexible_rotation": True,
     "enabled": False, "observe_only": True, "local_enabled": True,
     "semantic_enabled": True, "images_enabled": False, "profile": "default",
     "daily_tokens": 20000, "threshold": 0.95,
@@ -23,6 +32,10 @@ CREATE TABLE IF NOT EXISTS ai_digest_days(chat_id INTEGER PRIMARY KEY, day TEXT 
 CREATE TABLE IF NOT EXISTS ai_settings(chat_id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, config TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ai_lists(chat_id INTEGER NOT NULL,kind TEXT NOT NULL,value TEXT NOT NULL,
  actor INTEGER NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(chat_id,kind,value));
+CREATE TABLE IF NOT EXISTS guard_edits(
+ chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, changed INTEGER NOT NULL, update_id INTEGER NOT NULL,
+ PRIMARY KEY(chat_id,message_id));
+CREATE INDEX IF NOT EXISTS guard_edits_age ON guard_edits(changed);
 CREATE TABLE IF NOT EXISTS ai_seen(chat_id INTEGER NOT NULL,message_id INTEGER NOT NULL,version TEXT NOT NULL,
  user_id INTEGER NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(chat_id,message_id));
 CREATE TABLE IF NOT EXISTS ai_cases(id INTEGER PRIMARY KEY,chat_id INTEGER NOT NULL,message_id INTEGER NOT NULL,
@@ -35,10 +48,14 @@ CREATE TABLE IF NOT EXISTS ai_cases(id INTEGER PRIMARY KEY,chat_id INTEGER NOT N
  UNIQUE(chat_id,message_id));
 CREATE INDEX IF NOT EXISTS ai_cases_group ON ai_cases(chat_id,id);
 CREATE INDEX IF NOT EXISTS ai_cases_member ON ai_cases(chat_id,user_id,fingerprint,created_at) WHERE strike>0;
+CREATE INDEX IF NOT EXISTS ai_cases_day ON ai_cases(chat_id,created_at);
+CREATE INDEX IF NOT EXISTS ai_cases_recent ON ai_cases(chat_id,user_id,created_at);
 CREATE INDEX IF NOT EXISTS ai_cases_due ON ai_cases(stage,next_at);
 CREATE TABLE IF NOT EXISTS ai_memory(id INTEGER PRIMARY KEY,chat_id INTEGER NOT NULL,case_id INTEGER NOT NULL,
  fingerprint TEXT NOT NULL,text TEXT NOT NULL,domains TEXT NOT NULL,image_hash TEXT NOT NULL,perceptual TEXT NOT NULL,
  active INTEGER NOT NULL DEFAULT 1,actor INTEGER NOT NULL,created_at INTEGER NOT NULL,UNIQUE(chat_id,fingerprint));
+CREATE INDEX IF NOT EXISTS ai_memory_targets ON ai_memory(chat_id,domains) WHERE active=1;
+CREATE INDEX IF NOT EXISTS ai_memory_images ON ai_memory(chat_id,image_hash) WHERE active=1;
 CREATE TABLE IF NOT EXISTS ai_feedback(id INTEGER PRIMARY KEY,chat_id INTEGER NOT NULL,case_id INTEGER NOT NULL,
  actor INTEGER NOT NULL,label TEXT NOT NULL,created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS ai_cache(chat_id INTEGER NOT NULL,cache_key TEXT NOT NULL,verdict TEXT NOT NULL,
@@ -64,6 +81,7 @@ class Repository:
                     self.db.execute('ALTER TABLE '+table+' ADD COLUMN '+column+' '+definition)
         if 'memory_id' not in {row[1] for row in self.db.execute('PRAGMA table_info(ai_cases)')}:
             self.db.execute('ALTER TABLE ai_cases ADD COLUMN memory_id INTEGER NOT NULL DEFAULT 0')
+        self.db.execute("CREATE INDEX IF NOT EXISTS ai_memory_photo ON ai_memory(chat_id,image_id_hash) WHERE active=1")
         # Restarting must never replay an uncertain external operation silently.
         self.db.execute("UPDATE ai_cases SET status='needs_review',stage='none' WHERE stage IN ('deleting','muting','unmuting')")
         self.db.execute("UPDATE ai_requests SET status='interrupted' WHERE status='pending'")
@@ -93,6 +111,9 @@ class Repository:
             if isinstance(DEFAULTS[key], bool) and type(value) is not bool:
                 raise ValueError("invalid_boolean")
         config.update(changes)
+        if (not isinstance(config["ad_mode"], str) or config["ad_mode"] not in MODERATION_MODES
+                or type(config["review_score"]) is not int or config["review_score"] not in (40,60,80)):
+            raise ValueError("invalid_policy")
         if not isinstance(config["dialogue_mode"], str) or config["dialogue_mode"] not in MODES:
             raise ValueError("invalid_policy")
         if any(type(config[k]) is not int or config[k] not in options for k, options in PRESETS.items()):
@@ -150,6 +171,25 @@ class Repository:
         self.db.execute("DELETE FROM ai_cache WHERE chat_id=?", (cid,))
         return value
 
+    def accept_version(self, message, update):
+        """Original deliveries and delayed edits must not restore outdated evidence."""
+        cid,mid=message['chat']['id'],message.get('message_id')
+        if not mid or not (message.get('date') or message.get('edit_date') or update.get('update_id')):
+            return True
+        if 'edited_message' not in update:
+            return not self.db.execute('SELECT 1 FROM guard_edits WHERE chat_id=? AND message_id=?',
+                                       (cid,mid)).fetchone()
+        now=int(time.time())
+        changed=message.get('edit_date',now)
+        sequence=update.get('update_id',0)
+        if type(changed) is not int or changed>now+30 or type(sequence) is not int:
+            return False
+        return bool(self.db.execute(
+            "INSERT INTO guard_edits VALUES (?,?,?,?) ON CONFLICT(chat_id,message_id) DO UPDATE SET "
+            "changed=excluded.changed,update_id=excluded.update_id WHERE excluded.changed>changed OR "
+            "(excluded.changed=changed AND (excluded.update_id>update_id OR excluded.update_id=0 AND update_id=0))",
+            (cid,mid,changed,sequence)).rowcount)
+
     def seen(self, cid, mid, uid, version):
         self.db.execute("INSERT INTO ai_seen VALUES(?,?,?,?,?) ON CONFLICT(chat_id,message_id) DO UPDATE SET version=excluded.version,user_id=excluded.user_id,updated_at=excluded.updated_at",
                         (cid,mid,version,uid,int(time.time())))
@@ -196,7 +236,32 @@ class Repository:
         for key,name in (('deleted','ai_ads'),('mutes','ai_mutes')):
             row=self.db.execute('SELECT count FROM stats WHERE chat_id=? AND day=? AND name=?',(cid,day,name)).fetchone()
             result[key]=row[0] if row else 0
+        stats=self.store.stats(cid,day)
+        for name in ('checked','passed','local','memory','model','cached','reviewed_normal','risk','deferred',
+                     'inference_ms','completed','protected','merged','retry_ok','retry_failed','model_ads'):
+            result[name]=stats.get('guard_'+name,0)
+        result['bulk_requested']=stats.get('flood_cleanup_requested',0)+stats.get('cross_cleanup_requested',0)
+        result['accounts']=self.db.execute(
+            "SELECT COUNT(DISTINCT user_id) FROM ai_cases WHERE chat_id=? AND strike>0 AND "
+            "status IN ('muted','unmuted','confirmed','unmute_needs_review') AND created_at>=? AND created_at<?",
+            (cid,int(start.timestamp()),int((start+timedelta(days=1)).timestamp()))).fetchone()[0]
+        result['avg_ms']=result['inference_ms']//max(1,result['completed'])
+        result['pending_review']=self.db.execute(
+            "SELECT COUNT(*) FROM ai_cases WHERE chat_id=? AND created_at>=? AND created_at<? "
+            "AND status IN ('needs_review','missing_permissions','observed') AND source<>'rule'",
+            (cid,int(start.timestamp()),int((start+timedelta(days=1)).timestamp()))).fetchone()[0]
         return result
+
+    def recent_risk(self,cid,uid):
+        # Only confirmed or successfully sanctioned cases. Never increase a penalty from a score.
+        return self.db.execute(
+            "SELECT 1 FROM ai_cases WHERE chat_id=? AND user_id=? AND created_at>=? AND label='ad' "
+            "AND status IN ('confirmed','muted') LIMIT 1",(cid,uid,int(time.time())-86400)).fetchone() is not None
+
+    def exact_memory(self,cid,fp):
+        row=self.db.execute("SELECT id FROM ai_memory WHERE chat_id=? AND fingerprint=? AND active=1",
+                            (cid,fp)).fetchone()
+        return row[0] if row else None
 
     def case(self, cid, case_id):
         row=self.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND id=?",(cid,case_id)).fetchone()
@@ -214,7 +279,8 @@ class Repository:
         self.db.execute("""INSERT INTO ai_cases(chat_id,message_id,user_id,version,fingerprint,text,domains,image_hash,perceptual,label,confidence,category,reason,source,status,created_at,updated_at)
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,message_id) DO UPDATE SET version=excluded.version,
           fingerprint=excluded.fingerprint,text=excluded.text,domains=excluded.domains,image_hash=excluded.image_hash,perceptual=excluded.perceptual,label=excluded.label,
-          confidence=excluded.confidence,category=excluded.category,reason=excluded.reason,source=excluded.source,status=excluded.status,updated_at=excluded.updated_at""",
+          confidence=excluded.confidence,category=excluded.category,reason=excluded.reason,source=excluded.source,status=excluded.status,updated_at=excluded.updated_at,
+          created_at=excluded.created_at,attempts=0,next_at=0,until_at=0,previous='{}'""",
           (item['cid'],item['mid'],item['uid'],item['version'],item['fingerprint'],item['text'],json.dumps(item['targets']),item.get('image_hash',''),item.get('perceptual',''),
            verdict['label'],verdict['confidence'],verdict['category'],verdict['reason'][:160],source,status,now,now))
         self.db.execute('UPDATE ai_cases SET urls=?,image_id_hash=?,memory_id=? WHERE chat_id=? AND message_id=?',
@@ -227,6 +293,23 @@ class Repository:
             raise ValueError("invalid_case_update")
         changes['updated_at']=int(time.time())
         self.db.execute('UPDATE ai_cases SET '+','.join(k+'=?' for k in changes)+' WHERE id=?', (*changes.values(),case_id))
+
+    def candidates(self,item):
+        """Avoid loading unrelated templates on the poll thread, particularly for every photo."""
+        cid=item['cid']
+        for column,value in (('fingerprint', item['fingerprint']),('image_id_hash',item.get('image_id_hash')),
+                             ('image_hash',item.get('image_hash'))):
+            if value:
+                row=self.db.execute(f"SELECT * FROM ai_memory WHERE chat_id=? AND {column}=? AND active=1 "
+                                    "ORDER BY id DESC LIMIT 1",(cid,value)).fetchone()
+                if row:
+                    yield dict(row)
+                    return
+        if item['targets']:
+            for row in self.db.execute(
+                "SELECT * FROM ai_memory WHERE chat_id=? AND domains=? AND active=1 ORDER BY id DESC LIMIT 32",
+                (cid,json.dumps(item['targets']))):
+                yield dict(row)
 
     def memory(self, cid):
         return [dict(r) for r in self.db.execute("SELECT * FROM ai_memory WHERE chat_id=? AND active=1 ORDER BY id DESC LIMIT 1000",(cid,))]
@@ -254,6 +337,7 @@ class Repository:
 
     def prune(self):
         now=int(time.time())
+        self.db.execute("DELETE FROM guard_edits WHERE changed<?",(now-2*86400,))
         self.db.execute("DELETE FROM ai_cache WHERE expires_at<?",(now,))
         self.db.execute("DELETE FROM ai_seen WHERE updated_at<?",(now-2*86400,))
         for row in self.db.execute('SELECT chat_id FROM chats').fetchall():

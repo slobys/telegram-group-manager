@@ -203,7 +203,6 @@ class GroupAdGuard(RotationGuard):
             or any(
                 message.get(k)
                 for k in (
-                    "edit_date",
                     "forward_origin",
                     "forward_date",
                     "forward_from",
@@ -236,7 +235,7 @@ class GroupAdGuard(RotationGuard):
         ):
             return None
         now = int(time.time())
-        sent = message.get("date", now)
+        sent = message.get("edit_date", message.get("date", now))
         if type(sent) is not int or not now - 300 <= sent <= now + 30:
             return None
         caption = message.get("caption") or message.get("text") or ""
@@ -457,7 +456,7 @@ class GroupAdGuard(RotationGuard):
             (cid, mid, s["groupad_mixed"], revision, int(time.time())),
         ).fetchall()
         if len(key) > 2:
-            rows = [r for r in rows if r["mid"] in key[2]]
+            rows = [r for r in rows if (r["mid"],r["fingerprint"]) in key[2]]
         if (
             not rows
             or (len(key) > 2 and rows[-1]["mid"] != mid)

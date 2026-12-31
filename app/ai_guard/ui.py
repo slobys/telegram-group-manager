@@ -14,6 +14,16 @@ from .assistant import FEATURES, FAILURES
 from .dialogue import MODES, PRESETS, SETTINGS
 from .ollama import local as local_model, SECRET
 from .config import ROUTES
+from .store import MODERATION_MODES
+
+REVIEW_OPTIONS = {
+    'second_review': ('争议内容 AI 复核', 'AI second review'),
+    'risk_enabled': ('近期违规风险评分', 'Recent violation signals'),
+    'ad_edits': ('编辑后重新检测', 'Review edited ads'),
+    'flexible_rotation': ('跨账号不定时检测', 'Irregular rotations'),
+}
+REVIEW_KEYS = {'ad_mode','review_score',*REVIEW_OPTIONS}
+
 
 ROUTE_LABELS={
     'ssh':('🔐 SSH 反向隧道','🔐 SSH reverse tunnel'),
@@ -85,19 +95,66 @@ class GuardUI:
                 lines.append(tr('🔒 本群仅可本地检测。调用模型需机器人所有者在授权管理中放行。',
                                 '🔒 Local checks only. Ask the bot owner to grant model access.'))
             mode=tr('仅检测，不处罚','Detect only') if conf['observe_only'] else tr('自动删除并阶梯禁言','Delete + escalating mute')
-            lines += [mode,tr('广告审核只提交可疑内容。问答、群规审核和总结可单独开启。','Only suspected ads go to ad review. Q&A, rule review and summaries are opt-in.'),
+            selected=tr(*MODERATION_MODES[conf['ad_mode']])
+            active=conf['enabled'] and conf['semantic_enabled'] and models
+            if not conf['enabled']:
+                mode=tr('总开关已关闭','Master switch off')+' · '+mode
+            elif self.bot.store.settings(cid)['observe_only']:
+                mode=tr('全局观察中，AI 仅检测','Global observation, AI detect only')
+            review_status=tr('AI 语义送审未开启','Semantic review off')
+            if active:
+                if not profile or ai.config.error or profile.provider!='ollama' and not profile.key:
+                    review_status=tr('模型配置不完整，仅本地检测','Model not configured, local checks only')
+                elif not conf['daily_tokens']:
+                    review_status=tr('每日额度为 0，仅本地检测','Daily cap is zero, local checks only')
+                else:
+                    review_status=tr('AI 语义送审已开启','Semantic review enabled')
+            lines += [mode+' · '+selected,review_status,
+                      tr('问答、群规审核和总结可单独开启。','Q&A, rule review and summaries are opt-in.'),
                       tr('此模块不替代原有防护；原链接拦截仍可能删技术链接。','Existing guards remain independent; legacy link blocking may still delete tech URLs.')]
             if models:
                 kb.append([b(tr('🏠 Ollama 本地助手','🏠 Ollama assistant'),route('view','assistant'))])
+            kb.append([b(tr('🛡 审核模式与防误伤 · ','🛡 Ad policy · ')+selected,route('view','adpolicy'))])
             for key,cn,en in (('enabled','AI 群管总开关','Master switch'),('local_enabled','本地组合与广告记忆','Local rules and memory'),
                               ('semantic_enabled','AI 语义识别','AI semantics'),('images_enabled','图片与二维码识别','Images and QR')):
                 if key=='semantic_enabled' and not models:
                     continue
                 kb.append([b(('✅ ' if conf[key] else '⭕ ')+tr(cn,en),route('toggle',key))])
             kb += [[b(tr('🔎 仅检测','🔎 Detect only'),route('mode','observe')),b(tr('⚖️ 自动处罚','⚖️ Automatic penalties'),route('mode','enforce'))],
-                   [b(tr('⚙️ 模型与策略','⚙️ Models and policy'),route('view','config')),b(tr('📊 今日用量','📊 Usage'),route('view','usage'))],
+                   [b(tr('⚙️ 模型与策略','⚙️ Models and policy'),route('view','config')),b(tr('📊 今日审核统计与用量','📊 Review and usage'),route('view','usage'))],
                    [b(tr('📋 违规处理记录','📋 Cases'),route('view','cases')),b(tr('🧠 广告记忆库','🧠 Memory'),route('view','memory'))],
                    [b(tr('👥 黑白名单','👥 Lists'),route('view','lists')),b(tr('🧪 测试本地规则','🧪 Test local rules'),route('edit','test'))]]
+        elif tab=='adpolicy':
+            settings=self.bot.store.settings(cid)
+            lines += [tr('🛡 审核模式与防误伤','🛡 Ad review and safeguards'),
+                      tr('节能查明显组合。均衡增加强引流。智能增强兼顾隐晦广告与近期违规。全量还送审普通文字，消耗更多额度。',
+                         'Economy checks combinations. Balanced adds strong redirects. Enhanced covers subtle pitches and recent risk. Full includes ordinary text and costs more.'),
+                      tr('补充送审分数越低，送审越多。它不会降低处罚门槛。举报、引用和技术求助受保护。',
+                         'Lower scores expand review, never lower the action threshold. Reports, quotes and help requests are protected.'),
+                      tr('自动处罚阈值 ','Action threshold ')+f"{conf['threshold']:.0%} · "+tr('每日上限 ','Daily limit ')+str(conf['daily_tokens'])+' Tokens',
+                      tr('同轮相似广告只罚一次。限流后复查权限。','One sanction per similar burst. Permissions rechecked on retry.')]
+            if not models or not conf['semantic_enabled'] or not conf['enabled']:
+                lines.append(tr('语义审核未启用。切换模式不会开启模型或处罚。','Model review inactive. Mode selection enables neither calls nor penalties.'))
+            if settings['observe_only'] or conf['observe_only']:
+                lines.append(tr('当前 AI 只检测。独立防刷屏按其设置处理。','AI is detect-only. Flood controls have separate policies.'))
+            if models:
+                choices=[b(('✅ ' if conf['ad_mode']==k else '')+tr(*v),route('review',k))
+                         for k,v in MODERATION_MODES.items()]
+                kb.extend([choices[:2],choices[2:]])
+                kb.append([b(('✅ ' if conf['review_score']==n else '')+tr('送审 ','Review ')+str(n),
+                             route('review',str(n))) for n in (40,60,80)])
+            for key,label in REVIEW_OPTIONS.items():
+                if models or key in ('ad_edits','flexible_rotation'):
+                    kb.append([b(('✅ ' if conf[key] else '⭕ ')+tr(*label),route('review',key))])
+            for key,cn,en,dest in (
+                    ('rotation_mode','跨账号低频广告','Rotations','rotation'),
+                    ('groupad_mode','全群广告行为检测','Group-wide ads','groupads')):
+                flag='✅ ' if settings['anti_flood'] and settings[key]!='off' else '⭕ '
+                kb.append([b(flag+tr(cn,en)+' ›',f'v:{cid}:{dest}')])
+            kb += [[b(tr('🎬 视频广告设置 ›','🎬 Video settings ›'),f'v:{cid}:groupvideo'),
+                    b(tr('🚦 防刷屏 ›','🚦 Flood settings ›'),f'v:{cid}:flood')],
+                   [b(tr('🎯 处罚阈值与额度','🎯 Threshold and budget'),route('view','config')),
+                    b(tr('📊 今日统计','📊 Statistics'),route('view','usage'))]]
         elif tab=='assistant' and models:
             helper=ai.assistant
             profile=ai.config.profiles.get(conf['profile'])
@@ -227,13 +284,28 @@ class GuardUI:
                 kb.append([b(tr(cn,en),route('edit',form))])
         elif tab=='usage':
             usage=ai.repo.usage(cid)
-            for name,cn,en in (('requests','AI请求','AI requests'),('tokens','记账Token','Charged tokens'),('estimated_requests','含估算的请求','Estimated requests'),
+            lines.append(tr('📊 今日广告审核 · ','📊 Daily ad review · ')+usage['day'])
+            for name,cn,en in (('checked','进入 AI 群管','Screened'),('passed','初筛放行','Passed locally'),
+                               ('local','本地广告','Local ad matches'),('memory','记忆命中','Memory matches'),
+                               ('model','广告送审请求','Model ad requests'),('cached','复用模型缓存','Cached verdicts'),
+                               ('model_ads','模型判为广告（含缓存）','Model ads incl. cache'),
+                               ('reviewed_normal','复核判为正常','Cleared by model'),('risk','近期风险加分','Risk boosts'),
+                               ('protected','保护拦下的处罚候选','Protected findings'),
+                               ('pending_review','观察与待复核','Observed or pending review'),
+                               ('merged','合并处罚','Merged sanctions'),('deferred','审核降级','Unavailable checks'),
+                               ('retry_ok','重试删帖成功','Recovered deletes'),('avg_ms','平均送审耗时 ms','Average review ms'),
+                               ('requests','AI请求（含助手）','AI requests incl. assistant'),('tokens','记账Token','Charged tokens'),('estimated_requests','含估算的请求','Estimated requests'),
                                ('failures','失败请求','Failed requests'),('ads','广告判定','Ad verdicts'),
-                               ('deleted','成功删除','Successful deletions'),('mutes','成功禁言','Successful mutes')):
+                               ('deleted','AI 成功删除','AI deletions'),('mutes','成功禁言','Successful mutes'),
+                               ('accounts','已处罚账号','Sanctioned users'),('bulk_requested','防刷屏批量回删申请（条）','Flood bulk deletes requested')):
                 lines.append(tr(cn,en)+': '+str(usage[name]))
-            lines += [usage['day'],tr('未知费用的失败请求保留预留估算；具体以供应商账单为准。','Failed calls with unknown usage retain their reservation estimate; provider billing is authoritative.')]
+            if models:
+                lines.append(tr('本群每日额度 ','Daily group cap ')+str(conf['daily_tokens'])+' Tokens')
+            lines += [tr('未知费用的失败请求保留预留估算；具体以供应商账单为准。','Failed calls with unknown usage retain their reservation estimate; provider billing is authoritative.')]
         elif tab=='cases':
             for case in ai.repo.cases(cid,10):
+                if case['reason'].startswith('[protected]'):
+                    lines.append(tr('🛡 上下文保护 · 仅复核','🛡 Context protected · review only'))
                 lines.append(f"#{case['id']} · {case['label']} {case['confidence']:.2f} · {case['status']} · user {case['user_id']}\n{case['reason'][:160]}\n{case['text'][:100]}")
                 if case['source']=='rule':
                     if case['status']=='needs_review':
@@ -273,7 +345,7 @@ class GuardUI:
         while len(self.drafts)>200: self.drafts.popitem(last=False)
         tr=lambda cn,en:self.text(uid,cn,en)
         if op=='configure':
-            labels={**OPTIONS,**DIALOGUE_LABELS,'digest_hour':('日报整点','Daily hour'),'watch':('额外审核词','Extra risk words'),
+            labels={**OPTIONS,**DIALOGUE_LABELS,**REVIEW_OPTIONS,'review_score':('补充送审分数','Review score'),'digest_hour':('日报整点','Daily hour'),'watch':('额外审核词','Extra risk words'),
                     'enabled':('AI 群管总开关','Master switch'),'local_enabled':('本地组合与广告记忆','Local rules and memory'),
                     'semantic_enabled':('AI语义识别','AI semantics'),'images_enabled':('图片与二维码识别','Images and QR'),
                     'profile':('模型配置','Model profile'),'threshold':('自动处罚阈值','Action threshold'),
@@ -281,6 +353,17 @@ class GuardUI:
                     'local_patterns':('本地正则规则','Local patterns')}
             lines=[]
             for key,value in data['changes'].items():
+                if key=='ad_mode':
+                    lines.append(tr('审核模式 · ','Ad mode · ')+tr(*MODERATION_MODES[value]))
+                    if value=='full':
+                        lines.append(tr('⚠️ 会将普通群聊文字也提交给选定模型。请先告知群成员，核对服务商和额度。',
+                                        '⚠️ Ordinary group text will also go to the selected model. Inform members and check the provider and budget first.'))
+                    continue
+                if key=='flexible_rotation':
+                    lines.append(tr('仅在增强或全量、AI 自动处罚和跨账号低频检测同时开启时，允许明确同类广告间隔不同。',
+                                    'Requires Enhanced or Full, automatic AI action and rotations. Only strong pitches may have irregular timing.'))
+                if key=='ad_edits':
+                    lines.append(tr('影响 AI 及三个低频窗口。关闭后仍作废旧记录。','Affects AI and all three long windows. Old versions are always invalidated.'))
                 if key=='dialogue_mode':
                     lines += [tr('记忆模式','Sharing mode')+' · '+tr(*MODES[value]),tr(*MODE_HELP[value])]
                     continue
@@ -352,6 +435,7 @@ class GuardUI:
                 if (draft['op']=='set_rules' or set(changed) & {*FEATURES,'digest_hour','watch','rich_replies'}
                         or 'profile' in changed and local_model(self.bot.ai.config.profiles.get(changed['profile']))):
                     tab='assistant' if self.bot.access.models(cid) else 'home'
+                if set(changed) & REVIEW_KEYS: tab='adpolicy'
                 if draft['op']=='dismiss_rule': tab='cases'
                 if draft['op']=='clear_dialogues' or set(changed) & SETTINGS: tab='dialogue'
                 return self.show(uid,cid,tab,mid)
@@ -359,6 +443,21 @@ class GuardUI:
             conf=self.bot.ai.repo.config(cid)
             if (action in ('run','format','dialog') or arg in ('assistant','routes','watch','rules','digest_hour','dialogue','dialogue_help',*FEATURES)) and not self.bot.access.models(cid):
                 raise ValueError('model_access_denied')
+            if action=='review':
+                if arg in MODERATION_MODES:
+                    key,value='ad_mode',arg
+                elif arg in ('40','60','80'):
+                    key,value='review_score',int(arg)
+                elif arg in REVIEW_OPTIONS:
+                    key,value=arg,not conf[arg]
+                else:
+                    raise ValueError('invalid_policy')
+                if key not in ('ad_edits','flexible_rotation') and not self.bot.access.models(cid):
+                    raise ValueError('model_access_denied')
+                if conf[key]==value:
+                    return self.bot.answer(qid,self.text(uid,'已选用此设置','Already selected'))
+                self.bot.answer(qid)
+                return self.preview(uid,cid,'configure',{'changes':{key:value},'revision':conf['revision']},mid)
             if action=='dialog':
                 data={'revision':conf['revision']}
                 if arg=='clear':
@@ -386,7 +485,7 @@ class GuardUI:
                 else: raise ValueError('invalid_action')
                 return self.bot.answer(qid,self.text(uid,'已排队，结果将私聊发送。','Queued. Results will arrive privately.'))
             if action=='view':
-                if arg not in ('home','config','usage','cases','memory','lists','assistant','routes','rules','dialogue','dialogue_help'): raise ValueError('invalid_page')
+                if arg not in ('home','adpolicy','config','usage','cases','memory','lists','assistant','routes','rules','dialogue','dialogue_help'): raise ValueError('invalid_page')
                 self.bot.answer(qid); return self.show(uid,cid,arg,mid)
             if action=='edit':
                 hints={'rules':('发送新群规。每行一条，最多30条，每条400字以内，合计最多1500字。','Send one rule per line. Up to 30 lines, 400 characters each, 1500 total.'),
@@ -479,6 +578,9 @@ class GuardUI:
                 local=result['data']['local']
                 status=self.text(uid,'明确的广告组合','Clear advertising combination') if local.get('local_ad') else (
                     self.text(uid,'疑似推广，需要进一步判断','Suspicious promotion; further review needed') if local.get('suspect') else self.text(uid,'未命中疑似组合','No suspicious combination'))
+                if local['protected']: status=self.text(uid,'已保护，仅供复核','Protected from automatic action')
+                if result['data']['memory']: status+=' · '+self.text(uid,'广告记忆命中','Memory match')
+                status+='\n'+self.text(uid,'本地送审分数 ','Local review score ')+str(local['score'])+'/100'
                 self.bot.send(uid,status+'\n'+self.text(uid,'本次未调用AI，也未执行处罚。','No AI call or punishment was performed.')); return True
             if form in ('user_white','domain_white','domain_black'):
                 op='list'; data={'kind':form,'value':text}
