@@ -7,7 +7,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 
 from ..moderation import normalize, compact, extract_domains, obfuscated_domains, _MENTION, _entities, _LINK
-from ..promotion import detect as promotion_detect, quoted_or_code
+from ..promotion import detect as promotion_detect, implicit_offer, quoted_or_code
 from ..variants import aliases, simplify, join_short_gaps
 
 _CTA = re.compile(r"私聊|私信|加我|加群|进群|入群|扫码|联系(?:我|客服)|立即(?:购买|下单)|领取|欢迎订阅|加入.{0,8}群|\b(?:dm me|pm me|buy now|join us|contact me)\b", re.I)
@@ -30,6 +30,34 @@ _BILLING = re.compile(r'(?:月付|年付|每月|每年|仅需|低至|价格|只�
 _RETURN = re.compile(r'保本|高收益|高薪|日结|躺赚|返利|稳赚|日入|日赚')
 _SUFFIX = re.compile(r'(?<!\d)\d{1,8}[\W_]*$')
 _DEST = re.compile(r'@[a-z0-9_]{4,32}|(?:https?://|t\.me/)[^\s，。]+', re.I)
+
+# Only the matching descriptor is supplied to a model. Never serialize the
+# sender's free-form name, handle, links or ID as part of a classification.
+_NAME_DESCRIPTOR = re.compile(r"(?:软萌|清纯)(?:甜心|甜妹)")
+_AVAILABILITY = re.compile(r"(?:当前|现在|今天|今晚)(?:有空|空闲|可约)")
+NICKNAME_CASE = "nickname_availability"
+
+
+def availability(text):
+    return (0 < len(text) <= 32 and not re.search(r"""[\r\n/<>?？❓❔⁉"'‘’“”「」『』《》]""", normalize(text))
+            and bool(_AVAILABILITY.fullmatch(compact(simplify(text)))))
+
+
+def nickname_hint(message):
+    if (not availability(message.get("text") or "") or quoted_or_code(message)
+            or any(message.get(k) for k in ("forward_origin","forward_from","forward_from_chat","forward_date",
+                "via_bot","is_automatic_forward","sender_chat","media_group_id","reply_markup","photo","video","document"))
+            or any(e.get("type") in ("bot_command","text_link","text_mention","url","mention")
+                   for _,e in _entities(message))):
+        return ""
+    sender=message.get("from") or {}
+    if not sender.get("id") or sender.get("is_bot"):
+        return ""
+    name=compact(simplify("".join(str(sender.get(k) or "")[:80] for k in ("first_name","last_name"))))
+    if _REPORT.search(name) or _WARNING.search(name) or re.search(r"警示|提醒|不是|请勿|勿扰|防骗",name):
+        return ""
+    match=_NAME_DESCRIPTOR.search(name)
+    return match[0] if match else ""
 
 
 def burst_key(text):
@@ -83,6 +111,11 @@ def prepare(message, limit=800, *, fingerprint_only=False):
         photo=document
     photo_id=photo.get('file_unique_id') or photo.get('file_id') or ''
     body={'text':text,'targets':targets,'image':photo_id,'forward':bool(message.get('forward_origin') or message.get('forward_from'))}
+    nickname=nickname_hint(message)
+    if nickname:
+        # Isolate reviews, edited versions, corrections and cache entries by
+        # sender and descriptor. Existing unqualified fingerprints stay stable.
+        body["nickname_context"]=[message["from"]["id"],nickname]
     # A changed destination on the same host invalidates queued actions and cached verdicts.
     # Only the final digest is stored, never the private query string or URL here.
     links = [b["url"] for b in buttons if b.get("url")]
@@ -93,6 +126,8 @@ def prepare(message, limit=800, *, fingerprint_only=False):
     # old results without recording another member's text or changing plain IDs.
     if quoted_or_code(message):
         body['quoted']=True
+    if message.get('media_group_id'):
+        body['album']=True
     if any(message.get(k) for k in ('forward_from_chat','forward_date','is_automatic_forward','via_bot')):
         body['forward']=True
     if any(e.get('type')=='text_mention' for _,e in _entities(message)):
@@ -118,12 +153,14 @@ def prepare(message, limit=800, *, fingerprint_only=False):
     projected=project_text(text,limit)
     return {'cid':message['chat']['id'],'mid':message['message_id'],'uid':message['from']['id'],
             'version':fingerprint,'fingerprint':fingerprint,'text':projected,'local_text':text,
+            'nickname_hint':nickname,
             'targets':targets,'urls':sorted(set(urls))[:20],'photo_id':photo.get('file_id'),'image_id':photo_id,
             'image_id_hash':hashlib.sha256(photo_id.encode()).hexdigest() if photo_id else '',
             'forwarded':body['forward'],'has_contact':bool(mentions or domains or any(e.get('type') in ('text_link','text_mention') for _,e in _entities(message))),
             # Preserve the quote/reply veto locally without copying another user's message.
             'message':{'text':original,'caption':message.get('caption',''),'entities':message.get('entities',[]),
                        'quote':body.get('quoted',False),'forward_origin':body['forward'],
+                       'media_group_id':body.get('album',False),
                        'caption_entities':message.get('caption_entities',[]),'reply_markup':message.get('reply_markup',{})}}
 
 
@@ -225,6 +262,18 @@ def signals(item, config, black=(), white=()):
         suspect=suspect or expanded and score>=max(75,config.get('review_score',60))
     if mode in ('enhanced','full'):
         suspect=suspect or (expanded or risk) and score>=config.get('review_score',60)
+    if item.get("nickname_hint") and not ambiguous:
+        labels.append(NICKNAME_CASE)
+        score=max(score,75)
+        suspect=suspect or mode=="full" or (mode in ("balanced","enhanced") and score>=config.get("review_score",60))
+    # Route the offer, but do not grant local deletion, a strike, or a
+    # cross-message cleanup. The independent model policy still decides.
+    if (not suspect and not strong and not ambiguous and not item.get('forwarded')
+            and not item.get('photo_id') and not item['message'].get('media_group_id')
+            and mode in ('balanced','enhanced') and implicit_offer(item['message'])):
+        labels.append('implicit_offer')
+        score=max(score,75)
+        suspect=score>=config.get('review_score',60)
     if question and not cta and not entry and not direct and not (sell and contact):
         suspect=False
     # Without model access or review the ambiguous case still cannot be auto-penalised.

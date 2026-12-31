@@ -87,7 +87,8 @@ def video_pitch(message):
 # separate paragraphs, or the URL path. A bare bounty can be a traffic report.
 _JOB_HOOK = r"(?:(?:不想|不用|无需)(?:再|靠|再靠)?(?:上班|打工)(?:[挣赚]钱)?|想(?:在家)?[挣赚](?:点)?(?:钱|外快|零花钱?))(?:的|的朋友)?"
 _JOB_INVITE = r"(?:来(?:做|干|试试)?|跟我(?:做|干)?|招聘|招募|招人(?:做)?|急招)"
-_JOB_TASK = r"(?:随手)?拍(?:摄)?(?:车辆)?(?:违停|违章停车|违规停车|违章|乱停车|挪车(?:电话|号码|手机号))"
+_PARKING = r"(?:违停|违章停车|违规停车|乱停车)"
+_JOB_TASK = rf"(?:随手)?拍(?:摄)?(?:车辆)?(?:{_PARKING}|违章|挪车(?:电话|号码|手机号))"
 _JOB_PAY = r"(?:[1-9][0-9]{1,4}|[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九两][百千][一二三四五六七八九十零百]{0,4})"
 _JOB_UNIT = r"(?:张|单|条)"
 _JOB_RATE = (
@@ -128,6 +129,34 @@ _INCOME = re.compile(
 # A single internal question mark is meaningful only at the transition
 # between the invitation and its fee, or the hook and the daily guarantee.
 _QUESTION_BREAK = re.compile(r"(?:(?<=[吗嘛么的])|(?<=环境不好))\s*\?\s*(?=\S)")
+
+
+# An offer without an invitation is a cue for the classifier only. Keep it
+# outside detect(), whose callers include synchronous delete and flood rules.
+_PHOTO_RATE = re.compile(
+    rf"(?:随手)?拍(?:摄)?(?:路边|路旁|街边)?(?:车辆)?{_PARKING}"
+    rf"(?:的?(?:现场|照片|图片))?(?:报酬|佣金|待遇)?{_JOB_RATE}"
+)
+_FINANCIAL = str.maketrans("壹贰叁肆伍陆柒捌玖拾佰仟", "一二三四五六七八九十百千")
+_DIRECTORY = re.compile(r"(?:全球|全国|同城|本地)包养(?:信息|资源)(?:汇总|大全|合集)")
+_TUITION = re.compile(r"(?:喷|在线|直播)?(?:1[对v]1|一对一)(?:网课|在线课程)(?:仅需|只要)?[0-9]{1,7}(?:元|块)")
+
+
+def implicit_offer(message):
+    """Recognize a whole short post, never a nickname, button or quoted fragment."""
+    raw = message.get("text") or message.get("caption") or ""
+    if not 7 <= len(raw) <= 96 or not any(k in raw for k in ("拍", "养", "養", "课", "課")):
+        return False
+    if quoted_or_code(message) or message.get("forward_origin") or message.get("reply_markup"):
+        return False
+    text = simplify(raw)
+    if _QUOTED.search(text) or re.search(r"[\r\n⚠🚫]|^>", text):
+        return False
+    body = compact(text)
+    # Never rewrite the visible price or collapse distinctions in cache keys.
+    if body.startswith(("拍","随手拍")):
+        return bool(_PHOTO_RATE.fullmatch(body.translate(_FINANCIAL)))
+    return bool(_DIRECTORY.fullmatch(body) or _TUITION.fullmatch(body))
 
 
 def recruitment(message):

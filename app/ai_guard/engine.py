@@ -338,7 +338,8 @@ class Controller:
             item.pop('jpeg',None)
         if not config['semantic_enabled'] and not item.get('jpeg'):
             return self._unavailable(item,'vision_model_unconfigured')
-        prompt_version=hashlib.sha256((providers.SYSTEM+json.dumps(providers.SCHEMA,sort_keys=True)).encode()).hexdigest()[:16]
+        system=providers.prompt(providers.SYSTEM,item.get("nickname_hint"))
+        prompt_version=hashlib.sha256((system+json.dumps(providers.SCHEMA,sort_keys=True)).encode()).hexdigest()[:16]
         key=hashlib.sha256(f"{prompt_version}:{item['cid']}:{config['revision']}:{profile.signature}:{item['fingerprint']}:{bool(item.get('jpeg'))}".encode()).hexdigest()
         return self._queue_model(item,profile,key)
 
@@ -381,6 +382,14 @@ class Controller:
             return
         self.bot.store.stat(item['cid'],'guard_deferred')
         if ollama.SECRET.search(item.get('local_text','')):
+            return
+        # Before live review these posts could enter an opted-in local sweep.
+        # Keep that path on transport/budget failure, never on a model's acquittal.
+        gate=item.get("gate",{})
+        if ("implicit_offer" in gate.get("signals",()) or item.get("nickname_hint")) and self._valid(item):
+            conf=self.repo.config(item["cid"])
+            if conf["sweep_minutes"]:
+                self.sweeps.capture({**item,"sweep_signals":gate["signals"]},item["message"],conf)
             return
         if 'gate' in item and not item['gate']['strong'] and not item['gate']['risk']:
             return  # No normal chat transcript when full review is unavailable.
@@ -536,6 +545,9 @@ class Controller:
                 first=flight['items'][0]
                 self.bot.store.stat(first['cid'],'guard_completed')
                 self.bot.store.stat(first['cid'],'guard_inference_ms',int((time.monotonic()-flight['started'])*1000))
+                if first.get("nickname_hint"):
+                    # A free-form model reason can echo the display-name fragment.
+                    verdict={**verdict,"reason":rules.NICKNAME_CASE}
                 self.repo.cache_put(first['cid'],key,verdict,ttl=3600)
                 for item in flight['items']:
                     if flight.get("verify"):
@@ -564,13 +576,14 @@ class Controller:
             if verify and any(f.get("verify") for f in self.flights.values()): continue
             self.waiting.remove(pending); first=items[0]
             request_id=uuid.uuid4().hex
-            amount=providers.reservation(profile,first['text'],bool(first.get('jpeg')),first['targets'],
+            model_input=providers.model_input(first)
+            amount=providers.reservation(profile,model_input,bool(first.get('jpeg')),first['targets'],
                                          system=providers.VERIFY_SYSTEM if verify else providers.SYSTEM)
             if not self.repo.reserve(request_id,first['cid'],profile,amount,self.repo.config(first['cid'])['daily_tokens']):
                 for item in items: self._unavailable(item,'daily_budget_exhausted')
                 continue
             try:
-                future=self._pool().submit(self.verifier if verify else self.classifier,profile,first['text'],first['targets'],first.get('jpeg'))
+                future=self._pool().submit(self.verifier if verify else self.classifier,profile,model_input,first['targets'],first.get('jpeg'))
             except RuntimeError:
                 self.repo.settle(request_id,{'total':0},cancelled=True)
                 for item in items: self._unavailable(item,'worker_unavailable')
@@ -620,6 +633,9 @@ class Controller:
                 self.unified.discard(item["cid"],item["mid"])
             if item["origins"] and verdict["label"] != "normal":
                 verdict={**verdict, "reason":"[" + "+".join(item["origins"]) + "] " + verdict["reason"]}
+        if item.get("nickname_hint") and source in ("ai","cache"):
+            self.independent.paired(item,verdict,source,config)
+            return
         if gate.get('full_only') and verdict['label']=='uncertain':
             return  # Ordinary full-review traffic must not create a chat archive.
         if gate['protected'] and verdict['label']!='normal':

@@ -36,8 +36,10 @@ def cutoffs(conf):
     return max(floor, direct), max(floor, check)
 
 
-def safe(text):
+def safe(text, *, nickname_hint=""):
     """Veto ambiguous, incomplete or context-dependent excerpts before any independent action."""
+    if nickname_hint:
+        return bool(rules.availability(text) and rules._NAME_DESCRIPTOR.fullmatch(nickname_hint))
     text = normalize(text)
     prose = re.sub(r"\[(?:link:[^\]]+|phone|private|identifier)\]|@contact", " ", text)
     prose = _LINK.sub(" ", _MENTION.sub(" ", prose))
@@ -99,12 +101,31 @@ class Independent:
                 and self.repo.db.execute("SELECT 1 FROM ai_seen WHERE chat_id=? AND message_id=? "
                                          "AND user_id=? AND version=?",(cid,mid,uid,case["version"])).fetchone() is not None)
 
-    def consider(self, case, conf, *, protected=False, thread=0):
+    def paired(self, item, verdict, source, conf):
+        """Act only on a live, complete pair. Never learn the bare short text."""
+        if (verdict["label"]!="ad" or not item.get("nickname_hint") or item.get("protected")
+                or item.get("gate",{}).get("protected") or item.get("forwarded")
+                or not safe(item["text"],nickname_hint=item["nickname_hint"])
+                or verdict["confidence"]<.85):
+            return False
+        case=self.repo.record(item,{**verdict,"reason":rules.NICKNAME_CASE},source,"observed")
+        if (case["version"]!=item["version"] or case["reason"]!=rules.NICKNAME_CASE
+                or case["status"]!="observed"):
+            return False
+        self.bot.store.audit(item["cid"],item["mid"],item["uid"],"AI 广告识别","observed","ai",
+                             rule_key=case["category"],match_kind=source)
+        if not item.get("observing") and decision(conf,case) in ("direct","checking"):
+            self.consider(case,conf,thread=item["thread"],nickname_hint=item["nickname_hint"])
+        return True
+
+    def consider(self, case, conf, *, protected=False, thread=0, nickname_hint=""):
         cid, uid = case["chat_id"], case["user_id"]
+        if bool(nickname_hint)!=(case["reason"]==rules.NICKNAME_CASE):
+            return False
         if not self.eligible(case,conf) or case["ai_check"] in ("checking","disagree"):
             return False
         action = decision(conf,case)
-        if protected or not safe(case["text"]):
+        if protected or not safe(case["text"],nickname_hint=nickname_hint):
             action = "protected"
         if case["source"] == "memory" and action != "protected":
             action = "memory"
@@ -119,13 +140,15 @@ class Independent:
         profile = self.ai.config.profiles.get(conf["profile"])
         if (not profile or self.ai.config.error or not conf["daily_tokens"]
                 or profile.provider != "ollama" and not profile.key):
-            self.repo.update_case(case["id"],ai_check="unavailable")
+            self.repo.update_case(case["id"],ai_check="unavailable",
+                                  status="observed" if nickname_hint else "needs_review")
             return False
-        # No escalation to a different provider, no raw image, names or previous answer.
+        # Same provider and same descriptor, without the first result or a raw name.
         item = dict(cid=cid,mid=case["message_id"],uid=uid,version=case["version"],
                     text=case["text"],targets=[],fingerprint=case["fingerprint"],verify_id=case["id"],
-                    revision=conf["revision"],expires=time.monotonic()+180)
-        key = hashlib.sha256(json.dumps([providers.VERIFY_SYSTEM, profile.signature,cid,thread,
+                    nickname_hint=nickname_hint,revision=conf["revision"],expires=time.monotonic()+180)
+        system=providers.prompt(providers.VERIFY_SYSTEM,nickname_hint)
+        key = hashlib.sha256(json.dumps([system, profile.signature,cid,thread,
                                         item["revision"],item["version"],item["text"]]).encode()).hexdigest()
         return self.ai._queue_model(item,profile,key,verify=True)
 
@@ -142,13 +165,14 @@ class Independent:
                 or case["stage"]!="none" or case["status"]!="needs_review"):
             return
         conf=self.repo.config(cid)
+        unresolved="observed" if item.get("nickname_hint") else "needs_review"
         if (not verdict or not self.ai._valid(item)
                 or decision(conf,case)!="checking"):
-            self.repo.update_case(case["id"],ai_check="unavailable")
+            self.repo.update_case(case["id"],ai_check="unavailable",status=unresolved)
             self.bot.store.stat(cid,"guard_verify_failed")
             return
         score=verdict["confidence"]
         if verdict["label"]=="ad" and score>=cutoffs(conf)[1] and same_intent(case["category"],verdict):
             self.remove(case,conf,"verified",score)
         else:
-            self.repo.update_case(case["id"],ai_check="disagree",check_score=score)
+            self.repo.update_case(case["id"],ai_check="disagree",check_score=score,status=unresolved)

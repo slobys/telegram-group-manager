@@ -15,7 +15,7 @@ from .dialogue import MODES, PRESETS, SETTINGS
 from .ollama import local as local_model, SECRET
 from .config import ROUTES
 from .store import MODERATION_MODES
-from . import independent, sweeps, unified
+from . import independent, rules, sweeps, unified
 
 REVIEW_OPTIONS = {
     'second_review': ('争议内容 AI 复核', 'AI second review'),
@@ -151,6 +151,8 @@ class GuardUI:
                       tr("保守 · 需要本地证据\n智能增强 · 98% 直接删，95% 起二审\n严格 · 95% 直接删，90% 起二审",
                          "Conservative · requires local evidence\nEnhanced · 98% delete, 95% verify\nStrict · 95% delete, 90% verify")]
             if conf["decision_mode"]!="conservative":
+                lines.append(tr("昵称与短句联合判断 · 只向本群模型提供相关昵称词组和正文。确认广告自动删此条，不需人工确认。",
+                                "Short availability posts use only a matching name fragment and text. Confirmed ads are removed automatically."))
                 direct, check=independent.cutoffs(conf)
                 levels=tr(f"本群实际门槛 · {direct:.0%} 起直接删",f"Effective · delete at {direct:.0%}")
                 if check<direct:
@@ -506,6 +508,18 @@ class GuardUI:
                 detail=tr(*independent.STATES[check]) if check in independent.STATES else ""
                 if case["check_score"] is not None:
                     detail+=f" {case['check_score']:.0%}"
+                if case["reason"]==rules.NICKNAME_CASE:
+                    state={"observed":tr("未执行","No action"),"pending":tr("已排队","Queued"),
+                           "deleted":tr("已删除","Deleted"),"corrected":tr("已纠正","Corrected"),
+                           "cancelled":tr("已失效","Expired"),"retrying":tr("等待重试","Retrying"),
+                           "missing_permissions":tr("权限不足或管理员保护","Permission or admin protection"),
+                           "needs_review":tr("自动二审中","Verifying") if check=="checking" else tr("未删除","Not deleted")}
+                    title=tr("昵称与短句联合判断","Name and short text")
+                    lines.append(f"#{case['id']} · {title} · {case['confidence']:.0%} · {state.get(case['status'],case['status'])}"
+                                 +(" · "+detail if detail else "")+f"\nID {case['user_id']} · msg {case['message_id']}\n{case['text'][:72]}")
+                    if case["status"] not in ("corrected","cancelled"):
+                        kb.append([b(tr("误判正常","Mark normal")+f" #{case['id']}",route("normal",case['id']))])
+                    continue
                 if case["source"]=="sweep":
                     why={"bait":tr("昵称与短句组合","Name and short text"),
                          "project":tr("疑似主页引流","Possible profile redirect")}.get(case["reason"],

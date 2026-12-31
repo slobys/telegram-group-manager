@@ -41,8 +41,8 @@ _PROMPT = (
     "technical projects, VPN, GitHub, reports, warnings, requests and discussion alone are normal. "
     "Do not flag a lone link, emoji, nickname, keyword, or short greeting."
 )
-# No nickname is kept or transmitted. A weak match may only ask a human to check.
-_BAIT_NAME = re.compile(r"极品甜妹|反差萌妹|同城约会|看我(?:签名|简介|主页)|同城可约")
+# Legacy weak hints remain separate from the paired availability classifier.
+_BAIT_NAME = re.compile(r"(?:极品|清纯)甜妹|反差萌妹|软萌甜心|同城约会|看我(?:签名|简介|主页)|同城可约")
 _BAIT_TEXT = re.compile(r"(?:清纯|甜美|清纯甜美|可爱|反差)(?:风|系)|(?:当前|现在|今晚|今天)(?:有空|空闲|可约)")
 _PROJECT = re.compile(r"(?:我的?)?(?:主页|简介|签名)(?:上)?(?:展示着?|有|更新了?)(?:最新|新)?项目(?:的)?(?:情况|详情|介绍|信息)?")
 # The conservative path requires a task, a commercial promise and a contact instruction.
@@ -65,8 +65,9 @@ def hint(message, text):
 
 
 def payload(profile, posts):
+    system=providers.prompt(_PROMPT,any(p.get("nickname_hint") for p in posts))
     return {"model": profile.model, "stream": False, "think": False,
-            "messages": [{"role": "system", "content": _PROMPT},
+            "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": json.dumps(posts, ensure_ascii=False, separators=(",", ":"))}],
             "format": _SCHEMA, "options": {"temperature": 0, "num_predict": min(512, profile.output_tokens)}}
 
@@ -213,10 +214,11 @@ class Sweeps:
         protected = (bool(message.get("reply_markup") or message.get("media_group_id"))
                      or len(original)>min(240,conf["content_chars"])
                      or bool(item["targets"] and "contact" not in item.get("sweep_signals", ())))
+        nickname=item.get("nickname_hint","")
         rows[mid] = dict(cid=cid, mid=mid, uid=uid, thread=item["thread"], version=item["version"],
                          protected=protected,
                          fingerprint=item["fingerprint"], text=text, targets=[], received=item["received"],
-                         hint=hint(message, original), cleanup=cleanup, stamp=now)
+                         nickname_hint=nickname,hint="" if nickname else hint(message,original),cleanup=cleanup,stamp=now)
         if len(rows) > min(CAPACITY, conf["sweep_capacity"]):
             old = next(key for key in rows if key not in group["busy"])
             self.forget(cid, [old])
@@ -359,7 +361,9 @@ class Sweeps:
             return 0, 0, 0, 0, "waiting", 0
         now = time.monotonic()
         eta = group["retry"] if group["retry"] > now else group["next"]
-        minutes = 0 if self.triggered(group, now) else max(0, math.ceil((eta-now)/60))
+        # Adding a whole interval across a float exponent boundary can round
+        # the deadline up by one ULP. Correct display only, never the trigger.
+        minutes = 0 if self.triggered(group, now) else max(0, math.ceil((eta-now-math.ulp(eta))/60))
         return (len(group["rows"]), group["checked"], group["hits"], group["dropped"], group["state"], minutes)
 
     def valid(self, row):
@@ -445,6 +449,8 @@ class Sweeps:
                             text=row["text"])
                 if row["hint"]:
                     post["hint"] = row["hint"]
+                if row.get("nickname_hint"):
+                    post["nickname_hint"]=row["nickname_hint"]
                 posts.append(post)
             request_id = uuid.uuid4().hex
             while posts:
@@ -521,6 +527,10 @@ class Sweeps:
                 continue
             group["checked"] += 1
             score, kind = group["results"][self.signature(row)]
+            if row.get("nickname_hint"):
+                verdict={"label":"ad","confidence":score/100,"category":kind}
+                group["hits"]+=int(self.ai.independent.paired(row,verdict,"sweep",conf))
+                continue
             # Weak profile bait always stays human-only, even if the model says ad.
             if score < 85 and not row["hint"]:
                 continue

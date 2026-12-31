@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from .dialogue import DEFAULT_MODE, MODES, PRESETS
+from .rules import NICKNAME_CASE
 
 MODERATION_MODES = {
     'economy': ('节能', 'Economy'),
@@ -99,7 +100,8 @@ class Repository:
         self.db.execute("CREATE INDEX IF NOT EXISTS ai_memory_photo ON ai_memory(chat_id,image_id_hash) WHERE active=1")
         # Restarting must never replay an uncertain external operation silently.
         self.db.execute("UPDATE ai_cases SET status='needs_review',stage='none' WHERE stage IN ('deleting','muting','unmuting')")
-        self.db.execute("UPDATE ai_cases SET ai_check='unavailable' WHERE ai_check='checking' AND status='needs_review'")
+        self.db.execute("UPDATE ai_cases SET ai_check='unavailable',status=CASE WHEN reason=? THEN 'observed' "
+                        "ELSE status END WHERE ai_check='checking' AND status='needs_review'",(NICKNAME_CASE,))
         self.db.execute("UPDATE ai_requests SET status='interrupted' WHERE status='pending'")
 
     @contextmanager
@@ -356,7 +358,10 @@ class Repository:
         case=self.case(cid,case_id)
         if not case or case['source']=='rule' or label not in ('ad','normal'):
             raise ValueError("invalid_feedback")
-        if case["source"]=="sweep":
+        if case["reason"]==NICKNAME_CASE:
+            if label=="ad":
+                raise ValueError("invalid_feedback")
+        elif case["source"]=="sweep":
             from .sweeps import Sweeps
             if (case["stage"]!="none" or case["reason"]!="sweep_review"
                     or label=="ad" and not Sweeps.can_memorize(case)):

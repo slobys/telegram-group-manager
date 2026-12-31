@@ -170,6 +170,30 @@ class ScheduledTests(AIGuardFixture):
                 self.repo.feedback(CID,case["id"],1,"ad")
         self.assertFalse(self.repo.memory(CID))
 
+    def test_short_availability_nickname_pair_reaches_sweep_after_live_outage(self):
+        self.enable(sweep_cleanup=True)
+        def offline(*args):
+            raise providers.ProviderError("model_unavailable")
+        self.ai.classifier=offline
+        pairs = (("当前有空","甲（软萌甜心）"),("现在有空","乙（清纯甜妹🍒）"),
+                 ("当前有空","普通群友"),("现在有空","普通群友"),("有空帮我看下路由器吗","丙（清纯甜妹）"))
+        for mid,(body,name) in enumerate(pairs,1):
+            self.group(body,mid=mid,uid=mid+5,**{"from":{"id":mid+5,"first_name":name}})
+        self.drain()
+        self.ai.cooldown.clear()
+        self.assertEqual(self.sweep.status(CID)[0],5)
+        def paired_results():
+            hits=[dict(hit(p["index"],99),kind="adult") for p in self.batches[-1] if p.get("nickname_hint")]
+            return {"done":True,"message":{"content":json.dumps({"hits":hits})},"prompt_eval_count":20,"eval_count":15}
+        self.response=paired_results
+        self.now()
+        self.assertFalse(any(w in str(self.batches) for w in ("甲","乙","丙","群友","🍒")))
+        self.assertCountEqual([(p["text"],p["nickname_hint"]) for p in self.batches[0] if "nickname_hint" in p],
+                              [("当前有空","软萌甜心"),("现在有空","清纯甜妹")])
+        self.assertEqual({(r["message_id"],r["status"]) for r in self.repo.cases(CID)}, {(1,"deleted"),(2,"deleted")})
+        self.assertCountEqual([p["message_id"] for p in self.actions("deleteMessage")],[1,2])
+        self.assertFalse(self.actions("restrictChatMember") or self.repo.memory(CID))
+
     def test_manual_delete_with_confirmation_only_acts_on_that_message(self):
         self.enable()
         self.group(PROJECT)
@@ -503,6 +527,15 @@ class ScheduledTests(AIGuardFixture):
                           ("sweep_capacity",False),("sweep_capacity",0),("sweep_capacity",1001)):
             with self.assertRaisesRegex(ValueError,"invalid_policy"):
                 self.configure(**{key:value})
+
+    def test_fractional_start_does_not_display_an_extra_minute(self):
+        self.enable()
+        start=8191.0001
+        with patch.object(sweeps.time,"monotonic",return_value=start):
+            self.feed(1,1)
+            self.assertEqual(self.sweep.status(CID)[-1],30)
+        self.assertFalse(self.sweep.triggered(self.sweep.groups[CID],start+1799.9999))
+        self.assertTrue(self.sweep.triggered(self.sweep.groups[CID],start+1800))
 
     def test_low_volume_timer_early_late_and_no_empty_calls(self):
         self.enable()

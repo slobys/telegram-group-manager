@@ -14,6 +14,7 @@ from tests import test_sweeps as scheduled
 CID = scheduled.CID
 NEW = "花几分钟拍个照，轻松收米，名额有限"
 OTHER = "今晚再开最后两个席位，老地方见。"
+IMPLICIT = ("拍路边乱停车的现场，壹佰一张", "🌺喷1对1网课28.88元💦", "全.球.包.养.信.息.汇.总")
 USAGE = {"input": 11, "output": 9, "total": 20}
 
 
@@ -68,6 +69,252 @@ class Decisions(AIGuardFixture):
         self.assertCountEqual([p["message_id"] for p in self.actions("deleteMessage")],mids)
         self.assertFalse(self.actions("restrictChatMember"))
         self.assertFalse(any(row["strike"] for row in self.repo.cases(CID)))
+
+    def availability(self, mid=1, uid=10, name="甲（软萌甜心）", text="当前有空", **kw):
+        return self.group(text, mid=mid, uid=uid, **{"from":{"id":uid, "first_name":name,
+                          "username":"private_handle"}, **kw})
+
+    def test_nickname_pair_prompt_and_reservations_are_scoped(self):
+        profile=self.ai.config.profiles["home"]
+        plain="当前有空"
+        pair={"content":plain,"nickname_hint":"软萌甜心"}
+        for base in (providers.SYSTEM,providers.VERIFY_SYSTEM):
+            normal=providers.request_payload(profile,plain,system=base)[2]["messages"][0]["content"]
+            paired=providers.request_payload(profile,pair,system=base)[2]["messages"][0]["content"]
+            self.assertNotIn("nickname_hint",normal)
+            self.assertIn("nickname_hint",paired)
+            self.assertEqual(normal,base)
+            self.assertGreater(providers.reservation(profile,pair,system=base),
+                               providers.reservation(profile,plain,system=base)+len(providers.NICKNAME_GUIDE.encode()))
+        self.assertNotIn("nickname_hint",scheduled.sweeps.payload(profile,[{"text":plain}])["messages"][0]["content"])
+        self.assertIn("nickname_hint",scheduled.sweeps.payload(profile,[pair])["messages"][0]["content"])
+
+    def test_nickname_pair_live_wire_privacy_no_memory_distinct_senders(self):
+        self.scheduled(ad_mode="enhanced")
+        self.ai.classifier=providers.classify
+        posts=[]
+        def respond(profile,url,headers,body):
+            if url.endswith("/api/show"):
+                return {"capabilities":["completion"]}
+            post=json.loads(body["messages"][1]["content"])
+            posts.append(post)
+            ad=post.get("nickname_hint") in ("软萌甜心","清纯甜妹")
+            answer=dict(AD,label="ad" if ad else "normal",category="adult",intent="redirect",
+                        reason="do not store echoed nickname "+str(post.get("nickname_hint")))
+            return {"done":True,"message":{"content":json.dumps(answer)},"prompt_eval_count":30,"eval_count":15}
+        self.post.side_effect=respond
+        self.availability(name="甲（软萌甜心） @private_handle 13812345678")
+        self.availability(2,11,"乙（清纯甜妹🍒）","现在有空")
+        self.availability(3,12,"普通群友")
+        self.availability(4,13,"丙（软萌甜心）")
+        self.flush()
+        self.availability(name="甲（软萌甜心） @private_handle 13812345678")
+        self.flush()
+        self.removed(1,2,4)
+        self.assertCountEqual([(p["nickname_hint"],p["content"]) for p in posts],
+                              [("软萌甜心","当前有空"),("清纯甜妹","现在有空"),("软萌甜心","当前有空")])
+        self.assertEqual(self.sweep.status(CID)[0],1)
+        self.assertFalse(any(s in str(posts) for s in ("甲","乙","丙","private_handle","13812345678")))
+        self.assertFalse(self.repo.memory(CID))
+        cases=self.repo.cases(CID)
+        self.assertTrue(all(c["ai_check"]=="direct" and c["status"]=="deleted" for c in cases))
+        for c in cases:
+            with self.assertRaises(ValueError):
+                self.repo.feedback(CID,c["id"],1,"ad")
+        db=" ".join(self.repo.db.iterdump())
+        self.assertFalse(any(s in db for s in ("软萌甜心","清纯甜妹","private_handle","13812345678")))
+        self.repo.feedback(CID,cases[0]["id"],1,"normal")
+        self.assertEqual(self.repo.case(CID,cases[0]["id"])["status"],"corrected")
+
+    def test_nickname_pair_blind_second_pass_and_negative_outcomes(self):
+        self.changes(ad_mode="enhanced")
+        self.first=.96
+        self.availability()
+        self.flush()
+        self.removed(1)
+        self.assertEqual(self.calls,[{"content":"当前有空","nickname_hint":"软萌甜心"}])
+        self.assertEqual(self.verifications,[(self.calls[0],[],None)])
+        self.second=.74
+        self.availability(2,11,"乙（清纯甜妹🍒）","现在有空")
+        self.flush()
+        self.assertEqual(self.verifications[-1][0]["nickname_hint"],"清纯甜妹")
+        self.first=.91
+        self.availability(3,12)
+        self.flush()
+        self.ai.classifier=lambda *args:(dict(AD,label="normal",intent="none"),USAGE)
+        self.availability(4,13)
+        self.flush()
+        self.ai.classifier=lambda *args:(dict(AD,label="uncertain",intent="none"),USAGE)
+        self.availability(5,14)
+        self.flush()
+        self.removed(1)
+        self.assertFalse(any(c["status"]=="needs_review" for c in self.repo.cases(CID)))
+
+    def test_nickname_pair_protections_and_edit_while_in_flight(self):
+        self.changes(ad_mode="enhanced")
+        self.repo.list_change(CID,"user_white","99",1)
+        self.availability(1,1)
+        self.availability(2,99)
+        self.availability(3,12,"普通成员")
+        self.availability(4,text="现在有空吗？")
+        self.availability(5,text="当前有空帮忙看下路由器")
+        self.availability(6,quote={"text":"举报"})
+        self.availability(7,forward_origin={"type":"user"})
+        self.availability(8,entities=[{"type":"blockquote","offset":0,"length":4}])
+        self.availability(9,text="“现在有空”")
+        self.availability(10,reply_to_message={"message_id":30})
+        self.availability(11,name="反诈提醒，警惕软萌甜心")
+        self.flush()
+        self.assertFalse(self.calls)
+        self.availability(12)
+        self.availability(12,edit=True,name="普通成员")
+        self.flush()
+        self.removed()
+        self.changes(observe_only=True)
+        self.availability(13)
+        self.flush()
+        self.assertTrue(self.calls)
+        self.changes(observe_only=False,decision_mode="conservative")
+        self.availability(14)
+        self.flush()
+        self.removed()
+
+    def test_nickname_pair_sweep_verification_cleanup_switch_and_correction(self):
+        self.changes(profile="home",ad_mode="economy",sweep_minutes=30,sweep_cleanup=True)
+        self.hits=[dict(scheduled.hit(0,96),kind="redirect")]
+        self.availability()
+        self.availability(2,11,"普通群友")
+        self.sweep.request(CID,self.repo.config(CID))
+        self.flush()
+        self.assertFalse(self.calls)
+        self.assertEqual(len(self.batches[0]),2)
+        self.assertNotIn("nickname_hint",self.batches[0][1])
+        self.assertEqual(self.verifications,[({"content":"当前有空","nickname_hint":"软萌甜心"},[],None)])
+        self.removed(1)
+        case,=self.repo.cases(CID)
+        self.assertEqual(case["ai_check"],"verified")
+        page,kb=self.bot.ai_ui.page(1,CID,"findings")
+        self.assertIn("昵称与短句联合判断",page)
+        self.assertIn("已删除",page)
+        for text in ("待复核","确认广告","仅删此条","确认并记忆","软萌甜心"):
+            self.assertNotIn(text,page+str(kb))
+        self.click("normal:"+str(case["id"]))
+        self.confirm()
+        self.assertEqual(self.repo.case(CID,case["id"])["status"],"corrected")
+        self.changes(sweep_cleanup=False)
+        self.availability(3,13)
+        self.hits=[dict(scheduled.hit(0,99),kind="adult")]
+        self.sweep.request(CID,self.repo.config(CID))
+        self.flush()
+        self.removed(1)
+
+    def test_nickname_pair_cache_isolation_by_name_edit_and_real_identity(self):
+        self.changes(ad_mode="enhanced")
+        self.availability()
+        self.flush()
+        self.availability(2)
+        self.flush()
+        self.assertEqual(len(self.calls),1)
+        self.removed(1,2)
+        self.first=.88
+        self.availability(3,name="乙（清纯甜妹）")
+        self.flush()
+        self.assertEqual(len(self.calls),2)
+        self.availability(4,name="乙（清纯甜妹）",uid=99)
+        self.flush()
+        self.assertEqual(len(self.calls),3)
+        self.availability(5,name="普通群友")
+        self.flush()
+        self.removed(1,2)
+
+    def test_implicit_offers_reach_live_review_without_new_sanction_authority(self):
+        self.scheduled(ad_mode="enhanced")
+        # Original minutes from 20:32. Repeated offers have separate message IDs.
+        start, clock = int(time.time()), time.monotonic()
+        for mid, (n, minutes) in enumerate(((0,0),(1,29),(2,43),(0,63),(0,117)), 1):
+            with patch("time.time",return_value=start+minutes*60), patch("time.monotonic",return_value=clock+minutes*60):
+                for _ in range(2):
+                    self.group(IMPLICIT[n],mid=mid,uid=10+n,date=start+minutes*60)
+                    self.flush()
+        self.assertEqual(set(self.calls), {normalize(t) for t in IMPLICIT})
+        self.assertFalse(self.batches or self.sweep.status(CID)[0] or self.repo.memory(CID))
+        self.assertTrue(all(c["ai_check"]=="direct" for c in self.repo.cases(CID)))
+        self.removed(1,2,3,4,5)
+
+    def test_implicit_offers_respect_second_opinion_observation_and_whitelist(self):
+        self.changes(ad_mode="enhanced")
+        self.first=.96
+        self.second=.81
+        self.group(IMPLICIT[0])
+        self.flush()
+        self.assertEqual([r["ai_check"] for r in self.repo.cases(CID)], ["disagree"])
+        self.second=.97
+        self.group("",mid=2,caption=IMPLICIT[1])
+        self.flush()
+        self.assertEqual(len(self.verifications),2)
+        self.repo.list_change(CID,"user_white","28",1)
+        self.group(IMPLICIT[2],mid=3,uid=28)
+        self.flush()
+        self.assertEqual(len(self.calls),2)
+        self.changes(observe_only=True)
+        self.first=.99
+        self.group(IMPLICIT[2],mid=4)
+        self.flush()
+        self.assertEqual(len(self.calls),3)
+        self.removed(2)
+
+    def test_implicit_offer_outage_uses_only_the_existing_opted_in_sweep(self):
+        self.scheduled(ad_mode="enhanced")
+        def offline(*args):
+            raise providers.ProviderError("model_unavailable")
+        self.ai.classifier=offline
+        self.group(IMPLICIT[0])
+        self.flush()
+        self.assertEqual(self.sweep.status(CID)[0],1)
+        self.assertFalse(self.repo.cases(CID))
+        self.removed()
+        self.ai.cooldown.clear()
+        self.hits=[scheduled.hit(0,99)]
+        self.sweep.request(CID,self.repo.config(CID))
+        self.flush()
+        self.assertEqual(len(self.batches),1)
+        self.removed(1)
+        self.changes(sweep_minutes=0)
+        self.group(IMPLICIT[1],mid=2)
+        self.flush()
+        self.assertFalse(self.sweep.status(CID)[0])
+        self.removed(1)
+
+    def test_implicit_offer_variants_follow_review_mode_and_preserve_original_price(self):
+        for i,mode in enumerate(("economy","enhanced"),1):
+            self.changes(ad_mode=mode)
+            samples=("拍攝路邊違停的現場，壹佰壹拾元一張", "拍街边违规停车照片，100元一张",
+                     "全·國·包·養·資·源·大·全","🌷直播一对一网课 28.08元")
+            for j,text in enumerate(samples):
+                self.group(text,mid=i*10+j,uid=10+j)
+            self.flush()
+            if mode=="economy":
+                self.assertFalse(self.calls)
+                self.removed()
+        self.assertCountEqual(self.calls,[normalize(t) for t in samples])
+        self.removed(20,21,22,23)
+
+    def test_implicit_offers_do_not_convert_reports_or_ordinary_chat_to_pitches(self):
+        self.changes(ad_mode="enhanced")
+        samples = ["不支持这个路由器嘛","当前有空","现在有空","拍路边乱停车的现场，罚款100元",
+                   "我报名了1对1网课28.88元","全球信息汇总","包养关系反诈信息汇总",
+                   "请问拍违停一百一张是真的吗？","1对1网课28.88元值吗？"]
+        for i,text in enumerate(samples,1):
+            self.group(text,mid=i)
+        for n,text in enumerate(IMPLICIT,1):
+            for i,extra in enumerate(({"quote":{"text":"举报"}},{"forward_origin":{"type":"user"}},{"media_group_id":"album"},
+                                      {"entities":[{"type":"code","offset":0,"length":3}]})):
+                self.group(text,mid=100*n+i,**extra)
+            for i,t in enumerate(("别信"+text, "“"+text+"”",text+"？","/ask "+text)):
+                self.group(t,mid=100*n+10+i)
+        self.flush()
+        self.assertFalse(self.calls)
+        self.removed()
 
     def test_zero_local_signals_deleted_once_without_strike_or_permanent_memory(self):
         msg=self.group(NEW)
