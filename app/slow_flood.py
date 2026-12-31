@@ -203,7 +203,7 @@ class SlowFlood:
             self.pending.append((self.pause_until, key, attempt, deadline))
             return
         store = self.bot.store
-        settings = store.settings(cid)
+        settings = self.bot.ai.unified.settings(cid)
         if (
             not settings["anti_flood"]
             or settings["slow_mode"] != "enforce"
@@ -226,6 +226,10 @@ class SlowFlood:
                     return
                 self.bot.mark_removed(cid, [mid])
                 store.stat(cid, "deleted")
+                if settings.get("unified"):
+                    self.bot.ai.unified.after_delete(cid,mid,uid,rows[-1]["fingerprint"],key[2],"slow")
+            if settings.get("unified") and not settings["unified_history"]:
+                return
             ids = [
                 r["mid"]
                 for r in rows[:-1]

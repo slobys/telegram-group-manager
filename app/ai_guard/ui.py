@@ -15,6 +15,7 @@ from .dialogue import MODES, PRESETS, SETTINGS
 from .ollama import local as local_model, SECRET
 from .config import ROUTES
 from .store import MODERATION_MODES
+from . import unified
 
 REVIEW_OPTIONS = {
     'second_review': ('争议内容 AI 复核', 'AI second review'),
@@ -96,6 +97,10 @@ class GuardUI:
                                 '🔒 Local checks only. Ask the bot owner to grant model access.'))
             mode=tr('仅检测，不处罚','Detect only') if conf['observe_only'] else tr('自动删除并阶梯禁言','Delete + escalating mute')
             selected=tr(*MODERATION_MODES[conf['ad_mode']])
+            if unified.active(conf):
+                selected=tr("统一防护 · ","Unified · ")+tr(*unified.PRESETS[conf["unified_mode"]][:2])
+                if not conf["unified_ladder"] and not conf["observe_only"]:
+                    mode=tr("仅删除","Delete only")
             active=conf['enabled'] and conf['semantic_enabled'] and models
             if not conf['enabled']:
                 mode=tr('总开关已关闭','Master switch off')+' · '+mode
@@ -111,7 +116,10 @@ class GuardUI:
                     review_status=tr('AI 语义送审已开启','Semantic review enabled')
             lines += [mode+' · '+selected,review_status,
                       tr('问答、群规审核和总结可单独开启。','Q&A, rule review and summaries are opt-in.'),
-                      tr('此模块不替代原有防护；原链接拦截仍可能删技术链接。','Existing guards remain independent; legacy link blocking may still delete tech URLs.')]
+                      tr('统一防护接管链接、违禁词与广告处罚，普通刷屏不计广告违规。',
+                         'Unified review handles links, words and ad actions. Ordinary floods do not count as ads.')
+                      if unified.active(conf) else tr('此模块不替代原有防护；原链接拦截仍可能删技术链接。','Existing guards remain independent; legacy link blocking may still delete tech URLs.')]
+            kb.append([b(('✅ ' if unified.active(conf) else '🛡 ')+tr('统一智能防护','Unified protection'),route('view','unified'))])
             if models:
                 kb.append([b(tr('🏠 Ollama 本地助手','🏠 Ollama assistant'),route('view','assistant'))])
             kb.append([b(tr('🛡 审核模式与防误伤 · ','🛡 Ad policy · ')+selected,route('view','adpolicy'))])
@@ -124,8 +132,56 @@ class GuardUI:
                    [b(tr('⚙️ 模型与策略','⚙️ Models and policy'),route('view','config')),b(tr('📊 今日审核统计与用量','📊 Review and usage'),route('view','usage'))],
                    [b(tr('📋 违规处理记录','📋 Cases'),route('view','cases')),b(tr('🧠 广告记忆库','🧠 Memory'),route('view','memory'))],
                    [b(tr('👥 黑白名单','👥 Lists'),route('view','lists')),b(tr('🧪 测试本地规则','🧪 Test local rules'),route('edit','test'))]]
+        elif tab=='unified':
+            base=self.bot.store.settings(cid)
+            state=unified.active(conf)
+            preset=unified.PRESETS[conf["unified_mode"]]
+            label=tr(*preset[:2])
+            if not state:
+                mode=tr("未接管，原规则独立运行","Inactive. Independent rules apply.")
+            elif conf["observe_only"] or base["observe_only"]:
+                mode=tr("全局观察中" if base["observe_only"] else "仅检测，不处罚","Detect only")
+            elif conf["unified_ladder"]:
+                mode=tr("删除并阶梯禁言","Delete and escalate")
+            else:
+                mode=tr("仅删除","Delete only")
+            lines += [tr("🛡 统一智能防护 · ","🛡 Unified protection · ")+label+"\n"+mode,
+                      tr("宽松 / 均衡更省资源，严格扩大送审，智能增强兼顾识别和误伤。所有预设都不会全量送审。",
+                         "Relaxed and Balanced save resources. Strict reviews more. Enhanced is recommended. No full review."),
+                      tr("补充送审 ","Review score ")+str(preset[2])+tr(" · 处罚门槛 "," · Threshold ")+
+                      f"{max(preset[3],conf['threshold']):.0%}"+
+                      (tr(" · 同人同话题回删 "," · Same author/topic ")+str(preset[4])+tr(" 分钟"," min") if conf["unified_history"] else ""),
+                      tr("单个词或网址不直接删帖。普通刷屏仅清理。联动会启用批量提及、已有词库与个人防刷屏。增强和严格还会检查文字轮发。原设置保留。",
+                         "Single words and URLs alone do not delete posts. Ordinary floods are deletion-only. Linked checks include mentions, words and rate limits. Enhanced and Strict include text rotations. Original settings are preserved.")]
+            if state:
+                levels = " → ".join(str(n) + tr(" 分钟", " min") if n else tr("永久", "permanent") for n in conf["mute_minutes"])
+                if conf["unified_ladder"]:
+                    lines.append(tr("禁言阶梯 · ", "Mute ladder · ") + levels)
+                if conf["unified_review"] and not conf["second_review"]:
+                    lines.append(tr("争议内容复核已关闭，词库和链接不会追加送审。",
+                                    "Second review is off. Words and links will not prompt extra reviews."))
+            if not conf["enabled"]:
+                lines.append(tr("AI 群管总开关已关闭，启用统一防护时将从仅检测开始。","AI moderation is off. Enabling starts in detect-only mode."))
+            if not models or not profile or not conf["semantic_enabled"] or not conf["daily_tokens"]:
+                lines.append(tr("语义送审不可用时只做本地判断，疑点待复核。","When AI is offline, local checks continue. Uncertain cases stay for review."))
+            def toggle(key):
+                on=state if key=="unified_enabled" else conf[key]
+                return b(("✅ " if on else "⭕ ")+tr(*unified.OPTIONS[key]),route("unify",key))
+            opts=[b(("✅ " if key==conf["unified_mode"] else "")+tr(*value[:2]),route("unify",key))
+                  for key,value in unified.PRESETS.items()]
+            kb += [[toggle("unified_enabled")],opts[:2],opts[2:],
+                   [toggle("unified_review"),toggle("unified_history")],
+                   [toggle("unified_ladder"),toggle("unified_windows")],
+                   [b(tr("🔍 仅检测","🔍 Detect only"),route("unify","observe")),
+                    b(tr("⚖️ 执行防护","⚖️ Enforce"),route("unify","enforce"))],
+                   [b(tr("禁言阶梯与额度","Ladder and cap"),route("view","config")),
+                    b(tr("违规与误判纠正","Cases and appeals"),route("view","cases"))],
+                   [b(tr("🧪 测试本地规则","🧪 Test local rules"),route("edit","test")),
+                    b(tr("👥 黑白名单","👥 Lists"),route("view","lists"))],
+                   [b(tr("📊 今日统计","📊 Statistics"),route("view","usage")),
+                    b(tr("🚦 防刷屏","🚦 Flood controls"),f"v:{cid}:flood")]]
         elif tab=='adpolicy':
-            settings=self.bot.store.settings(cid)
+            settings=ai.unified.settings(cid,conf)
             lines += [tr('🛡 审核模式与防误伤','🛡 Ad review and safeguards'),
                       tr('节能查明显组合。均衡增加强引流。智能增强兼顾隐晦广告与近期违规。全量还送审普通文字，消耗更多额度。',
                          'Economy checks combinations. Balanced adds strong redirects. Enhanced covers subtle pitches and recent risk. Full includes ordinary text and costs more.'),
@@ -133,9 +189,13 @@ class GuardUI:
                          'Lower scores expand review, never lower the action threshold. Reports, quotes and help requests are protected.'),
                       tr('自动处罚阈值 ','Action threshold ')+f"{conf['threshold']:.0%} · "+tr('每日上限 ','Daily limit ')+str(conf['daily_tokens'])+' Tokens',
                       tr('同轮相似广告只罚一次。限流后复查权限。','One sanction per similar burst. Permissions rechecked on retry.')]
+            if unified.active(conf):
+                lines.append(tr("统一防护已接管。此页审核档位与分数在退出统一防护后生效。",
+                                "Unified protection overrides this page’s mode and review score until disabled."))
+                kb.append([b(tr("🛡 统一智能防护","🛡 Unified protection"),route("view","unified"))])
             if not models or not conf['semantic_enabled'] or not conf['enabled']:
                 lines.append(tr('语义审核未启用。切换模式不会开启模型或处罚。','Model review inactive. Mode selection enables neither calls nor penalties.'))
-            if settings['observe_only'] or conf['observe_only']:
+            if (settings['observe_only'] or conf['observe_only']) and not unified.active(conf):
                 lines.append(tr('当前 AI 只检测。独立防刷屏按其设置处理。','AI is detect-only. Flood controls have separate policies.'))
             if models:
                 choices=[b(('✅ ' if conf['ad_mode']==k else '')+tr(*v),route('review',k))
@@ -268,6 +328,8 @@ class GuardUI:
                     lines.append(tr('尚未选好模型。可在服务器运行 gg ollama，成功后在下方选 home。','Run gg ollama on your server, then select home below.'))
             else:
                 lines.append(tr('🔒 未授权模型调用，仅本地检测。','🔒 No model access. Local checks only.'))
+            if unified.active(conf):
+                lines.append(tr("统一防护实际门槛 · ","Effective threshold · ")+f"{unified.screening(conf)['threshold']:.0%}")
             lines += [tr('自动处罚阈值：','Auto-action threshold: ')+str(conf['threshold']),
                       tr('每日 Token 上限：','Daily token cap: ')+str(conf['daily_tokens']),
                       tr('禁言阶梯（分钟，0为永久）：','Mute ladder (minutes, 0 = permanent): ')+str(conf['mute_minutes']),
@@ -286,7 +348,10 @@ class GuardUI:
             usage=ai.repo.usage(cid)
             lines.append(tr('📊 今日广告审核 · ','📊 Daily ad review · ')+usage['day'])
             for name,cn,en in (('checked','进入 AI 群管','Screened'),('passed','初筛放行','Passed locally'),
-                               ('local','本地广告','Local ad matches'),('memory','记忆命中','Memory matches'),
+                               ('unified','统一防护检查','Unified checks'),('disputed','规则合并判断','Content findings'),
+                               ('delete_only_fallback','缺少禁言条件，改为仅删除','Mute unavailable, deletion only'),
+                               ('window_ads','刷屏确认广告','Window ads'),('backfill_queued','同广告回删排队','Queued copies'),
+                               ('backfill_ok','同广告回删成功','Removed copies'),('local','本地广告','Local ad matches'),('memory','记忆命中','Memory matches'),
                                ('model','广告送审请求','Model ad requests'),('cached','复用模型缓存','Cached verdicts'),
                                ('model_ads','模型判为广告（含缓存）','Model ads incl. cache'),
                                ('reviewed_normal','复核判为正常','Cleared by model'),('risk','近期风险加分','Risk boosts'),
@@ -296,7 +361,7 @@ class GuardUI:
                                ('retry_ok','重试删帖成功','Recovered deletes'),('avg_ms','平均送审耗时 ms','Average review ms'),
                                ('requests','AI请求（含助手）','AI requests incl. assistant'),('tokens','记账Token','Charged tokens'),('estimated_requests','含估算的请求','Estimated requests'),
                                ('failures','失败请求','Failed requests'),('ads','广告判定','Ad verdicts'),
-                               ('deleted','AI 成功删除','AI deletions'),('mutes','成功禁言','Successful mutes'),
+                               ('deleted','AI 与统一防护删除成功','AI and unified deletions'),('mutes','成功禁言','Successful mutes'),
                                ('accounts','已处罚账号','Sanctioned users'),('bulk_requested','防刷屏批量回删申请（条）','Flood bulk deletes requested')):
                 lines.append(tr(cn,en)+': '+str(usage[name]))
             if models:
@@ -306,7 +371,14 @@ class GuardUI:
             for case in ai.repo.cases(cid,10):
                 if case['reason'].startswith('[protected]'):
                     lines.append(tr('🛡 上下文保护 · 仅复核','🛡 Context protected · review only'))
-                lines.append(f"#{case['id']} · {case['label']} {case['confidence']:.2f} · {case['status']} · user {case['user_id']}\n{case['reason'][:160]}\n{case['text'][:100]}")
+                if case['source'] in ('unified','backfill'):
+                    reason=tr("历史副本，只回删","Earlier copy, deletion only") if case['source']=='backfill' else {
+                        "campaign": tr("跨账号广告","Cross-account campaign"), "slow": tr("低频广告","Low-frequency ads"),
+                        "rotation": tr("跨账号低频广告","Rotating ads"), "groupad": tr("全群广告","Group-wide ads")
+                    }.get(case["reason"],tr("多规则命中","Multiple rules"))
+                    lines.append(f"#{case['id']} · {reason} · {case['status']} · user {case['user_id']} · msg {case['message_id']}")
+                else:
+                    lines.append(f"#{case['id']} · {case['label']} {case['confidence']:.2f} · {case['status']} · user {case['user_id']}\n{case['reason'][:160]}\n{case['text'][:100]}")
                 if case['source']=='rule':
                     if case['status']=='needs_review':
                         kb.append([b(tr('标记误判','Dismiss')+f" #{case['id']}",route('dismiss',case['id']))])
@@ -329,6 +401,8 @@ class GuardUI:
                     kb.append([b('− '+value[:30],route('remove',token))])
             lines.append(tr('单个黑名单网址只作为疑似信号，不会单独触发封禁；白名单只影响AI模块。','One blocked domain is only a suspicion signal, never a standalone ban; allowlists affect this module only.'))
         guide=DOC.replace('ai-guard.html','ollama.html#多轮对话记忆') if tab in ('dialogue','dialogue_help') else DOC
+        if tab=="unified":
+            guide=DOC.replace("ai-guard.html","unified.html")
         kb += [[{'text':tr('📖 功能说明与配置','📖 Guide and setup'),'url':guide}],
                [b(tr('🔄 刷新','🔄 Refresh'),route('view',tab))]]
         if tab!='home': kb.append([b(tr('⬅️ 返回AI群管','⬅️ AI moderation'),route('view','home'))])
@@ -345,7 +419,7 @@ class GuardUI:
         while len(self.drafts)>200: self.drafts.popitem(last=False)
         tr=lambda cn,en:self.text(uid,cn,en)
         if op=='configure':
-            labels={**OPTIONS,**DIALOGUE_LABELS,**REVIEW_OPTIONS,'review_score':('补充送审分数','Review score'),'digest_hour':('日报整点','Daily hour'),'watch':('额外审核词','Extra risk words'),
+            labels={**unified.OPTIONS,**OPTIONS,**DIALOGUE_LABELS,**REVIEW_OPTIONS,'review_score':('补充送审分数','Review score'),'digest_hour':('日报整点','Daily hour'),'watch':('额外审核词','Extra risk words'),
                     'enabled':('AI 群管总开关','Master switch'),'local_enabled':('本地组合与广告记忆','Local rules and memory'),
                     'semantic_enabled':('AI语义识别','AI semantics'),'images_enabled':('图片与二维码识别','Images and QR'),
                     'profile':('模型配置','Model profile'),'threshold':('自动处罚阈值','Action threshold'),
@@ -353,6 +427,11 @@ class GuardUI:
                     'local_patterns':('本地正则规则','Local patterns')}
             lines=[]
             for key,value in data['changes'].items():
+                if key=="unified_mode":
+                    preset=unified.PRESETS[value]
+                    lines.append(tr("防护预设 · ","Protection preset · ")+tr(*preset[:2])+
+                                 tr(" · 送审 "," · Review ")+str(preset[2]))
+                    continue
                 if key=='ad_mode':
                     lines.append(tr('审核模式 · ','Ad mode · ')+tr(*MODERATION_MODES[value]))
                     if value=='full':
@@ -372,13 +451,37 @@ class GuardUI:
                     lines.append(tr('仅影响之后的问答、总结和日报。','Only affects future answers, summaries and daily posts.'))
                     continue
                 if key=='observe_only':
-                    lines.append(tr('执行模式：','Mode: ')+(tr('仅检测，不处罚','Detect only') if value else tr('自动删除并阶梯禁言','Delete and escalate mute')))
+                    if not set(data['changes']) & unified.KEYS and not self.bot.ai.repo.config(cid)["unified_enabled"]:
+                        lines.append(tr('执行模式：','Mode: ')+(tr('仅检测，不处罚','Detect only') if value else tr('自动删除并阶梯禁言','Delete and escalate mute')))
                     continue
                 label=tr(*labels.get(key,(key,key)))
                 if key=='mute_minutes': value=' → '.join(tr('永久','Permanent') if n==0 else str(n)+tr('分钟',' minutes') for n in value)
                 elif isinstance(value,bool): value=tr('开启','On') if value else tr('关闭','Off')
                 elif isinstance(value,list): value='\n'.join(value) or tr('清空','Clear')
                 lines.append(label+': '+str(value))
+            if set(data["changes"]) & unified.KEYS or (
+                    set(data["changes"]) & {"observe_only","enabled"} and self.bot.ai.repo.config(cid)["unified_enabled"]):
+                current=self.bot.ai.repo.config(cid)
+                effective={**current,**data["changes"]}
+                if unified.active(effective):
+                    observing=effective["observe_only"] or self.bot.store.settings(cid)["observe_only"]
+                    effect=tr("仅检测，不自动删除或禁言","Detect only. No deletion or restriction.") if observing else (
+                        tr("确认广告将删除并按本群阶梯禁言","Confirmed ads will be deleted and muted by the group ladder")
+                        if effective["unified_ladder"] else tr("仅删除，不禁言","Delete only"))
+                    lines += [effect,tr("接管原词库和链接规则。原自动禁言与刷屏处罚暂停，普通刷屏仅清理。切换会重新计数。",
+                                        "Word and link rules are reviewed together. Independent sanctions pause. Flood windows reset.")]
+                    if effective["unified_windows"]:
+                        lines.append(tr("启用批量提及、原词库和个人防刷屏。智能增强和严格还检查文字轮发。",
+                                        "Includes mentions, existing words and rate limits. Enhanced and Strict also check text rotations."))
+                    if not current["enabled"]:
+                        lines.append(tr("同时启用 AI 群管。已配置的模型可收到疑似广告，已开通的助手功能也将恢复。",
+                                        "Also enables AI moderation. Configured models can receive suspicious content and previously enabled assistant features resume."))
+                elif not unified.active(effective):
+                    lines.append(tr("恢复独立规则，包括原有删帖和处罚设置。","Restore independent rules including their original actions."))
+                    if effective["enabled"]:
+                        lines.append(tr("AI 群管仍开启，按原审核档位运行。","AI moderation stays on with the independent review preset."))
+                        if effective["ad_mode"] == "full":
+                            lines.append(tr("⚠️ 将恢复全量审核，普通文字也可能送审。","⚠️ Full review resumes, including ordinary text."))
             if data['changes'].get('digest'):
                 lines.append(tr('请先告知群成员。内存保留24小时内最多60条脱敏片段，生成总结时发送给本地模型。','Notify members first. Up to 60 masked excerpts in RAM for 24h, sent to your local model for summaries.'))
             if any(data['changes'].get(x) for x in ('qa','questions','daily')):
@@ -414,6 +517,7 @@ class GuardUI:
             description=tr('移除广告记忆','Remove ad memory')+' #'+str(data['id'])
         text=self.text(uid,'🔎 AI群管操作预览；确认后持续生效。本次确认10分钟内有效。','🔎 AI moderation preview. Settings persist after confirmation; this request expires in 10 minutes.')+'\n'+description
         back='dialogue' if op=='clear_dialogues' or set(data.get('changes',{})) & SETTINGS else 'home'
+        if set(data.get("changes",{})) & unified.KEYS: back="unified"
         result=self.bot._edit_or_send(uid,mid,text,[[self.bot._button(self.text(uid,'✅ 确认执行','✅ Confirm'),f'ag:{cid}:confirm:{nonce}')],
             [self.bot._button(self.text(uid,'❌ 取消','❌ Cancel'),f'ag:{cid}:view:{back}')]])
         if isinstance(result,dict): self.drafts[uid]['mid']=result.get('message_id',mid)
@@ -436,6 +540,7 @@ class GuardUI:
                         or 'profile' in changed and local_model(self.bot.ai.config.profiles.get(changed['profile']))):
                     tab='assistant' if self.bot.access.models(cid) else 'home'
                 if set(changed) & REVIEW_KEYS: tab='adpolicy'
+                if set(changed) & unified.KEYS: tab='unified'
                 if draft['op']=='dismiss_rule': tab='cases'
                 if draft['op']=='clear_dialogues' or set(changed) & SETTINGS: tab='dialogue'
                 return self.show(uid,cid,tab,mid)
@@ -443,6 +548,21 @@ class GuardUI:
             conf=self.bot.ai.repo.config(cid)
             if (action in ('run','format','dialog') or arg in ('assistant','routes','watch','rules','digest_hour','dialogue','dialogue_help',*FEATURES)) and not self.bot.access.models(cid):
                 raise ValueError('model_access_denied')
+            if action=="unify":
+                if arg in unified.PRESETS:
+                    changes={"unified_mode":arg}
+                elif arg=="unified_enabled":
+                    changes={arg:not unified.active(conf)}
+                    if not conf["enabled"]:
+                        changes.update(enabled=True,observe_only=True)
+                elif arg in unified.OPTIONS:
+                    changes={arg:not conf[arg]}
+                elif arg in ("observe","enforce") and unified.active(conf):
+                    changes={"unified_enabled":True,"observe_only":arg=="observe"}
+                else:
+                    raise ValueError("feature_disabled")
+                self.bot.answer(qid)
+                return self.preview(uid,cid,"configure",{"changes":changes,"revision":conf["revision"]},mid)
             if action=='review':
                 if arg in MODERATION_MODES:
                     key,value='ad_mode',arg
@@ -485,7 +605,7 @@ class GuardUI:
                 else: raise ValueError('invalid_action')
                 return self.bot.answer(qid,self.text(uid,'已排队，结果将私聊发送。','Queued. Results will arrive privately.'))
             if action=='view':
-                if arg not in ('home','adpolicy','config','usage','cases','memory','lists','assistant','routes','rules','dialogue','dialogue_help'): raise ValueError('invalid_page')
+                if arg not in ('home','unified','adpolicy','config','usage','cases','memory','lists','assistant','routes','rules','dialogue','dialogue_help'): raise ValueError('invalid_page')
                 self.bot.answer(qid); return self.show(uid,cid,arg,mid)
             if action=='edit':
                 hints={'rules':('发送新群规。每行一条，最多30条，每条400字以内，合计最多1500字。','Send one rule per line. Up to 30 lines, 400 characters each, 1500 total.'),
@@ -580,6 +700,11 @@ class GuardUI:
                     self.text(uid,'疑似推广，需要进一步判断','Suspicious promotion; further review needed') if local.get('suspect') else self.text(uid,'未命中疑似组合','No suspicious combination'))
                 if local['protected']: status=self.text(uid,'已保护，仅供复核','Protected from automatic action')
                 if result['data']['memory']: status+=' · '+self.text(uid,'广告记忆命中','Memory match')
+                if local.get("evidence"):
+                    labels={"word":("关键词","keyword"), "word_observe":("观察词","observe-only keyword"),
+                            "link":("链接","link"), "promotion":("广告组合","promotion")}
+                    status+="\n"+self.text(uid,"合并证据 · ","Evidence · ")+", ".join(
+                        self.text(uid,*labels[k]) for k in local["evidence"])
                 status+='\n'+self.text(uid,'本地送审分数 ','Local review score ')+str(local['score'])+'/100'
                 self.bot.send(uid,status+'\n'+self.text(uid,'本次未调用AI，也未执行处罚。','No AI call or punishment was performed.')); return True
             if form in ('user_white','domain_white','domain_black'):

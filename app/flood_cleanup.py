@@ -121,8 +121,9 @@ class FloodCleanup:
         cid, uid, _, epoch = key
         if not bot.access.allowed(cid):
             return
-        settings = bot.store.settings(cid)
+        settings = bot.ai.unified.settings(cid)
         if (settings["observe_only"] or settings["flood_cleanup"] == "trigger"
+                or settings.get("unified") and bot.ai.repo.has(cid,"user_white",uid)
                 or settings.get("cleanup_epoch", 0) != epoch):
             return
         bucket = self.by_sender.get(key, {})
@@ -163,12 +164,12 @@ class FloodCleanup:
 
     @staticmethod
     def policy(bot, cid):
-        state = (bot.store.settings(cid), bot.store.word_revision(cid),
+        state = (bot.ai.unified.settings(cid), bot.store.word_revision(cid),
                  bot.store.filters(cid, "domain"), bot.ai.repo.config(cid)["revision"])
         return hashlib.sha256(json.dumps(state, sort_keys=True, ensure_ascii=False).encode()).digest()
 
     def defer(self, bot, cid, mid, uid, reason, details, error, *, source="text",
-              windows=None, flood=None, deadline=None, attempt=0):
+              windows=None, flood=None, ad=None, deadline=None, attempt=0):
         """Only retry deletion. Retain digests/IDs, never the original text or command."""
         now = time.monotonic()
         deadline = deadline or now + 120
@@ -181,17 +182,18 @@ class FloodCleanup:
             bot.store.stat(cid, "guard_retry_failed")
             return
         self.singles[cid,mid] = (now+delay,deadline,attempt+1,self.policy(bot,cid),uid,
-                                 reason,details,source,windows,flood)
+                                 reason,details,source,windows,flood,ad)
 
     def retry_single(self, bot, now):
         if now < self.single_pause:
             return
         for (cid,mid), task in list(self.singles.items()):
-            due,deadline,attempt,policy,uid,reason,details,source,windows,flood = task
+            due,deadline,attempt,policy,uid,reason,details,source,windows,flood,ad = task
             if now < due:
                 continue
             del self.singles[cid,mid]
             if (now >= deadline or not bot.access.allowed(cid) or policy != self.policy(bot,cid)
+                    or ad and bot.ai.repo.has(cid,"normal_fingerprint",ad[0])
                     or bot.store.already_removed(cid,mid,uid) or bot.ai.repo.has(cid,"user_white",uid)):
                 continue
             try:
@@ -202,18 +204,20 @@ class FloodCleanup:
                 ok = bot.api.call("deleteMessage",chat_id=cid,message_id=mid)
             except TelegramAPIError as error:
                 self.defer(bot,cid,mid,uid,reason,details,error,source=source,windows=windows,
-                           flood=flood,deadline=deadline,attempt=attempt)
+                           flood=flood,ad=ad,deadline=deadline,attempt=attempt)
                 return
             if ok is True:
                 bot.store.audit(cid,mid,uid,reason,"deleted",source,**details)
                 bot.mark_removed(cid,[mid])
                 bot.store.stat(cid,"deleted")
                 bot.store.stat(cid,"guard_retry_ok")
+                if ad:
+                    bot.ai.unified.after_delete(cid,mid,uid,*ad,"local+"+str(reason))
                 if source=="ocr":
                     bot.store.stat(cid,"ocr_deleted")
                 if flood:
                     key,trigger,received=flood
-                    self.submit_candidate(bot,key,trigger,bot.store.settings(cid),reason,received)
+                    self.submit_candidate(bot,key,trigger,bot.ai.unified.settings(cid),reason,received)
                 if windows:
                     bot._process_long_windows(*windows)
             return  # At most one network job per polling iteration.

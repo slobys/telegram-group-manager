@@ -47,6 +47,7 @@ export default defineConfig({
         { text: '启用分类词库', link: '/moderation/word-packs' },
         { text: '两字词、同音与拼音变体', link: '/moderation/variants' },
         { text: '导入、导出与精确例外', link: '/moderation/import-export' },
+        { text: '统一智能防护', link: '/moderation/unified' },
         { text: '智能反垃圾与链接', link: '/moderation/anti-spam' },
         { text: 'AI 智能群管与 OpenClaw', link: '/moderation/ai-guard' },
         { text: 'Windows 与 Ollama 本地助手', link: '/moderation/ollama' },

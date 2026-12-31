@@ -321,7 +321,7 @@ class GroupAdGuard(RotationGuard):
         if not self.live(item):
             return
         cid = item["cid"]
-        s = self.bot.store.settings(cid)
+        s = self.bot.ai.unified.settings(cid)
         hit = image_evidence(result, s)
         domains = [d for d in item["targets"] if not d.startswith("@")]
         for raw in (result.get("ocr", ""), *result.get("qr", ())):
@@ -379,7 +379,7 @@ class GroupAdGuard(RotationGuard):
             or not self.bot.campaigns.member(cid, uid)
         ):
             return
-        s = self.bot.store.settings(cid)
+        s = self.bot.ai.unified.settings(cid)
         switch = "groupad_video" if media.startswith("video_") else "groupad_images"
         if not s["anti_flood"] or s["groupad_mode"] == "off" or not s[switch]:
             return

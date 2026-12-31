@@ -1,4 +1,5 @@
 {
+  "🛡 统一智能防护": "🛡 Unified protection",
   "📝 关键词：{p0}\n当前匹配：{p1}\n\n包含：文字中出现即命中，遵循拆字匹配开关。\n整词：两侧不能紧邻字母、数字、下划线或汉字，适合英文短词；不进行中文分词。\n整句：整条文字与关键词相同才命中。\n均忽略大小写、全半角和零宽字符；整词、整句不使用拆字匹配。\n图片识别仍需满足OCR的置信度与至少4字限制。": "📝 Keyword: {p0}\nMatch mode: {p1}\n\nContains: matches anywhere in the text; follows the obfuscation setting.\nWhole word: cannot touch letters, digits, underscores or Chinese characters. Suitable for short English words; no Chinese word segmentation.\nExact message: the complete message must equal the keyword.\nAll modes ignore case, character width and zero-width characters. Whole-word and exact-message rules do not expand obfuscation.\nOCR still requires the confidence threshold and at least 4 characters.",
   "🔎 操作预览\n群：{p0}（{p1}）\n{p2}\n\n确认后生效；十分钟内有效。": "🔎 Preview\nGroup: {p0} ({p1})\n{p2}\n\nTakes effect after confirmation. This request expires in 10 minutes.",
   "已保存，请返回功能页面查看。": "Saved. Return to the feature page to view it.",

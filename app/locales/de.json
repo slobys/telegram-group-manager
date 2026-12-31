@@ -1,4 +1,5 @@
 {
+  "🛡 统一智能防护": "🛡 Intelligenter Gesamtschutz",
   "📝 关键词：{p0}\n当前匹配：{p1}\n\n包含：文字中出现即命中，遵循拆字匹配开关。\n整词：两侧不能紧邻字母、数字、下划线或汉字，适合英文短词；不进行中文分词。\n整句：整条文字与关键词相同才命中。\n均忽略大小写、全半角和零宽字符；整词、整句不使用拆字匹配。\n图片识别仍需满足OCR的置信度与至少4字限制。": "📝 Schlüsselwort: {p0}\nMatch-Modus: {p1}\n\nEnthält: stimmt mit einer beliebigen Stelle im Text überein; folgt der Verschleierungseinstellung.\nGanzes Wort: Buchstaben, Ziffern, Unterstriche oder chinesische Schriftzeichen dürfen nicht berührt werden. Geeignet für kurze englische Wörter; keine chinesische Wortsegmentierung.\nGenaue Nachricht: Die vollständige Nachricht muss dem Schlüsselwort entsprechen.\nAlle Modi ignorieren Groß-/Kleinschreibung, Zeichenbreite und Zeichen mit der Breite Null. Regeln für ganze Wörter und genaue Nachrichten erweitern die Verschleierung nicht.\nFür OCR sind weiterhin der Konfidenzschwellenwert und mindestens 4 Zeichen erforderlich.",
   "🔎 操作预览\n群：{p0}（{p1}）\n{p2}\n\n确认后生效；十分钟内有效。": "🔎 Vorschau\nGruppe: {p0} ({p1})\n{p2}\n\nWird nach Bestätigung wirksam. Diese Anfrage läuft in 10 Minuten ab.",
   "已保存，请返回功能页面查看。": "Gespeichert. Kehren Sie zur Funktionsseite zurück, um sie anzuzeigen.",

@@ -15,6 +15,8 @@ MODERATION_MODES = {
 }
 
 DEFAULTS = {
+    "unified_enabled": False, "unified_mode": "enhanced", "unified_review": True,
+    "unified_history": True, "unified_ladder": True, "unified_windows": True,
     "ad_mode": "enhanced", "review_score": 60, "risk_enabled": True, "second_review": True,
     "ad_edits": True, "flexible_rotation": True,
     "enabled": False, "observe_only": True, "local_enabled": True,
@@ -28,6 +30,12 @@ DEFAULTS = {
 }
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS unified_candidates(
+ chat_id INTEGER NOT NULL,mid INTEGER NOT NULL,uid INTEGER NOT NULL,topic INTEGER NOT NULL,
+ version TEXT NOT NULL,digest BLOB NOT NULL,revision INTEGER NOT NULL,sent INTEGER NOT NULL,
+ PRIMARY KEY(chat_id,mid));
+CREATE INDEX IF NOT EXISTS unified_recent ON unified_candidates(chat_id,sent,mid);
+CREATE INDEX IF NOT EXISTS unified_exact ON unified_candidates(chat_id,uid,topic,digest,mid);
 CREATE TABLE IF NOT EXISTS ai_digest_days(chat_id INTEGER PRIMARY KEY, day TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ai_settings(chat_id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, config TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ai_lists(chat_id INTEGER NOT NULL,kind TEXT NOT NULL,value TEXT NOT NULL,
@@ -110,7 +118,12 @@ class Repository:
         for key, value in changes.items():
             if isinstance(DEFAULTS[key], bool) and type(value) is not bool:
                 raise ValueError("invalid_boolean")
+        from . import unified
+        reset = any(config[k] != v for k,v in changes.items() if k in unified.KEYS | {"enabled","observe_only"}) and (
+            config["unified_enabled"] or changes.get("unified_enabled"))
         config.update(changes)
+        if not isinstance(config["unified_mode"],str) or config["unified_mode"] not in unified.PRESETS:
+            raise ValueError("invalid_policy")
         if (not isinstance(config["ad_mode"], str) or config["ad_mode"] not in MODERATION_MODES
                 or type(config["review_score"]) is not int or config["review_score"] not in (40,60,80)):
             raise ValueError("invalid_policy")
@@ -136,10 +149,14 @@ class Repository:
             raise ValueError("invalid_policy")
         from .rules import compile_patterns
         compile_patterns(config['local_patterns'])
-        version = config.pop('revision')+1
-        self.db.execute("INSERT INTO ai_settings VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET revision=excluded.revision,config=excluded.config",
-                        (cid, version, json.dumps(config, ensure_ascii=False)))
-        self.db.execute("DELETE FROM ai_cache WHERE chat_id=?", (cid,))
+        with self.transaction():
+            if reset:
+                # Don't reuse observations, queued media or a partially counted wave under a new action policy.
+                self.store.reset_unified_windows(cid)
+            version = config.pop('revision')+1
+            self.db.execute("INSERT INTO ai_settings VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET revision=excluded.revision,config=excluded.config",
+                            (cid, version, json.dumps(config, ensure_ascii=False)))
+            self.db.execute("DELETE FROM ai_cache WHERE chat_id=?", (cid,))
         return self.config(cid)
 
     def listed(self, cid, kind):
@@ -238,7 +255,8 @@ class Repository:
             result[key]=row[0] if row else 0
         stats=self.store.stats(cid,day)
         for name in ('checked','passed','local','memory','model','cached','reviewed_normal','risk','deferred',
-                     'inference_ms','completed','protected','merged','retry_ok','retry_failed','model_ads'):
+                     'inference_ms','completed','protected','merged','retry_ok','retry_failed','model_ads',
+                     'unified','disputed','backfill_queued','backfill_ok','window_ads','delete_only_fallback'):
             result[name]=stats.get('guard_'+name,0)
         result['bulk_requested']=stats.get('flood_cleanup_requested',0)+stats.get('cross_cleanup_requested',0)
         result['accounts']=self.db.execute(
@@ -337,6 +355,7 @@ class Repository:
 
     def prune(self):
         now=int(time.time())
+        self.db.execute("DELETE FROM unified_candidates WHERE sent<?",(now-43200,))
         self.db.execute("DELETE FROM guard_edits WHERE changed<?",(now-2*86400,))
         self.db.execute("DELETE FROM ai_cache WHERE expires_at<?",(now,))
         self.db.execute("DELETE FROM ai_seen WHERE updated_at<?",(now-2*86400,))

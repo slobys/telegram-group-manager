@@ -43,6 +43,7 @@ from .group_ads import GroupAdGuard
 from .feature_help import FeatureHelp, ADMIN_PAGES
 from . import promotion
 from .ai_guard.engine import Controller as AIController
+from .ai_guard import unified
 from .ai_guard.ui import GuardUI
 
 LOG = logging.getLogger(__name__)
@@ -61,7 +62,7 @@ UNRESTRICTED = {key: True for key in RESTRICTED}
 MENU_MODULES = (
     (_ui('🎉 免费抽奖'), "raffle"), (_ui('🔗 链接管理'), "links"),
     (_ui('🛡️ 智能反垃圾'), "spam"), (_ui('🚦 防刷屏'), "flood"),
-    (_ui('🧠 AI 智能群管'), "aiguard"),
+    (_ui('🛡 统一智能防护'), "unified"), (_ui('🧠 AI 智能群管'), "aiguard"),
     (_ui('⛔ 违禁词'), "words"), (_ui('🧩 新人验证'), "verify"),
     (_ui('👤 新成员限制'), "members"), (_ui('👋 欢迎消息'), "welcome"),
     (_ui('🤖 机器人防护'), "bots"), (_ui('🔁 禁止转发'), "forward"),
@@ -477,6 +478,8 @@ class GroupBot:
             )
         elif what == "promotion":
             text, keyboard = promotion.page(self, chat_id)
+        elif what == "unified":
+            text, keyboard = self.ai_ui.page(user_id, chat_id, "unified")
         elif what == "aiguard":
             text, keyboard = self.ai_ui.page(user_id, chat_id)
         elif what == "flood":
@@ -718,6 +721,14 @@ class GroupBot:
             if conf["flood_cleanup"] != "trigger":
                 text += "\n" + CLEANUP_HINT
         text, keyboard = self.admin_ui.decorate(chat_id, what, text, keyboard)
+        if what in ("spam", "links", "words", "promotion", "flood", "crossflood", "slowflood",
+                    "penalties", "wordpenalty", "rotation", "groupads", "ocr"):
+            current = self.ai.repo.config(chat_id)
+            if unified.active(current):
+                label = self.ai_ui.text(user_id, *unified.PRESETS[current["unified_mode"]][:2])
+                text = self.ai_ui.text(user_id, "🛡 统一防护生效中，下方显示独立设置。实际判定与处罚请查看统一防护。",
+                                       "🛡 Unified protection is active. Settings below are the independent defaults.") + "\n\n" + text
+                keyboard.insert(0, [self._button(_ui('🛡 统一智能防护') + " · " + label, f"v:{chat_id}:unified")])
         self.feature_help.add_admin(keyboard, chat_id, what)
         keyboard.append([self._button(_ui('⬅️ 返回设置'), _ui('g:{p0}', p0=chat_id))])
         return self._edit_or_send(
@@ -1483,7 +1494,7 @@ class GroupBot:
     def poster_result(self, item, candidate):
         """Called only on the polling thread after asynchronous local inspection."""
         cid, mid = item["cid"], item["mid"]
-        s = cross_settings(self.store.settings(cid))
+        s = cross_settings(self.ai.unified.settings(cid))
         if (not self.cross_guard.poster_live(item,s)
                 or self.store.already_removed(cid,mid,item["uid"])
                 or any(self.ai.repo.has(cid,"normal_fingerprint",item[k]) for k in ("fingerprint","version"))
@@ -1579,7 +1590,7 @@ class GroupBot:
         cid = current["chat"]["id"]
         valid = []
         for row in event["rows"]:
-            if event["match_kind"] in AD_KINDS and self.campaigns.ad_exempt(row):
+            if (event["match_kind"] in AD_KINDS or row.get("unified_version")) and self.campaigns.ad_exempt(row):
                 continue
             uid = row["uid"]
             if uid not in people:
@@ -1646,11 +1657,12 @@ class GroupBot:
         elif slow:
             self.slow.process(slow)
 
-    def _moderate(self, message, *, is_edit=False):
+    def _moderate(self, message, *, is_edit=False, review=None):
         chat = message["chat"]
         chat_id = chat["id"]
         if is_edit:
             self.cross_guard.invalidate(chat_id, message.get("message_id"))
+            self.ai.unified.discard(chat_id, message.get("message_id"))
             self.cleanup.discard(chat_id, message.get("message_id"))
         sender = message.get("from") or {}
         user_id = sender.get("id")
@@ -1659,7 +1671,7 @@ class GroupBot:
         if sender_chat:
             if sender_chat.get("id") == chat_id or message.get("is_automatic_forward"):
                 return
-            settings = self.store.settings(chat_id)
+            settings = self.ai.unified.settings(chat_id)
             if not settings["block_external_channels"]:
                 return
             target = sender_chat.get("id")
@@ -1687,18 +1699,38 @@ class GroupBot:
             return
         if user_id in admin_ids:
             return
-        settings = self.store.settings(chat_id)
+        config = self.ai.repo.config(chat_id)
+        settings = self.ai.unified.settings(chat_id, config)
+        policy = self.store.word_policy(chat_id)
+        item = None
+        if unified.active(config):
+            item = unified.evidence(self, message, settings, config, policy, is_edit)
+            if item is None:
+                return False if is_edit else True
+            item["guard_gate"] = unified.review_gate(item, item["guard_gate"], unified.screening(config))
+            if review is not None:
+                review.update(item)
+            # A link, keyword or promotional pattern is evidence for one decision.
+            # Count flood events independently even if a content rule matched first.
+            settings = dict(settings, word_filter_enabled=False, block_links=False, promotion_mode="off")
         received = time.monotonic(), int(time.time())
         cross_conf = cross_settings(settings)
         media = []
-        raw = self.cross_guard.check(message, cross_conf, is_edit=is_edit, media_events=media)
+        protected = item and item["guard_gate"]["protected"]
+        raw = None if protected else self.cross_guard.check(
+            message, cross_conf, is_edit=is_edit, media_events=media)
+        if item:
+            row = self.cross_guard.records.get((chat_id, message["message_id"]))
+            if row:
+                row["unified_version"] = item["version"]
+                row["unified_thread"] = item["thread"]
+                row["unified_ad"] = item["guard_gate"]["local_ad"]
         if media and self._media_events(media, message, cross_conf):
             return False
         cross = self._prepare_cross_flood(raw, message)
         if cross and not self.campaigns.start(cross, message, cross_conf,
                 settings["observe_only"] or settings["cross_flood_mode"] == "observe"):
             cross = None
-        policy = self.store.word_policy(chat_id)
         reason = evaluate(message, settings,
                           policy.custom,
                           [r["key"] for r in self.store.filters(chat_id, "domain")],
@@ -1735,7 +1767,7 @@ class GroupBot:
         if not reason and cross:
             reason = CROSS_REASON
         slow = rotation = group_ads = None
-        if not is_edit or self.ai.repo.config(chat_id)["ad_edits"]:
+        if not protected and (not is_edit or config["ad_edits"]):
             current = message
             if is_edit:
                 # Re-evaluate the current version at edit time. One row per message,
@@ -1748,6 +1780,18 @@ class GroupBot:
             slow = self.slow.record(current, settings, received[1])
             rotation = self.rotation.record(current, settings, received[1])
             group_ads = self.group_ads.record(current, settings, received[1])
+        if item and not reason and not (slow or rotation or group_ads):
+            gate = item["guard_gate"]
+            if item["origins"]:
+                self.store.audit(chat_id, message["message_id"], user_id, "统一智能防护", "observed",
+                                 match_kind="+".join(item["origins"]))
+            # Ordinary messages still reach member commands and auto-replies.
+            if gate["suspect"] or gate["local_ad"]:
+                if not is_edit:
+                    self.cleanup.remember(message, settings, received)
+                if review is not None:
+                    review["hold"] = True
+                return True
         if (slow or rotation or group_ads) and not reason:
             self._process_long_windows(slow, rotation, group_ads)
             return False
@@ -1780,21 +1824,26 @@ class GroupBot:
             if not self.bot_can(chat_id, "can_delete_messages"):
                 self.store.audit(chat_id, message["message_id"], user_id, reason, "failed", **details)
                 return False
+            ad = None
             if reason == CROSS_REASON:
                 deleted = self.campaigns.process(cross, message, settings)
             else:
+                if item and item["guard_gate"]["local_ad"] and not is_edit:
+                    ad = (item["version"],item["thread"])
                 deleted, error = self.cleanup.delete_one(self, chat_id, message["message_id"])
                 if error:
                     flood = None
                     if reason in FLOOD_REASONS or reason == _ui('重复图片刷屏'):
                         flood = (self.cleanup.key(message,settings),self.cleanup.candidate(message,received),received)
                     self.cleanup.defer(self,chat_id,message["message_id"],user_id,reason,details,error,
-                                       windows=(slow,rotation,group_ads),flood=flood)
+                                       windows=(slow,rotation,group_ads),flood=flood,ad=ad)
                 self.store.audit(chat_id, message["message_id"], user_id, reason,
                                  "deleted" if deleted is True else "failed", **details)
             if deleted is True:
                 if reason != CROSS_REASON:
                     self.mark_removed(chat_id, [message["message_id"]])
+                    if ad:
+                        self.ai.unified.after_delete(chat_id,message["message_id"],user_id,*ad,"local+"+str(reason))
                     if reason in FLOOD_REASONS or reason == _ui('重复图片刷屏'):
                         self.cleanup.submit(self, message, settings, reason, received)
                     self.store.stat(chat_id, "deleted")
@@ -1924,7 +1973,7 @@ class GroupBot:
             if (cid, event["message_id"]) in self._ocr_invalidated:
                 continue
             try:
-                settings = self.store.settings(cid)
+                settings = self.ai.unified.settings(cid)
             except KeyError:
                 continue
             mode = settings["ocr_mode"]
@@ -1963,7 +2012,7 @@ class GroupBot:
                 continue
             self.store.stat(cid, "ocr_hits")
             details = {"rule_key": matched[0], "pack_id": pack_id, "match_kind": match_kind}
-            if mode == "review" or settings["observe_only"] or pack_observe:
+            if mode == "review" or settings["observe_only"] or pack_observe or settings.get("unified"):
                 self.store.audit(cid, event["message_id"], uid, _ui('OCR违禁词'), "observed", "ocr", **details)
                 # No raw image, OCR text, or untrusted URL is stored in logs.
                 self.log(cid, _ui('🔎 OCR待审核 消息 {p0}：命中 {p1} / 可信度 {p2:.0f}', p0=event['message_id'], p1=join_text(',', matched), p2=confidence),
@@ -2086,13 +2135,19 @@ class GroupBot:
             return
         # Public member commands are messages too: inspect them before any
         # command can reply, create an order, or bypass the flood counters.
-        allowed = self._moderate(message, is_edit="edited_message" in update)
+        review = {}
+        allowed = self._moderate(message, is_edit="edited_message" in update, review=review)
         try:
-            self.ai.ingest(message, eligible=allowed is not False, is_edit="edited_message" in update)
+            self.ai.ingest(message, eligible=allowed is not False, is_edit="edited_message" in update,
+                           prepared=review or None)
         except Exception:
             # Optional AI failure must not poison the existing message handler.
             LOG.warning("AI群管本轮消息已跳过，原有防护继续运行")
         if allowed is False:
+            return
+        if review.get("hold"):
+            if "edited_message" not in update:
+                self._maybe_queue_ocr(message)
             return
         if "edited_message" not in update:
             from .commands import handle_command

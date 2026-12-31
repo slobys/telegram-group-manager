@@ -436,6 +436,7 @@ GUIDES["promotion"] = (_ui('📖 功能说明') + "\n" + promotion.TITLE + "\n\n
                        + "\n\n" + promotion.HINT + "\n\n" + promotion.EFFECT, "moderation/anti-spam.html#广告组合识别")
 GUIDES["spam"] = (GUIDES["spam"][0] + "\n\n" + promotion.TITLE + ": " + promotion.DESCRIPTION
                   + "\n" + promotion.HINT, GUIDES["spam"][1])
+GUIDES["unified"] = (_ui('📖 功能说明') + "\n" + _ui('🛡 统一智能防护'), "moderation/unified.html")
 GUIDES["aiguard"] = (_ui('📖 功能说明') + "\n" + _ui('🧠 AI 智能群管') + "\n\n"
                     + _ui('默认智能增强，仅送审可疑内容。全量审核也会提交普通文字。默认仅检测，自动处罚需要删帖和限制成员权限，管理员豁免。') + "\n\n"
                     + _ui('模型密钥通过服务器环境变量配置。低置信度、请求失败或额度耗尽均不处罚。') + "\n\n"
@@ -444,7 +445,7 @@ GUIDES["aiguard"] = (_ui('📖 功能说明') + "\n" + _ui('🧠 AI 智能群管
 # Route names are allowlisted independently of content keys. Help cannot jump
 # to arbitrary callbacks, or turn a member's back button into a write action.
 ADMIN_PAGES = {key: key for key in (
-    "spam", "promotion", "aiguard", "links", "forward", "flood", "floodrepeat", "floodmedia", "crossflood", "slowflood", "rotation", "groupads", "groupvideo",
+    "spam", "promotion", "aiguard", "unified", "links", "forward", "flood", "floodrepeat", "floodmedia", "crossflood", "slowflood", "rotation", "groupads", "groupvideo",
     "words", "wordpacks", "wordpenalty", "verify", "raid", "members", "bots", "photo", "ocr", "domains",
     "manage", "welcome", "replies", "schedules", "stats", "activity", "overview",
     "audit", "logs", "permissions", "points", "shop", "orders", "raffle", "language", "help",
@@ -497,6 +498,10 @@ class FeatureHelp:
                           flood_trigger=values["flood_limit"]+1,
                           media_trigger=values["media_flood_limit"]+1)
         text = template.format(**values)
+        if topic == "unified":
+            text += "\n\n" + self.bot.ai_ui.text(uid,
+                "将违禁词、链接、广告和刷屏证据合并判断。单个词或网址不会直接处罚。先用智能增强和仅检测查看记录，再选择执行防护。确认广告可回删同人同话题的相同广告。关闭后恢复独立规则。",
+                "Combines word, link, ad and flood evidence. A word or URL alone is insufficient. Start with Enhanced and Detect only, check cases, then enable enforcement. Confirmed ads can remove matching copies from the same member and topic. Disable to restore independent rules.")
         if topic == "groupvideo":
             text = _ui("📖 功能说明") + "\n\n" + video_summary(values) + "\n\n" + text
         if topic in ("rotation", "groupads"):

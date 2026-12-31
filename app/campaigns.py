@@ -7,7 +7,7 @@ from collections import OrderedDict
 
 from .ai_guard.rules import prepare, project_text
 from .api import TelegramAPIError
-from .cross_flood import COORDINATED, MATCH_KINDS, MEDIA_KINDS, MEDIA_RULES, REASON, SIMILAR, TEMPLATE, _metadata, qualifies
+from .cross_flood import AD_KINDS, COORDINATED, MATCH_KINDS, MEDIA_KINDS, MEDIA_RULES, REASON, SIMILAR, TEMPLATE, _metadata, qualifies
 from .flood_penalty import COPY_RULES
 from .flood_penalty import MEMBER_PENALTIES, apply_penalty, cross_settings, punish_all_participants
 from . import ad_templates, similar_ads
@@ -70,7 +70,7 @@ class Campaigns:
         repo = self.bot.ai.repo
         cid = row["cid"]
         return repo.has(cid, "user_white", row["uid"]) or any(
-            repo.has(cid,"normal_fingerprint",row[k]) for k in ("fingerprint","poster_fp","poster_original")
+            repo.has(cid,"normal_fingerprint",row[k]) for k in ("fingerprint","poster_fp","poster_original","unified_version")
             if row.get(k))
 
     def first_decision(self, first, rows, mode, *, poster=False):
@@ -386,6 +386,20 @@ class Campaigns:
     def penalize(self, event, row, settings, rights, attempt=0):
         cid, eid = event["key"][0], event["state"]["id"]
         uid, mid = row["uid"], row["mid"]
+        if settings.get("unified"):
+            # Only individual successes can enter the ladder. Ordinary copy
+            # waves and bulk requests never establish ad intent by themselves.
+            # Image rows can be created asynchronously after their message has left the handler.
+            version = row.get("unified_version") or row.get("poster_original")
+            topic = row.get("unified_thread", event["key"][1])
+            if (not row.get("edited") and not row.get("handled") and version
+                    and (row.get("unified_ad") or row.get("promotion") or (
+                        row["mid"] not in event["ordinary_ids"] and event["match_kind"] in AD_KINDS))
+                    and self.bot.cross_guard.claim_author(event, uid)):
+                if self.bot.ai.unified.after_delete(cid, mid, uid, version,
+                        topic, "campaign", wave="campaign:"+str(eid)):
+                    self.action(eid, mid, "unified")
+            return
         if row.get("edited") or settings["flood_penalty"] not in MEMBER_PENALTIES:
             return
         if not attempt and uid in event["handled"]:
@@ -436,7 +450,8 @@ class Campaigns:
         return True
 
     def finish(self, event, trigger, settings):
-        everyone = punish_all_participants(settings) and not (trigger and trigger.get("edited"))
+        everyone = (punish_all_participants(settings) or settings.get("unified")
+                    and settings["cross_penalty_scope"] == "all") and not (trigger and trigger.get("edited"))
         cid = event["key"][0]
         state = event["state"]
         # Only a successfully deleted fresh copy by the same author can revoke
@@ -467,6 +482,7 @@ class Campaigns:
                 self.bot.cross_guard.claim_author(event, row["uid"])
             elif (
                 everyone
+                and settings.get("unified_history",True)
                 and row.get("confirmed")
                 and not row.get("edited")
                 and row["mid"] != event["state"].get("protected")
@@ -474,6 +490,8 @@ class Campaigns:
                 confirmed.setdefault(row["uid"], row)
         batch, people = [], {}
         for row in event["rows"]:
+            if settings.get("unified") and not settings["unified_history"]:
+                continue
             if (
                 row["processed"]
                 or row["mid"] == event["state"].get("protected")
@@ -536,7 +554,7 @@ class Campaigns:
             cid, eid = event["key"][0], event["state"]["id"]
             if not self.bot.access.allowed(cid):
                 continue
-            settings = cross_settings(self.bot.store.settings(cid))
+            settings = cross_settings(self.bot.ai.unified.settings(cid))
             saved = self.get(cid, eid)
             if (
                 not saved
@@ -556,7 +574,7 @@ class Campaigns:
                 for r in rows
                 if self.bot.cross_guard.records.get((cid, r["mid"])) is r
                 and r["mid"] != event["state"].get("protected")
-                and (r["mid"] in event["ordinary_ids"] or not self.ad_exempt(r))
+                and (r["mid"] in event["ordinary_ids"] and not settings.get("unified") or not self.ad_exempt(r))
                 and (job in ("penalty", "deferred") or not r["processed"])
             ]
             self.cancel(eid, job, [r for r in rows if r not in live])
@@ -589,7 +607,7 @@ class Campaigns:
                     for row in evidence:
                         if guard.records.get((cid, row["mid"])) is not row:
                             continue
-                        if coordinated and self.ad_exempt(row):
+                        if (coordinated or settings.get("unified")) and self.ad_exempt(row):
                             continue
                         uid = row["uid"]
                         if uid not in people:

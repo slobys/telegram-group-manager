@@ -6,29 +6,38 @@ from datetime import datetime
 
 from .dialogue import DEFAULT_MODE, MODES
 from .store import DEFAULTS, MODERATION_MODES
+from . import unified
 
 
 def render(db,cid,tz):
     esc=lambda value:html.escape(str(value),quote=True)
-    chat=db.execute('SELECT title FROM chats WHERE chat_id=?',(cid,)).fetchone()
+    chat=db.execute('SELECT title,settings FROM chats WHERE chat_id=?',(cid,)).fetchone()
     if not chat: return None
     body=f'<p><a href="/group?id={cid}">← 返回群组</a></p><h2>🧠 AI 智能群管 · {esc(chat[0])}</h2>'
     body+='<p>只读概览。修改配置、复核或解禁，请在 Telegram 私聊的 AI 智能群管页面操作。</p>'
     try:
         row=db.execute('SELECT config FROM ai_settings WHERE chat_id=?',(cid,)).fetchone()
         config={**DEFAULTS,**(json.loads(row[0]) if row else {})}
+        config=unified.screening(config)
+        mode = "仅检测" if config["observe_only"] or json.loads(chat[1]).get("observe_only") else (
+            "仅删除" if unified.active(config) and not config["unified_ladder"] else "自动处罚")
         day=datetime.now(tz).date().isoformat()
         usage=db.execute('SELECT COUNT(*),COALESCE(SUM(charged),0),COALESCE(SUM(estimated),0) FROM ai_requests WHERE chat_id=? AND day=?',(cid,day)).fetchone()
         stats=dict(db.execute("SELECT name,count FROM stats WHERE chat_id=? AND day=?",(cid,day)))
         body+='<div class="grid">'
         for label,value in (('今日AI请求',usage[0]),('记账Token',usage[1]),('含估算请求',usage[2]),
-                            ('广告审核模式',MODERATION_MODES[config.get('ad_mode','enhanced')][0]),
+                            ('统一智能防护',unified.PRESETS[config['unified_mode']][0] if unified.active(config) else '未接管'),
+                            ('广告审核模式',unified.PRESETS[config['unified_mode']][0] if unified.active(config) else MODERATION_MODES[config['ad_mode']][0]),
+                            ('同广告回删成功',stats.get('guard_backfill_ok',0)),('刷屏确认广告',stats.get('guard_window_ads',0)),
                             ('进入群管',stats.get('guard_checked',0)),('广告送审请求',stats.get('guard_model',0)),
                             ('复核判为正常',stats.get('guard_reviewed_normal',0)),('合并处罚',stats.get('guard_merged',0)),
-                            ('执行模式','仅检测' if config.get('observe_only',True) else '自动处罚'),
+                            ('执行模式',mode if config['enabled'] else '未开启'),
                             ('模型配置',config.get('profile','default')),('处罚阈值',config.get('threshold',.95))):
             body+=f'<div class="card"><div class="metric">{esc(value)}</div><p>{esc(label)}</p></div>'
         body+='</div><h2>开关与策略</h2><div class="card">'
+        if unified.active(config):
+            for key,(label,_) in unified.OPTIONS.items():
+                body+=f'<p>{esc(label)}：{"开启" if config[key] else "关闭"}</p>'
         for key,label in (('enabled','总开关'),('local_enabled','本地规则'),('semantic_enabled','AI语义'),('images_enabled','图片识别'),
                           ('second_review','争议内容复核'),('risk_enabled','近期风险评分'),
                           ('ad_edits','编辑后重新检测'),('flexible_rotation','不定时检测'),

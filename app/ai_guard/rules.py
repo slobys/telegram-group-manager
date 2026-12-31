@@ -83,6 +83,12 @@ def prepare(message, limit=800, *, fingerprint_only=False):
         photo=document
     photo_id=photo.get('file_unique_id') or photo.get('file_id') or ''
     body={'text':text,'targets':targets,'image':photo_id,'forward':bool(message.get('forward_origin') or message.get('forward_from'))}
+    # A changed destination on the same host invalidates queued actions and cached verdicts.
+    # Only the final digest is stored, never the private query string or URL here.
+    links = [b["url"] for b in buttons if b.get("url")]
+    links.extend(e["url"] for _, e in _entities(message) if e.get("url"))
+    if links:
+        body["destinations"] = links
     # A formatting-only edit can turn a pitch into a quoted report. Invalidate
     # old results without recording another member's text or changing plain IDs.
     if quoted_or_code(message):
@@ -164,6 +170,13 @@ def signals(item, config, black=(), white=()):
     # Local score is a routing hint, never the model's confidence or punishment authority.
     classic=len(labels)>=2 and any(v in labels for v in ('solicitation','commercial','custom_pattern','blacklisted_domain'))
     known=bool(promotion_detect(item['message']))
+    if not known and config.get("unified_enabled") and contact:
+        # Accept one trailing contact only after an independently complete short pitch.
+        from ..promotion import video_pitch
+        raw = item["message"].get("text") or item["message"].get("caption") or ""
+        parts = raw.rsplit(None, 1)
+        if len(parts) == 2 and (_LINK.fullmatch(parts[1]) or _MENTION.fullmatch(parts[1])):
+            known = bool(video_pitch({**item["message"], "text": parts[0]}))
     if item.get('media_text'):
         known=known or bool(promotion_detect({'text':item['media_text']}, has_contact=contact))
     direct=bool(known or cta and _OFFER.search(prose) and (price or contact))

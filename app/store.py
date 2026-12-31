@@ -689,6 +689,9 @@ class Store:
                 "flood_window", "media_flood_limit", "media_flood_window",
                 "repeat_photo_limit", "repeat_photo_window", "word_loose_match", "album_single_enabled"):
             settings["cleanup_epoch"] = settings.get("cleanup_epoch", 0) + 1
+        if name == "observe_only" and settings[name] != value and self.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='unified_candidates'").fetchone():
+            self.db.execute("DELETE FROM unified_candidates WHERE chat_id=?", (int(chat_id),))
         if settings[name] != value and name in (*SLOW_KEYS, "anti_flood", "observe_only"):
             self.db.execute("DELETE FROM slow_promotions WHERE chat_id=?", (int(chat_id),))
         if settings[name] != value and name in (*ROTATION_KEYS, "anti_flood", "observe_only"):
@@ -703,6 +706,16 @@ class Store:
         self.db.execute("UPDATE chats SET settings=?,updated_at=? WHERE chat_id=?",
                         (json.dumps(settings, ensure_ascii=False), int(time.time()), int(chat_id)))
         return settings
+
+    def reset_unified_windows(self, chat_id):
+        settings = self.settings(chat_id)
+        for key in ("cleanup_epoch", "cross_epoch"):
+            settings[key] = settings.get(key, 0) + 1
+        self.db.execute("UPDATE chats SET settings=? WHERE chat_id=?",
+                        (json.dumps(settings, ensure_ascii=False), chat_id))
+        for table in ("unified_candidates", "slow_promotions", "rotation_ads"):
+            self.db.execute(f"DELETE FROM {table} WHERE chat_id=?", (chat_id,))
+        self.reset_group_ads(chat_id)
 
     def reset_group_ads(self, chat_id):
         # Jobs running during a change must not reappear after off -> on.

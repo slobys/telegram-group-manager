@@ -1,4 +1,5 @@
 {
+  "🛡 统一智能防护": "🛡 Gecombineerde slimme beveiliging",
   "📝 关键词：{p0}\n当前匹配：{p1}\n\n包含：文字中出现即命中，遵循拆字匹配开关。\n整词：两侧不能紧邻字母、数字、下划线或汉字，适合英文短词；不进行中文分词。\n整句：整条文字与关键词相同才命中。\n均忽略大小写、全半角和零宽字符；整词、整句不使用拆字匹配。\n图片识别仍需满足OCR的置信度与至少4字限制。": "📝 Trefwoord: {p0}\nMatchmodus: {p1}\n\nBevat: komt overal in de tekst overeen; volgt de verduisteringsinstelling.\nHele woord: mag geen letters, cijfers, onderstrepingstekens of Chinese karakters aanraken. Geschikt voor korte Engelse woorden; geen Chinese woordsegmentatie.\nExacte boodschap: de volledige boodschap moet gelijk zijn aan het trefwoord.\nAlle modi negeren hoofdletter-, tekenbreedte- en nulbreedtetekens. Regels voor hele woorden en exacte berichten vergroten de verwarring niet.\nOCR vereist nog steeds de betrouwbaarheidsdrempel en minimaal vier tekens.",
   "🔎 操作预览\n群：{p0}（{p1}）\n{p2}\n\n确认后生效；十分钟内有效。": "🔎 Voorbeeld\nGroep: {p0} ({p1})\n{p2}\n\nTreedt in werking na bevestiging. Dit verzoek verloopt over 10 minuten.",
   "已保存，请返回功能页面查看。": "Opgeslagen. Keer terug naar de functiepagina om deze te bekijken.",

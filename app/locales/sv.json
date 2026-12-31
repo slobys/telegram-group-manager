@@ -1,4 +1,5 @@
 {
+  "🛡 统一智能防护": "🛡 Samlat smart skydd",
   "📝 关键词：{p0}\n当前匹配：{p1}\n\n包含：文字中出现即命中，遵循拆字匹配开关。\n整词：两侧不能紧邻字母、数字、下划线或汉字，适合英文短词；不进行中文分词。\n整句：整条文字与关键词相同才命中。\n均忽略大小写、全半角和零宽字符；整词、整句不使用拆字匹配。\n图片识别仍需满足OCR的置信度与至少4字限制。": "📝 Nyckelord: {p0}\nMatchläge: {p1}\n\nInnehåller: matchar var som helst i texten; följer obfuskeringsinställningen.\nHela ordet: kan inte röra bokstäver, siffror, understreck eller kinesiska tecken. Lämplig för korta engelska ord; ingen kinesisk ordsegmentering.\nExakt meddelande: hela meddelandet måste vara lika med nyckelordet.\nAlla lägen ignorerar skiftläge, teckenbredd och nollbreddstecken. Regler för hela ord och exakta budskap utökar inte förvirring.\nOCR kräver fortfarande konfidensgränsen och minst 4 tecken.",
   "🔎 操作预览\n群：{p0}（{p1}）\n{p2}\n\n确认后生效；十分钟内有效。": "🔎 Förhandsvisning\nGrupp: {p0} ({p1})\n{p2}\n\nTräder i kraft efter bekräftelse. Denna begäran upphör att gälla om 10 minuter.",
   "已保存，请返回功能页面查看。": "Sparad. Gå tillbaka till funktionssidan för att se den.",

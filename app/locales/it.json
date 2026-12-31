@@ -1,4 +1,5 @@
 {
+  "🛡 统一智能防护": "🛡 Protezione intelligente unificata",
   "📝 关键词：{p0}\n当前匹配：{p1}\n\n包含：文字中出现即命中，遵循拆字匹配开关。\n整词：两侧不能紧邻字母、数字、下划线或汉字，适合英文短词；不进行中文分词。\n整句：整条文字与关键词相同才命中。\n均忽略大小写、全半角和零宽字符；整词、整句不使用拆字匹配。\n图片识别仍需满足OCR的置信度与至少4字限制。": "📝 Parola chiave: {p0}\nModalità partita: {p1}\n\nContiene: corrisponde a qualsiasi punto del testo; segue l'impostazione dell'offuscamento.\nParola intera: non è possibile toccare lettere, cifre, trattini bassi o caratteri cinesi. Adatto per parole inglesi brevi; nessuna segmentazione delle parole cinesi.\nMessaggio esatto: il messaggio completo deve corrispondere alla parola chiave.\nTutte le modalità ignorano maiuscole e minuscole, larghezza dei caratteri e caratteri a larghezza zero. Le regole relative alla parola intera e al messaggio esatto non espandono l'offuscamento.\nL'OCR richiede ancora la soglia di confidenza e almeno 4 caratteri.",
   "🔎 操作预览\n群：{p0}（{p1}）\n{p2}\n\n确认后生效；十分钟内有效。": "🔎 Anteprima\nGruppo: {p0} ({p1})\n{p2}\n\nHa effetto dopo la conferma. Questa richiesta scade tra 10 minuti.",
   "已保存，请返回功能页面查看。": "Salvato. Torna alla pagina delle funzionalità per visualizzarla.",

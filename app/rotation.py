@@ -259,7 +259,7 @@ class RotationGuard:
             "UPDATE rotation_ads SET grade=1,ai_revision=? WHERE chat_id=? AND mid=?",
             (config["revision"], cid, mid),
         )
-        key = self._trigger(cid, mid, self.bot.store.settings(cid))
+        key = self._trigger(cid, mid, self.bot.ai.unified.settings(cid))
         if key:
             self.process(key)
 
@@ -319,7 +319,9 @@ class RotationGuard:
 
     @staticmethod
     def _timing(s, config):
-        if (config["enabled"] and config["ad_mode"] in ("enhanced", "full")
+        enhanced = (s["unified_mode"] in ("enhanced", "strict") if s.get("unified")
+                    else config["ad_mode"] in ("enhanced", "full"))
+        if (config["enabled"] and enhanced
                 and config["flexible_rotation"] and not config["observe_only"]):
             return {**s, "flexible": True}
         return s
@@ -352,7 +354,7 @@ class RotationGuard:
         if now < self.pause_until:
             self.pending.append((self.pause_until, key, attempt, deadline, followup))
             return
-        s = self.bot.store.settings(cid)
+        s = self.bot.ai.unified.settings(cid)
         if not s["anti_flood"] or s[self.prefix + "mode"] not in ("enforce", "mute") or s["observe_only"]:
             return
         rows = self._matches(key, s)
@@ -393,6 +395,14 @@ class RotationGuard:
                 if not deleted:
                     if row["mid"] == mid:
                         return
+                    continue
+                if s.get("unified"):
+                    eligible = (uid not in done and row["grade"] == 2 and
+                                (s[self.prefix + "scope"] == "all" or row["mid"] == mid))
+                    if eligible:
+                        done.add(uid)
+                    self.bot.ai.unified.after_delete(cid,row["mid"],uid,row["fingerprint"],row["topic"],
+                        self.prefix.rstrip("_"),punish=eligible,wave=f"{self.table}:{mid}")
                     continue
                 if punish and uid not in done and (s[self.prefix + "scope"] == "all" or row["mid"] == mid):
                     done.add(uid)
