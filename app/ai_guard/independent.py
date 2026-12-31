@@ -79,6 +79,12 @@ def same_intent(first, second):
             or any(first in family and second["category"] in family for family in families))
 
 
+def repeat_active(conf):
+    return (conf["ai_repeat_mute"] and conf["enabled"] and conf["semantic_enabled"]
+            and not conf["observe_only"] and conf["decision_mode"]!="conservative"
+            and (not unified.active(conf) or conf["unified_ladder"]))
+
+
 class Independent:
     """Shared decisions for real-time results, scheduled checks and manual catch-up."""
     def __init__(self, ai):
@@ -115,10 +121,11 @@ class Independent:
         self.bot.store.audit(item["cid"],item["mid"],item["uid"],"AI 广告识别","observed","ai",
                              rule_key=case["category"],match_kind=source)
         if not item.get("observing") and decision(conf,case) in ("direct","checking"):
-            self.consider(case,conf,thread=item["thread"],nickname_hint=item["nickname_hint"])
+            self.consider(case,conf,thread=item["thread"],nickname_hint=item["nickname_hint"],
+                          sent=item.get("repeat_sent"))
         return True
 
-    def consider(self, case, conf, *, protected=False, thread=0, nickname_hint=""):
+    def consider(self, case, conf, *, protected=False, thread=0, nickname_hint="", sent=None):
         cid, uid = case["chat_id"], case["user_id"]
         if bool(nickname_hint)!=(case["reason"]==rules.NICKNAME_CASE):
             return False
@@ -133,7 +140,7 @@ class Independent:
             action = "risk"
         self.repo.update_case(case["id"], status="needs_review", ai_check=action)
         if action in ("direct","memory"):
-            self.remove(case,conf,action)
+            self.remove(case,conf,action,sent=sent)
             return True
         if action != "checking":
             return False
@@ -146,15 +153,19 @@ class Independent:
         # Same provider and same descriptor, without the first result or a raw name.
         item = dict(cid=cid,mid=case["message_id"],uid=uid,version=case["version"],
                     text=case["text"],targets=[],fingerprint=case["fingerprint"],verify_id=case["id"],
-                    nickname_hint=nickname_hint,revision=conf["revision"],expires=time.monotonic()+180)
+                    nickname_hint=nickname_hint,repeat_sent=sent,revision=conf["revision"],expires=time.monotonic()+180)
         system=providers.prompt(providers.VERIFY_SYSTEM,nickname_hint)
         key = hashlib.sha256(json.dumps([system, profile.signature,cid,thread,
                                         item["revision"],item["version"],item["text"]]).encode()).hexdigest()
         return self.ai._queue_model(item,profile,key,verify=True)
 
-    def remove(self, case, conf, action, score=None):
+    def remove(self, case, conf, action, score=None, *, sent=None):
         previous = dict(delete_only=True, independent=True, revision=conf["revision"],
                         bot_owned=False,queued_at=int(time.time()))
+        # Only newly received posts carry an event timestamp. Historical rechecks,
+        # administrator actions and ad memory never become retroactive offences.
+        if sent and action in ("direct","verified") and repeat_active(conf):
+            previous["repeat_sent"]=sent
         self.repo.update_case(case["id"],stage="delete_wait",status="pending",ai_check=action,
                               check_score=score,previous=json.dumps(previous))
 
@@ -173,6 +184,6 @@ class Independent:
             return
         score=verdict["confidence"]
         if verdict["label"]=="ad" and score>=cutoffs(conf)[1] and same_intent(case["category"],verdict):
-            self.remove(case,conf,"verified",score)
+            self.remove(case,conf,"verified",score,sent=item.get("repeat_sent"))
         else:
             self.repo.update_case(case["id"],ai_check="disagree",check_score=score,status=unresolved)

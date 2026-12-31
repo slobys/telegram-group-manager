@@ -692,6 +692,9 @@ class Store:
         if name == "observe_only" and settings[name] != value and self.db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='unified_candidates'").fetchone():
             self.db.execute("DELETE FROM unified_candidates WHERE chat_id=?", (int(chat_id),))
+            if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_repeat_since'").fetchone():
+                self.db.execute("INSERT OR REPLACE INTO ai_repeat_since VALUES(?,0,?)",(int(chat_id),int(time.time())))
+                self.db.execute("UPDATE ai_cases SET ai_counted_at=0 WHERE chat_id=? AND ai_counted_at>0",(int(chat_id),))
         if settings[name] != value and name in (*SLOW_KEYS, "anti_flood", "observe_only"):
             self.db.execute("DELETE FROM slow_promotions WHERE chat_id=?", (int(chat_id),))
         if settings[name] != value and name in (*ROTATION_KEYS, "anti_flood", "observe_only"):

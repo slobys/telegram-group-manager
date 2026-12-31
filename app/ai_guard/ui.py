@@ -3,6 +3,7 @@
 New AI-specific copy is Chinese/English, with English fallback for other UI
 locales; existing 26-language menus continue through the original i18n layer.
 """
+import json
 import secrets
 import time
 from datetime import datetime
@@ -14,7 +15,7 @@ from .assistant import FEATURES, FAILURES
 from .dialogue import MODES, PRESETS, SETTINGS
 from .ollama import local as local_model, SECRET
 from .config import ROUTES
-from .store import MODERATION_MODES
+from .store import MODERATION_MODES, REPEAT_SETTINGS, REPEAT_CHOICES
 from . import independent, rules, sweeps, unified
 
 REVIEW_OPTIONS = {
@@ -99,6 +100,11 @@ class GuardUI:
             if not p or not p.route: return tr('未选快捷线路','No quick route')
             return (tr('默认 · ','Default · ') if p.name=='home' else '')+tr(*ROUTE_LABELS[p.route])
         choice=tr(*independent.MODES[conf["decision_mode"]])
+        repeat_label=tr("🔇 AI 累计禁言","🔇 Repeat ad mute")
+        repeat_state=tr("关闭","Off")
+        if conf["ai_repeat_mute"]:
+            repeat_state=tr("开启","On") if independent.repeat_active(conf) and not self.bot.store.settings(cid)["observe_only"] else tr("暂停","Paused")
+        repeat_button=b(repeat_label+" · "+repeat_state,route("view","repeat"))
         decision_button=b(tr("🧠 AI 独立判定 · ","🧠 AI decisions · ")+choice,route("view","decision"))
         if tab=='home':
             if not models:
@@ -146,8 +152,8 @@ class GuardUI:
                    [b(tr('👥 黑白名单','👥 Lists'),route('view','lists')),b(tr('🧪 测试本地规则','🧪 Test local rules'),route('edit','test'))]]
         elif tab=="decision":
             lines += [tr("🧠 AI 独立判定 · ","🧠 Independent AI decisions · ")+choice,
-                      tr("本地证据不足时，实时审核、定时和立即筛查共用此设置。只删对应消息，不禁言、不记违规。不会开启全量送审。",
-                         "Applies to live and scheduled or manual reviews without local evidence. Delete only. No strikes, mutes or full review."),
+                      tr("本地证据不足时，实时审核、定时和立即筛查共用此设置。默认只删对应消息。可单独开启累计禁言，不增加模型请求。",
+                         "Applies to live and scheduled or manual reviews without local evidence. Delete only by default. Optional repeat mute uses no extra model calls."),
                       tr("保守 · 需要本地证据\n智能增强 · 98% 直接删，95% 起二审\n严格 · 95% 直接删，90% 起二审",
                          "Conservative · requires local evidence\nEnhanced · 98% delete, 95% verify\nStrict · 95% delete, 90% verify")]
             if conf["decision_mode"]!="conservative":
@@ -174,9 +180,34 @@ class GuardUI:
             lines.append(tr(f"今日独立删除 {removed} · 二审请求 {checks}",f"Today · AI-only deletes {removed} · verification requests {checks}"))
             for key,labels in independent.MODES.items():
                 kb.append([b(("✅ " if key==conf["decision_mode"] else "")+tr(*labels),route("decision",key))])
+            kb.append([repeat_button])
             kb += [[b(tr("🕒 定时广告筛查","🕒 Scheduled review"), route("view","sweep")),
                     b(tr("📋 违规处理记录","📋 Cases"),route("view","cases"))],
                    [b(tr("⚙️ 模型与策略","⚙️ Models and policy"),route("view","config"))]]
+        elif tab=="repeat":
+            lines.append(repeat_label+" · "+repeat_state)
+            lines.append(self.repeat_summary(uid,conf))
+            lines.append(tr("同群同账号按消息发送时间累计。只算开启后 AI 独立判定且自动删除成功的新消息。实时、定时和立即筛查共用次数。",
+                            "Count distinct new posts per member and group by posting time. Live, scheduled and manual scans share successful AI-only deletions."))
+            lines.append(tr("仅删此条、历史补删和待复核不计。成功禁言或修改累计设置后重新累计，不影响原禁言阶梯。只支持超级群。",
+                            "Manual deletions, older findings and pending reviews never count. Muting or changing these settings resets the count. Separate from the mute ladder. Supergroups only."))
+            if not independent.repeat_active({**conf,"ai_repeat_mute":True}) or self.bot.store.settings(cid)["observe_only"]:
+                lines.append(tr("⚠️ 需要 AI 总开关、语义识别、智能增强或严格、自动处罚，并关闭全局观察。统一防护设为仅删除时暂停。",
+                                "Requires AI, semantics, Enhanced or Strict, enforcement and global observation off. Unified delete-only pauses this feature."))
+            total=self.bot.store.stats(cid).get("guard_repeat_mutes",0)
+            lines.append(tr(f"今日累计禁言 {total} 次",f"Repeat mutes today · {total}"))
+            kb.append([b(tr("关闭累计禁言","Disable repeat mute") if conf["ai_repeat_mute"] else
+                         tr("开启累计禁言","Enable repeat mute"),route("repeat","toggle"))])
+            for key,options in REPEAT_CHOICES.items():
+                def label(n):
+                    if key=="ai_repeat_count": return tr(f"{n} 次",f"{n} posts")
+                    if key=="ai_repeat_hours": return tr(f"{n} 小时内",f"In {n}h")
+                    if n==10080: return tr("禁 7 天","Mute 7d")
+                    return tr(f"禁 {n} 分",f"Mute {n}m") if n<60 else tr(f"禁 {n//60} 小时",f"Mute {n//60}h")
+                buttons=[b(("✅ " if conf[key]==n else "")+label(n),route("repeat",key+"="+str(n))) for n in options]
+                width=2 if len(options)==4 else 3
+                kb.extend(buttons[i:i+width] for i in range(0,len(buttons),width))
+            kb += [[b(tr("📋 违规处理记录","📋 Cases"),route("view","cases"))],[decision_button]]
         elif tab=="sweep":
             minutes=conf["sweep_minutes"]
             count,capacity=conf["sweep_count"],conf["sweep_capacity"]
@@ -188,9 +219,11 @@ class GuardUI:
             lines += [tr("🕒 定时广告筛查","🕒 Scheduled ad review"),
                       tr("只补查初筛放过的文字和媒体说明。每批最多 8 条，仅发给本地 Ollama。待查内容保留在内存中，最长 7 小时。",
                          "Local Ollama rechecks passed text and captions in batches of up to 8. Pending excerpts stay in RAM for up to 7h."),
-                      tr("本地模板至少 95%，明确招揽至少 98%。仅模型命中按独立判定设置，只删不禁言。",
-                         "Local templates require 95%, explicit offers 98%. Model-only findings follow AI decisions. Never mute.")]
+                      tr("本地模板至少 95%，明确招揽至少 98%。模型独立判定的新消息可按设置累计禁言。",
+                         "Local templates require 95%, explicit offers 98%. New AI-only findings use the optional repeat mute policy.")]
             kb.append([decision_button])
+            if conf["ai_repeat_mute"]:
+                kb.append([repeat_button])
             if not local_model(profile):
                 lines.append(tr("请先在模型与策略选择本地 Ollama。","Select local Ollama first."))
             elif not ready and (minutes or not (conf["semantic_enabled"] and conf["enabled"] and conf["daily_tokens"])):
@@ -478,6 +511,7 @@ class GuardUI:
                                ('backfill_ok','同广告回删成功','Removed copies'),('local','本地广告','Local ad matches'),('memory','记忆命中','Memory matches'),
                                ('model','广告送审请求','Model ad requests'),('cached','复用模型缓存','Cached verdicts'),
                                ('independent_deleted','AI 独立删除','AI-only deletes'),
+                               ('repeat_mutes','AI 累计禁言','Repeat ad mutes'),
                                ('verify_requests','二审请求','Verification requests'),
                                ('verify_reused','二审复用','Verification reused'),
                                ('verify_failed','未完成二审的消息','Unverified posts'),
@@ -502,12 +536,41 @@ class GuardUI:
                 if matches:
                     kb.append([b(tr(f"🧹 批量补删 · 预览 {len(matches)} 条",f"🧹 Preview cleanup · {len(matches)}"),
                                  route("sweep","batch"))])
-                lines.append(tr("近 24 小时内可补删。仅删消息，不禁言。","Delete eligible posts from the last 24h without muting."))
+                lines.append(tr("近 24 小时的历史记录可手动补删，手动删除不计次。","Delete eligible posts from the last 24h without muting."))
             for case in ai.repo.cases(cid,10, sweeps_only=tab=='findings'):
                 check=case["ai_check"]
                 detail=tr(*independent.STATES[check]) if check in independent.STATES else ""
                 if case["check_score"] is not None:
                     detail+=f" {case['check_score']:.0%}"
+                previous=json.loads(case["previous"])
+                if previous.get("repeat_ids"):
+                    ids=" · ".join("#"+str(i) for i in previous["repeat_ids"])
+                    state=tr("已删除，未禁言","Deleted, no mute")
+                    if case["status"]=="corrected":
+                        state=tr("已纠正","Corrected")
+                    elif case["stage"]=="mute_wait":
+                        state=tr("已删除，等待重试禁言","Deleted, retrying mute") if case["attempts"] else tr("已删除，禁言排队中","Deleted, mute queued")
+                    elif case["status"]=="unmuted":
+                        state=tr("已解除禁言","Unmuted")
+                    elif case["status"]=="missing_permissions":
+                        state=tr("已删除，禁言权限不足","Deleted, missing permissions")
+                    elif case["status"] in ("needs_review","unmute_needs_review"):
+                        state=tr("已删除，禁言需核查","Deleted, check mute status")
+                    elif previous.get("repeat_muted"):
+                        state=tr("已禁言","Muted") if case["until_at"]>int(time.time()) else tr("禁言已到期","Mute expired")
+                    lines.append(f"#{case['id']} · "+repeat_label+" · "+state+f" · {case['confidence']:.0%}\n"
+                                 +tr("依据 ","Based on ")+ids+f"\nID {case['user_id']} · msg {case['message_id']}\n{case['text'][:90]}")
+                    controls=[]
+                    if previous.get("bot_owned") and case["until_at"]>int(time.time()):
+                        controls.append(b(tr("🔓 解除禁言","🔓 Unmute")+f" #{case['id']}",route("undo",case["id"])))
+                    if case["status"]!="corrected":
+                        controls.append(b(tr("误判正常","Mark normal")+f" #{case['id']}",route("normal",case["id"])))
+                    if controls:
+                        kb.append(controls)
+                    continue
+                if case["ai_counted_at"]:
+                    count=len(ai.repo.repeat_evidence(cid,case["user_id"],conf))
+                    lines.append(f"#{case['id']} · "+tr("当前累计 ","Current count ")+f"{count}/{conf['ai_repeat_count']}")
                 if case["reason"]==rules.NICKNAME_CASE:
                     state={"observed":tr("未执行","No action"),"pending":tr("已排队","Queued"),
                            "deleted":tr("已删除","Deleted"),"corrected":tr("已纠正","Corrected"),
@@ -605,6 +668,8 @@ class GuardUI:
             guide=DOC+"#定时广告筛查"
         if tab=="decision":
             guide=DOC+"#ai-独立判定"
+        if tab=="repeat":
+            guide=DOC+"#ai-累计禁言"
         if tab=="unified":
             guide=DOC.replace("ai-guard.html","unified.html")
         kb += [[{'text':tr('📖 功能说明与配置','📖 Guide and setup'),'url':guide}],
@@ -616,6 +681,12 @@ class GuardUI:
         text,kb=self.page(uid,cid,tab)
         kb.append([self.bot._button(self.text(uid,'⬅️ 返回设置','⬅️ Settings'),f'g:{cid}')])
         return self.bot._edit_or_send(uid,mid,text,kb)
+
+    def repeat_summary(self,uid,conf):
+        hours,count,minutes=(conf[k] for k in ("ai_repeat_hours","ai_repeat_count","ai_repeat_minutes"))
+        duration="7 天" if minutes==10080 else f"{minutes//60} 小时" if minutes%60==0 else f"{minutes} 分钟"
+        return self.text(uid,f"{hours} 小时内累计 {count} 条 → 禁言 {duration}",
+                            f"{count} posts in {hours}h → mute for {minutes} min")
 
     def preview(self,uid,cid,op,data,mid):
         nonce=secrets.token_hex(8)
@@ -631,13 +702,20 @@ class GuardUI:
                     'local_patterns':('本地正则规则','Local patterns')}
             lines=[]
             for key,value in data['changes'].items():
+                if key in REPEAT_SETTINGS:
+                    target={**self.bot.ai.repo.config(cid),**data["changes"]}
+                    lines.append(tr("AI 累计禁言 · 开启","Repeat mute · On") if target["ai_repeat_mute"] else tr("AI 累计禁言 · 关闭","Repeat mute · Off"))
+                    lines.append(self.repeat_summary(uid,target))
+                    lines.append(tr("本群重新累计，已生效的禁言不变。仅统计新消息的 AI 独立自动删帖，不追罚历史记录。",
+                                    "Starts a new count in this group. Existing mutes stay. Counts only new AI-only automatic deletions."))
+                    continue
                 if key=="decision_mode":
                     lines.append(tr("AI 独立判定 · ","AI decisions · ")+tr(*independent.MODES[value]))
                     if value=="conservative":
                         lines.append(tr("没有本地推广证据时仅复核。","No action without local evidence."))
                     else:
                         direct, check = independent.cutoffs({**self.bot.ai.repo.config(cid),"decision_mode":value})
-                        lines.append(tr(f"自动处罚时，本群模型独立判定达到 {direct:.0%} 只删不禁言。",f"In enforcement mode, delete only at {direct:.0%}."))
+                        lines.append(tr(f"自动处罚时，本群模型独立判定达到 {direct:.0%} 可直接删除，可选累计禁言。",f"In enforcement mode, auto-delete at {direct:.0%}."))
                         if check<direct:
                             lines.append(tr(f"{check:.0%} 起追加一次复核，两次均达标才删。",f"From {check:.0%} a second review must agree."))
                     lines.append(tr("适用于实时、定时和立即筛查。不会开启处罚或补删开关。","Live, scheduled and manual checks. Does not enable enforcement or cleanup."))
@@ -709,8 +787,8 @@ class GuardUI:
                 else:
                     lines.append(tr("关闭后清空待查内容，同时停用高置信补删。","Disabling clears pending messages and disables cleanup."))
             if data["changes"].get("sweep_cleanup"):
-                lines.append(tr("仅在自动处罚模式补删。按 AI 独立判定和本地证据处理。立即筛查还会重新检查近 24 小时疑点。二审会使用额度，只删不禁言。",
-                                "Enforcement only. Applies AI decisions and local checks. Review now rechecks the last 24h. Verification uses tokens. No mutes."))
+                lines.append(tr("仅在自动处罚模式补删。按 AI 独立判定和本地证据处理。立即筛查还会重新检查近 24 小时疑点。二审会使用额度。新消息按累计禁言设置执行，历史补删不计次。",
+                                "Enforcement only. Applies AI decisions and local checks. Review now rechecks the last 24h. Verification uses tokens. Only new posts may count toward repeat mutes."))
             if data["changes"].get("profile") and self.bot.ai.repo.config(cid)["sweep_minutes"]:
                 lines.append(tr("更换模型配置会关闭定时广告筛查并清空待查内容。","Changing profile disables scheduled review and clears its buffer."))
             if data['changes'].get('digest'):
@@ -761,6 +839,7 @@ class GuardUI:
         if set(data.get("changes",{})) & unified.KEYS: back="unified"
         if set(data.get("changes",{})) & SWEEP_LABELS.keys(): back="sweep"
         if "decision_mode" in data.get("changes",{}): back="decision"
+        if set(data.get("changes",{})) & REPEAT_SETTINGS: back="repeat"
         if op in ("sweep_case","sweep_batch"):
             text=tr("🔎 本次操作预览，10 分钟内有效。","🔎 One-time action. Confirm within 10 minutes.")+"\n"+description
             back="findings"
@@ -780,14 +859,18 @@ class GuardUI:
                     raise ValueError('stale_confirmation')
                 result=self.bot.ai.control(uid,cid,draft['op'],draft['data'],request_id=draft['nonce'])
                 queued=result["data"]["queued"] if draft["op"]=="sweep_batch" else 0
-                self.bot.answer(qid,self.text(uid,f"已提交 {queued} 条处理，请刷新查看结果",f"{queued} submitted. Refresh for results.")
-                                if queued else self.text(uid,'已保存','Saved'))
+                if draft["op"]=="feedback" and result["data"].get("unmute_error"):
+                    self.bot.answer(qid,self.text(uid,"已纠正，解除禁言未确认，请核查成员状态。","Corrected. Check the member's mute status."),alert=True)
+                else:
+                    self.bot.answer(qid,self.text(uid,f"已提交 {queued} 条处理，请刷新查看结果",f"{queued} submitted. Refresh for results.")
+                                    if queued else self.text(uid,'已保存','Saved'))
                 tab='home'
                 changed=draft['data'].get('changes',{})
                 if (draft['op']=='set_rules' or set(changed) & {*FEATURES,'digest_hour','watch','rich_replies'}
                         or 'profile' in changed and local_model(self.bot.ai.config.profiles.get(changed['profile']))):
                     tab='assistant' if self.bot.access.models(cid) else 'home'
                 if "decision_mode" in changed: tab="decision"
+                if set(changed) & REPEAT_SETTINGS: tab="repeat"
                 if set(changed) & REVIEW_KEYS: tab='adpolicy'
                 if set(changed) & SWEEP_LABELS.keys(): tab="sweep"
                 if draft["op"] in ("sweep_case","sweep_batch"): tab="findings"
@@ -799,6 +882,20 @@ class GuardUI:
             conf=self.bot.ai.repo.config(cid)
             if (action in ('run','format','dialog') or arg in ('assistant','routes','watch','rules','digest_hour','dialogue','dialogue_help',*FEATURES)) and not self.bot.access.models(cid):
                 raise ValueError('model_access_denied')
+            if action=="repeat" or (action=="view" and arg=="repeat"):
+                if not self.bot.access.models(cid): raise ValueError("model_access_denied")
+                if action=="repeat":
+                    if arg=="toggle":
+                        key,value="ai_repeat_mute",not conf["ai_repeat_mute"]
+                    else:
+                        key,_,number=arg.partition("=")
+                        if key not in REPEAT_CHOICES or number not in {str(n) for n in REPEAT_CHOICES[key]}:
+                            raise ValueError("invalid_policy")
+                        value=int(number)
+                    if conf[key]==value:
+                        return self.bot.answer(qid,self.text(uid,"已选用此设置","Already selected"))
+                    self.bot.answer(qid)
+                    return self.preview(uid,cid,"configure",{"changes":{key:value},"revision":conf["revision"]},mid)
             if action=="decision" or (action=="view" and arg=="decision"):
                 if not self.bot.access.models(cid): raise ValueError("model_access_denied")
                 if action=="decision":
@@ -902,7 +999,7 @@ class GuardUI:
                 else: raise ValueError('invalid_action')
                 return self.bot.answer(qid,self.text(uid,'已排队，结果将私聊发送。','Queued. Results will arrive privately.'))
             if action=='view':
-                if arg not in ('home','decision','sweep','findings','unified','adpolicy','config','usage','cases','memory','lists','assistant','routes','rules','dialogue','dialogue_help'): raise ValueError('invalid_page')
+                if arg not in ('home','decision','repeat','sweep','findings','unified','adpolicy','config','usage','cases','memory','lists','assistant','routes','rules','dialogue','dialogue_help'): raise ValueError('invalid_page')
                 self.bot.answer(qid); return self.show(uid,cid,arg,mid)
             if action=='edit':
                 hints={'rules':('发送新群规。每行一条，最多30条，每条400字以内，合计最多1500字。','Send one rule per line. Up to 30 lines, 400 characters each, 1500 total.'),

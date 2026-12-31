@@ -11,6 +11,7 @@ from ..moderation import compact
 from ..promotion import detect as promotion_detect
 from ..variants import simplify
 from . import independent, ollama, providers, rules, unified
+from .store import REPEAT_SETTINGS
 
 INTERVALS = (0, 30, 60, 120, 180, 360)
 COUNTS = (0, 20, 40, 80, 120, 160)
@@ -144,11 +145,14 @@ class Sweeps:
             return
         changed = {k for k in before if before[k] != after[k]} - {"revision"}
         if (group["revision"] != before["revision"] or not self.available(cid, after)
-                or changed - LIMITS.keys() - {"decision_mode","sweep_cleanup"}):
+                or changed - LIMITS.keys() - REPEAT_SETTINGS - {"decision_mode","sweep_cleanup"}):
             self.forget(cid)
             return
         # Changes to timing or decision policy must not discard unscreened messages.
         # An in-flight request under the old policy cannot authorize a new action.
+        if changed & (REPEAT_SETTINGS | {"decision_mode"}):
+            for row in group["rows"].values():
+                row.pop("repeat_sent",None)
         if changed & {"decision_mode","sweep_cleanup"}:
             group["results"].clear()
         group.update(revision=after["revision"], count=after["sweep_count"])
@@ -216,7 +220,7 @@ class Sweeps:
                      or bool(item["targets"] and "contact" not in item.get("sweep_signals", ())))
         nickname=item.get("nickname_hint","")
         rows[mid] = dict(cid=cid, mid=mid, uid=uid, thread=item["thread"], version=item["version"],
-                         protected=protected,
+                         protected=protected, repeat_sent=item.get("repeat_sent") if conf["sweep_cleanup"] else None,
                          fingerprint=item["fingerprint"], text=text, targets=[], received=item["received"],
                          nickname_hint=nickname,hint="" if nickname else hint(message,original),cleanup=cleanup,stamp=now)
         if len(rows) > min(CAPACITY, conf["sweep_capacity"]):
@@ -545,7 +549,8 @@ class Sweeps:
                         or self.confirmed_template(case, conf)):
                     self.remove(case,conf)
                 else:
-                    self.ai.independent.consider(case,conf,protected=row["protected"],thread=row["thread"])
+                    self.ai.independent.consider(case,conf,protected=row["protected"],thread=row["thread"],
+                                                 sent=row.get("repeat_sent"))
         count = group["checked"] - checked
         if count:
             self.bot.store.stat(cid, "sweep_checked", count)

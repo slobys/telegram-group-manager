@@ -13,7 +13,7 @@ from .. import ad_copy, posters, video_ads
 from ..flood_penalty import COPY_RULES
 from ..i18n import msg as _ui
 from .config import AIConfig
-from .store import Repository
+from .store import Repository, REPEAT_SETTINGS
 from .assistant import Assistant, FEATURES
 from . import dialogue, ollama
 from . import rules, providers, images, sweeps, unified, independent
@@ -131,6 +131,10 @@ class Controller:
             return
         item['revision']=config['revision']; item['expires']=time.monotonic()+120
         timestamp=message.get('edit_date') or message.get('date')
+        if independent.repeat_active(config) and not item["observing"]:
+            sent = message.get("date",item["received"])
+            if type(sent) is int and sent > 0:
+                item["repeat_sent"]=min(sent,item["received"])
         if type(timestamp) is int and int(time.time())-timestamp>600:
             return self._unavailable(item,'message_too_old')
         if self.repo.has(cid,'normal_fingerprint',item['fingerprint']):
@@ -694,7 +698,8 @@ class Controller:
                         or sweeps.hint(message,item.get("local_text") or item["text"])
                         or item.get("unsafe_media") or item.get("low_ocr") or item.get("sensitive_qr")
                         or item.get("has_contact") and "contact" not in gate["signals"])
-                self.independent.consider(case,config,protected=risk,thread=item["thread"])
+                self.independent.consider(case,config,protected=risk,thread=item["thread"],
+                                          sent=item.get("repeat_sent"))
             return
         if verdict['confidence']>=config['threshold']:
             self._sanction(item,config,case)
@@ -749,13 +754,13 @@ class Controller:
         window=self.unified.settings(item['cid'])['repeat_window']
         # A delayed delivery or edit can arrive long after the burst window.
         # Never count it as a new offence during our own still-confirmed mute.
-        if (unified.active(config) and person.get("status")=="restricted"
-                and person.get("can_send_messages") is False):
+        if person.get("status")=="restricted" and person.get("can_send_messages") is False:
             until=int(person.get("until_date") or 0)
             if (not until or until>int(time.time())) and self.repo.db.execute(
-                    "SELECT 1 FROM ai_cases WHERE chat_id=? AND user_id=? AND strike>0 "
-                    "AND status='muted' AND until_at=? AND json_extract(previous,'$.bot_owned')=1 LIMIT 1",
-                    (item['cid'],item['uid'],until)).fetchone():
+                    "SELECT 1 FROM ai_cases WHERE chat_id=? AND user_id=? AND "
+                    "((? AND strike>0 AND status='muted') OR json_extract(previous,'$.repeat_muted')=1) "
+                    "AND until_at=? AND json_extract(previous,'$.bot_owned')=1 LIMIT 1",
+                    (item['cid'],item['uid'],unified.active(config),until)).fetchone():
                 return True
         rows=self.repo.db.execute(
             "SELECT previous,stage,until_at,fingerprint FROM ai_cases WHERE chat_id=? AND user_id=? "
@@ -778,6 +783,30 @@ class Controller:
                     and int(person.get('until_date') or 0)==prior['until_at']):
                 return True
         return False
+
+    def _count_repeat(self,case,previous,config,person):
+        """Only after a successful deletion, on the same poller as normal sanctions."""
+        cid,uid=case["chat_id"],case["user_id"]
+        sent=previous["repeat_sent"]
+        now=int(time.time())
+        if (not independent.repeat_active(config) or person.get("status")!="member"
+                or not 0 <= now-sent <= config["ai_repeat_hours"]*3600
+                or sent < self.repo.repeat_since(cid,uid)):
+            return
+        # Leave other pending restrictions alone, including Telegram rate-limit retries.
+        if self.repo.db.execute(
+                "SELECT 1 FROM ai_cases WHERE chat_id=? AND user_id=? AND "
+                "(stage IN ('mute_wait','muting') OR (stage='delete_wait' AND strike>0)) LIMIT 1",
+                (cid,uid)).fetchone():
+            return
+        self.repo.update_case(case["id"],ai_counted_at=sent)
+        evidence=self.repo.repeat_evidence(cid,uid,config)
+        if len(evidence)<config["ai_repeat_count"] or case["id"] not in evidence:
+            return
+        # Pin exactly the qualifying IDs. Do not reserve an ordinal on the regular ladder.
+        previous.update(repeat_ids=evidence,delete_only=False,member={"status":"member"},queued_at=now)
+        self.repo.update_case(case["id"],stage="mute_wait",until_at=now+config["ai_repeat_minutes"]*60,
+                              previous=json.dumps(previous))
 
     def _retry(self,case,stage,exc):
         attempts=case['attempts']+1
@@ -815,8 +844,17 @@ class Controller:
                 or int(time.time())-previous.get("queued_at",case["created_at"])>600):
             self.repo.update_case(case_id,stage='none',strike=0,status='cancelled' if case['status']!='corrected' else 'corrected'); return
         stage=case['stage']
+        repeat=previous.get("repeat_ids")
+        if repeat and (not independent.repeat_active(config)
+                       or set(repeat)!=set(self.repo.repeat_evidence(cid,uid,config))):
+            self.repo.update_case(case_id,stage="none",status="deleted")
+            return
         try:
             person=checked if checked is not None else self._member(cid,uid)
+            if repeat and (not person or person.get("status")!="member" or not self.bot.is_supergroup(cid)):
+                self.repo.update_case(case_id,stage="none",status="existing_restriction" if person else "admin_or_left")
+                self.repo.reset_repeat(cid,uid,after_mute=True)
+                return
             if checked is None and (not person or not self.bot.bot_can(cid,'can_delete_messages') or (
                     not previous.get("delete_only") and not self.bot.bot_can(cid,'can_restrict_members'))):
                 self.repo.update_case(case_id,stage='none',strike=0,status='missing_permissions'); return
@@ -843,13 +881,16 @@ class Controller:
                     elif case['source']!='sweep' and not previous.get('independent'):
                         self.unified.backfill(case,config)
                     self.unified.discard(cid,case['message_id'])
-                if delete_only: return
+                if delete_only:
+                    if previous.get("repeat_sent"):
+                        self._count_repeat(case,previous,config,person)
+                    return
                 stage='mute_wait'; case=self.repo.case(cid,case_id)
                 person=self._member(cid,uid)  # Recheck after deletion and before muting.
                 if not person:
                     self.repo.update_case(case_id,stage='none',strike=0,status='admin_or_left'); return
             if stage=='mute_wait':
-                if case['attempts'] and self._ladder(cid,uid,config)[0]!=case['strike']:
+                if not repeat and case['attempts'] and self._ladder(cid,uid,config)[0]!=case['strike']:
                     self.repo.update_case(case_id,stage='none',status='needs_review',strike=0); return
                 if case['until_at'] and case['until_at']<=int(time.time())+30:
                     self.repo.update_case(case_id,stage='none',strike=0,status='mute_expired'); return
@@ -862,7 +903,13 @@ class Controller:
                                           use_independent_chat_permissions=True,until_date=case['until_at'])
                 if result is not True: raise TelegramAPIError('restrictChatMember','request_not_confirmed')
                 previous['bot_owned']=True
-                self.repo.update_case(case_id,stage='none',status='muted',previous=json.dumps(previous))
+                if repeat:
+                    previous["repeat_muted"]=True
+                    self.bot.store.stat(cid,"guard_repeat_mutes")
+                with self.repo.transaction():
+                    self.repo.update_case(case_id,stage='none',status='muted',previous=json.dumps(previous))
+                    if config["ai_repeat_mute"]:
+                        self.repo.reset_repeat(cid,uid,after_mute=True)
                 self.bot.store.stat(cid,'actions')
                 self.bot.store.stat(cid,'ai_mutes')
         except TelegramAPIError as exc:
@@ -896,6 +943,8 @@ class Controller:
             self.repo.update_case(case_id,stage='none',status='corrected' if case['status']=='corrected' else 'unmute_needs_review')
             raise ValueError('unmute_needs_review') from None
         previous['bot_owned']=False
+        if previous.get("repeat_muted"):
+            self.repo.reset_repeat(cid,case["user_id"],after_mute=True)
         self.repo.update_case(case_id,stage='none',status='corrected' if case['status']=='corrected' else 'unmuted',previous=json.dumps(previous))
         return self.repo.case(cid,case_id)
 
@@ -917,7 +966,7 @@ class Controller:
         elif op=='configure':
             changes=data.get('changes',{})
             if not isinstance(changes,dict) or type(data.get('revision')) is not int: raise ValueError('revision_required')
-            if not self.bot.access.models(cid) and (set(changes) & {'decision_mode','ad_mode','review_score','risk_enabled','second_review','profile','daily_tokens','watch','digest_hour','rich_replies',*dialogue.SETTINGS} or changes.get('semantic_enabled') is True):
+            if not self.bot.access.models(cid) and (set(changes) & {*REPEAT_SETTINGS,'decision_mode','ad_mode','review_score','risk_enabled','second_review','profile','daily_tokens','watch','digest_hour','rich_replies',*dialogue.SETTINGS} or changes.get('semantic_enabled') is True):
                 raise ValueError('model_access_denied')
             if changes.get('profile') and changes['profile'] not in self.config.profiles: raise ValueError('unknown_model_profile')
             current=self.repo.config(cid)
@@ -951,6 +1000,8 @@ class Controller:
                 unified.active(effective) and not effective["observe_only"] and
                 (not unified.active(current) or changes.get("unified_ladder") is True))
             restrict = not unified.active(effective) or effective["unified_ladder"]
+            if changes.get("ai_repeat_mute") is True:
+                check_action=restrict=True
             if check_action and (not self.bot.bot_can(cid,'can_delete_messages') or
                     restrict and (not self.bot.is_supergroup(cid) or not self.bot.bot_can(cid,'can_restrict_members'))):
                 raise ValueError('missing_permissions')
@@ -1020,9 +1071,26 @@ class Controller:
             case=self.repo.case(cid,int(data['case_id']))
             if not case or data.get('version',case['version'])!=case['version']: raise ValueError('stale_case')
             result=self.repo.feedback(cid,int(data['case_id']),actor,data['label'])
-            if data['label']=='normal' and json.loads(result['previous']).get('bot_owned'):
-                try: result=self.unmute(cid,result['id'])
-                except ValueError as exc: result={**result,'unmute_error':str(exc)}
+            if data["label"]=="normal":
+                owner_id=result["id"] if json.loads(result["previous"]).get("bot_owned") else None
+                if not owner_id:
+                    # Correcting an earlier contributing post also invalidates the mute.
+                    owner=self.repo.db.execute(
+                        "SELECT c.id FROM ai_cases c WHERE c.chat_id=? AND c.user_id=? AND c.until_at>? "
+                        "AND json_extract(c.previous,'$.bot_owned')=1 AND EXISTS "
+                        "(SELECT 1 FROM json_each(c.previous,'$.repeat_ids') WHERE value=?) "
+                        "ORDER BY c.until_at DESC LIMIT 1",(cid,result["user_id"],int(time.time()),result["id"])).fetchone()
+                    if owner:
+                        owner_id=owner[0]
+                if owner_id:
+                    try:
+                        restored=self.unmute(cid,owner_id)
+                        if owner_id==result["id"]:
+                            result=restored
+                        else:
+                            result["unmuted_case"]=owner_id
+                    except (ValueError,TelegramAPIError) as exc:
+                        result={**result,"unmute_error":str(exc) if isinstance(exc,ValueError) else "unmute_needs_review"}
         elif op=='unmute':
             case_id=data.get('case_id')
             if case_id is None:

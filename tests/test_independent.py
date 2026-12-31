@@ -589,6 +589,273 @@ class Decisions(AIGuardFixture):
         self.assertFalse(self.calls or self.verifications or self.post.called)
         self.assertEqual(self.sweep.status(CID)[0],0)
 
+    def test_repeat_menu_requires_confirmation_and_preserves_defaults(self):
+        self.click("view:decision")
+        self.assertIn("AI 累计禁言 · 关闭",str(self.actions("editMessageText")[-1]))
+        self.click("view:repeat")
+        self.assertIn("24 小时内累计 3 条",self.actions("editMessageText")[-1]["text"])
+        for key,n in (("ai_repeat_count",2),("ai_repeat_hours",6),("ai_repeat_minutes",60)):
+            self.click(f"repeat:{key}={n}")
+            self.assertNotEqual(self.repo.config(CID)[key],n)
+            self.confirm()
+            self.assertEqual(self.repo.config(CID)[key],n)
+        self.click("repeat:toggle")
+        self.assertFalse(self.repo.config(CID)["ai_repeat_mute"])
+        self.assertIn("6 小时内累计 2 条 → 禁言 1 小时",self.actions("editMessageText")[-1]["text"])
+        self.confirm()
+        page=self.actions("editMessageText")[-1]
+        self.assertIn("AI 累计禁言 · 开启",page["text"])
+        self.assertIn("#ai-累计禁言",str(page["reply_markup"]))
+        self.assertFalse(self.repo.config(-1002)["ai_repeat_mute"])
+        self.assertIn("AI 累计禁言",render(self.store.db,CID,self.store.tz))
+        for k,v in (("ai_repeat_count",True),("ai_repeat_count",1),("ai_repeat_hours",0),
+                    ("ai_repeat_minutes",0),("ai_repeat_minutes",True),("ai_repeat_mute",1)):
+            with self.assertRaises(ValueError):
+                self.changes(**{k:v})
+        self.click("repeat:toggle")
+        self.confirm()
+        self.assertFalse(self.repo.config(CID)["ai_repeat_mute"])
+
+    def test_repeat_three_live_distinct_posts_one_mute_no_ladder_or_extra_inference(self):
+        self.changes(ai_repeat_mute=True)
+        for i in (1,2):
+            self.group(NEW,mid=i)
+            self.group(NEW,mid=i)
+            self.flush()
+        self.assertFalse(self.actions("restrictChatMember"))
+        self.assertEqual(len(self.calls),1)
+        self.assertIn("当前累计 2/3",self.bot.ai_ui.page(1,CID,"cases")[0])
+        self.group(OTHER,mid=3)
+        self.flush()
+        self.group(NEW,mid=4)
+        self.flush()
+        mute,=self.actions("restrictChatMember")
+        self.assertAlmostEqual(mute["until_date"],int(time.time())+86400,delta=4)
+        self.assertEqual((mute["chat_id"],mute["user_id"]),(CID,2))
+        self.assertEqual(len(self.actions("deleteMessage")),4)
+        self.assertEqual(self.ai._ladder(CID,2,self.repo.config(CID))[0],1)
+        self.assertFalse(self.repo.repeat_evidence(CID,2,self.repo.config(CID)))
+        self.assertEqual(self.repo.usage(CID)["repeat_mutes"],1)
+        self.assertEqual(self.repo.usage(CID)["accounts"],1)
+        self.assertEqual(len(self.calls),2)
+        case=next(c for c in self.repo.cases(CID) if c["status"]=="muted")
+        self.assertFalse(case["strike"])
+        page,buttons=self.bot.ai_ui.page(1,CID,"cases")
+        self.assertIn("已禁言",page)
+        self.assertIn("解除禁言",str(buttons))
+        self.click(f"undo:{case['id']}")
+        self.confirm()
+        self.assertTrue(self.api.members[2]["can_send_messages"])
+
+    def test_repeat_mix_scheduled_manual_and_realtime_does_not_count_old_hits(self):
+        self.scheduled(ai_repeat_mute=True,ai_repeat_count=2,ai_repeat_minutes=30)
+        self.previous_finding(NEW,55,99)
+        self.group(NEW,mid=1,uid=155)
+        self.hits=[dict(index=0,score=95,kind="sales")]
+        self.click("sweep:now")
+        self.click("sweep:now")
+        self.flush()
+        self.assertEqual(len(self.actions("deleteMessage")),2)
+        self.assertFalse(self.actions("restrictChatMember"))
+        self.assertEqual(len(self.repo.repeat_evidence(CID,155,self.repo.config(CID))),1)
+        self.group(OTHER,mid=2,uid=155)
+        self.hits=[dict(index=0,score=99,kind="sales")]
+        # Advance both the group deadline and the scheduler's global 5s tick.
+        self.sweep.groups[CID]["next"]=self.sweep.next_tick=0
+        self.flush()
+        mute,=self.actions("restrictChatMember")
+        self.assertAlmostEqual(mute["until_date"],int(time.time())+1800,delta=4)
+        self.assertEqual(mute["user_id"],155)
+        self.assertIn("解除禁言",str(self.bot.ai_ui.page(1,CID,"findings")))
+        self.assertEqual(len(self.verifications),1)
+        self.assertEqual(len(self.batches),2)
+        self.assertEqual(len(self.actions("deleteMessage")),3)
+
+    def test_repeat_cross_source_counter_and_isolation(self):
+        self.scheduled(ai_repeat_mute=True,ai_repeat_count=2)
+        self.repo.configure(-1002,dict(observe_only=False,ai_repeat_mute=True,ai_repeat_count=2,ad_mode="full"))
+        self.group(NEW,mid=1,uid=10)
+        self.group(NEW,mid=2,uid=11)
+        self.group(NEW,mid=1,uid=10,cid=-1002)
+        self.hits=[dict(index=0,score=99,kind="sales")]
+        self.click("sweep:now")
+        self.flush()
+        self.assertFalse(self.actions("restrictChatMember"))
+        self.first=.99
+        self.availability(3,10)
+        self.flush()
+        mute,=self.actions("restrictChatMember")
+        self.assertEqual((mute["user_id"],mute["chat_id"]),(10,CID))
+        self.assertEqual(len(self.repo.repeat_evidence(-1002,10,self.repo.config(-1002))),1)
+        self.assertEqual(len(self.repo.repeat_evidence(CID,11,self.repo.config(CID))),1)
+
+    def test_repeat_expiry_white_correction_and_restart(self):
+        from app.ai_guard.store import Repository
+        self.changes(ai_repeat_mute=True,ai_repeat_count=2,ai_repeat_hours=1)
+        self.group(NEW)
+        self.flush()
+        restarted=Repository(self.store)
+        self.assertEqual(len(restarted.repeat_evidence(CID,2,restarted.config(CID))),1)
+        self.repo.db.execute("UPDATE ai_cases SET ai_counted_at=ai_counted_at-3601")
+        self.group(OTHER,mid=2)
+        self.flush()
+        self.repo.list_change(CID,"user_white",2,1)
+        self.repo.list_change(CID,"user_white",2,1,True)
+        self.group(NEW,mid=3)
+        self.flush()
+        self.ai.control(1,CID,"feedback",{"case_id":self.repo.cases(CID)[0]["id"],"label":"normal"})
+        self.group(OTHER,mid=4)
+        self.flush()
+        self.changes(ai_repeat_mute=False)
+        self.changes(ai_repeat_mute=True)
+        self.group(OTHER,mid=5)
+        self.flush()
+        self.assertEqual(len(self.repo.repeat_evidence(CID,2,self.repo.config(CID))),1)
+        self.assertFalse(self.actions("restrictChatMember"))
+
+    def test_repeat_correct_contributor_releases_only_owned_mute(self):
+        self.changes(ai_repeat_mute=True,ai_repeat_count=2)
+        for uid in (2,3):
+            self.group(NEW+str(uid),mid=uid,uid=uid)
+            self.flush()
+            self.group(OTHER+str(uid),mid=uid+2,uid=uid)
+            self.flush()
+            case=next(c for c in self.repo.cases(CID) if c["message_id"]==uid)
+            if uid==3:
+                self.api.members[uid]["until_date"]+=120
+            res=self.ai.control(1,CID,"feedback",{"case_id":case["id"],"label":"normal"})["data"]
+            if uid==2:
+                self.assertTrue(res["unmuted_case"])
+                self.assertTrue(self.api.members[uid]["can_send_messages"])
+            else:
+                self.assertEqual(res["unmute_error"],"restriction_changed_or_not_owned")
+                self.assertFalse(self.api.members[uid]["can_send_messages"])
+
+    def test_repeat_retry_respects_correction_and_authority(self):
+        self.changes(ai_repeat_mute=True,ai_repeat_count=2)
+        for i in range(4):
+            uid=10+i
+            self.group(NEW+str(i),mid=uid,uid=uid)
+            self.flush()
+            first=self.repo.cases(CID)[0]
+            self.api.failures["restrictChatMember"]=[TelegramAPIError("restrictChatMember","slow",error_code=429,retry_after=3)]
+            self.group(OTHER,mid=uid+10,uid=uid)
+            self.drain()
+            self.ai.tick()
+            case=self.repo.cases(CID)[0]
+            self.assertEqual(case["status"],"retrying")
+            if i==0: self.ai.control(1,CID,"feedback",{"case_id":first["id"],"label":"normal"})
+            if i==1: self.api.members[uid]={"status":"administrator"}
+            if i==2: self.api.members[uid]={"status":"restricted","can_send_messages":False,"until_date":0}
+            self.repo.update_case(case["id"],next_at=0)
+            self.flush()
+        mute,=self.actions("restrictChatMember")
+        self.assertEqual(mute["user_id"],13)
+        self.assertEqual(len(self.actions("deleteMessage")),8)
+
+    def test_repeat_pending_retry_respects_policy_and_observation(self):
+        self.changes(ai_repeat_mute=True,ai_repeat_count=2)
+        for i in (0,1):
+            self.group(NEW,mid=1+i*2)
+            self.flush()
+            self.api.failures["restrictChatMember"]=[TelegramAPIError("restrictChatMember","slow",error_code=429,retry_after=3)]
+            self.group(OTHER,mid=2+i*2)
+            self.drain()
+            self.ai.tick()
+            case=self.repo.cases(CID)[0]
+            self.assertEqual(case["stage"],"mute_wait")
+            if i:
+                self.changes(ai_repeat_mute=False)
+            else:
+                self.store.set(CID,"observe_only",True)
+                self.store.set(CID,"observe_only",False)
+            self.repo.update_case(case["id"],next_at=0)
+            self.flush()
+            self.assertFalse(self.repo.repeat_evidence(CID,2,self.repo.config(CID)))
+        self.removed(1,2,3,4)
+
+    def test_repeat_sweep_backlog_and_rapid_burst(self):
+        # Isolate the scheduled batch from the separate rapid-message limiter.
+        self.store.set(CID,"anti_flood",False)
+        self.scheduled(ai_repeat_mute=True,ai_repeat_count=3,unified_windows=False)
+        for i in (1,2):
+            self.group(NEW,mid=i)
+        self.configure(ai_repeat_count=2)
+        self.assertEqual(self.sweep.status(CID)[0],2)
+        self.hits=[dict(index=0,score=99,kind="sales")]
+        self.click("sweep:now")
+        self.flush()
+        self.removed(1,2)
+        self.assertFalse(self.repo.repeat_evidence(CID,2,self.repo.config(CID)))
+        for i in range(3,9):
+            self.group(OTHER,mid=i)
+        self.click("sweep:now")
+        self.flush()
+        self.assertEqual(len(self.actions("restrictChatMember")),1)
+        self.assertEqual(len(self.actions("deleteMessage")),8)
+        self.assertFalse(self.repo.repeat_evidence(CID,2,self.repo.config(CID)))
+
+    def test_repeat_active_mute_is_not_extended_by_regular_ladder(self):
+        from tests.test_ai_guard import LOCAL
+        self.changes(ai_repeat_mute=True,ai_repeat_count=2,ai_repeat_minutes=30)
+        self.group(NEW)
+        self.flush()
+        self.group(OTHER,mid=2)
+        self.flush()
+        self.group(LOCAL,mid=3)
+        self.flush()
+        self.assertEqual(len(self.actions("deleteMessage")),3)
+        self.assertEqual(len(self.actions("restrictChatMember")),1)
+        self.assertTrue(all(not c["strike"] for c in self.repo.cases(CID)))
+
+    def test_repeat_unmute_never_revives_pre_mute_or_pre_policy_posts(self):
+        self.changes(ai_repeat_mute=True,ai_repeat_count=2)
+        start=int(time.time())
+        for i in (1,2):
+            self.group(NEW,mid=i,date=start-30)
+            self.flush()
+        self.assertFalse(self.actions("restrictChatMember"))
+        for i in (3,4):
+            self.group(NEW,mid=i,date=start)
+            self.flush()
+        self.ai.control(1,CID,"unmute",{"case_id":self.repo.cases(CID)[0]["id"]})
+        self.api.members[2]={"status":"member"}
+        for i in (5,6):
+            self.group(NEW,mid=i,date=start-1)
+            self.flush()
+        self.assertEqual(len(self.actions("restrictChatMember")),2)  # mute, lift
+        self.assertEqual(len(self.actions("deleteMessage")),6)
+        self.assertFalse(self.repo.repeat_evidence(CID,2,self.repo.config(CID)))
+        with patch("time.time",return_value=start+100):
+            for i in (7,8):
+                self.group(OTHER,mid=i,date=start+95)
+                self.flush()
+        self.assertEqual(len(self.actions("restrictChatMember")),3)
+
+    def test_repeat_failed_deletion_missing_permissions_and_unified_delete_only(self):
+        self.changes(ai_repeat_mute=True,ai_repeat_count=2)
+        self.api.failures["deleteMessage"]=[TelegramAPIError("deleteMessage","gone",error_code=400)]
+        self.group(NEW)
+        self.flush()
+        self.group(OTHER,mid=2)
+        self.flush()
+        self.assertEqual(len(self.repo.repeat_evidence(CID,2,self.repo.config(CID))),1)
+        self.api.members[999]={"status":"administrator","can_delete_messages":True,"can_restrict_members":False}
+        self.group(NEW,mid=3)
+        self.flush()
+        self.assertEqual(self.repo.cases(CID)[0]["status"],"missing_permissions")
+        self.changes(ai_repeat_mute=False)
+        with self.assertRaisesRegex(ValueError,"missing_permissions"):
+            self.configure(ai_repeat_mute=True)
+        self.api.members.pop(999)
+        self.scheduled(ai_repeat_mute=True,ai_repeat_count=2,unified_ladder=False)
+        for i in (4,5): self.group(OTHER,mid=i)
+        self.hits=[dict(index=0,score=99,kind="sales")]
+        self.click("sweep:now")
+        self.flush()
+        self.assertEqual(len(self.actions("deleteMessage")),4)
+        self.assertFalse(self.actions("restrictChatMember"))
+
     def test_visual_choice_confirmation_and_queue_survival(self):
         self.scheduled()
         self.group(NEW)

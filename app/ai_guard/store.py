@@ -15,10 +15,18 @@ MODERATION_MODES = {
     'full': ('全量审核', 'Full review'),
 }
 
+REPEAT_CHOICES = {
+    "ai_repeat_count": (2, 3, 5, 10),
+    "ai_repeat_hours": (1, 6, 12, 24, 48),
+    "ai_repeat_minutes": (30, 60, 360, 1440, 10080),
+}
+REPEAT_SETTINGS = frozenset({"ai_repeat_mute", *REPEAT_CHOICES})
+
 DEFAULTS = {
     "unified_enabled": False, "unified_mode": "enhanced", "unified_review": True,
     "unified_history": True, "unified_ladder": True, "unified_windows": True,
     "decision_mode": "enhanced",
+    "ai_repeat_mute": False, "ai_repeat_count": 3, "ai_repeat_hours": 24, "ai_repeat_minutes": 1440,
     "ad_mode": "enhanced", "review_score": 60, "risk_enabled": True, "second_review": True,
     "ad_edits": True, "flexible_rotation": True,
     "sweep_minutes": 0, "sweep_count": 80, "sweep_capacity": 500, "sweep_cleanup": False,
@@ -47,6 +55,8 @@ CREATE TABLE IF NOT EXISTS guard_edits(
  chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, changed INTEGER NOT NULL, update_id INTEGER NOT NULL,
  PRIMARY KEY(chat_id,message_id));
 CREATE INDEX IF NOT EXISTS guard_edits_age ON guard_edits(changed);
+CREATE TABLE IF NOT EXISTS ai_repeat_since(
+ chat_id INTEGER NOT NULL,user_id INTEGER NOT NULL,since INTEGER NOT NULL,PRIMARY KEY(chat_id,user_id));
 CREATE TABLE IF NOT EXISTS ai_seen(chat_id INTEGER NOT NULL,message_id INTEGER NOT NULL,version TEXT NOT NULL,
  user_id INTEGER NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(chat_id,message_id));
 CREATE TABLE IF NOT EXISTS ai_cases(id INTEGER PRIMARY KEY,chat_id INTEGER NOT NULL,message_id INTEGER NOT NULL,
@@ -93,6 +103,10 @@ class Repository:
         if 'memory_id' not in {row[1] for row in self.db.execute('PRAGMA table_info(ai_cases)')}:
             self.db.execute('ALTER TABLE ai_cases ADD COLUMN memory_id INTEGER NOT NULL DEFAULT 0')
         columns = {r[1] for r in self.db.execute("PRAGMA table_info(ai_cases)")}
+        if "ai_counted_at" not in columns:
+            self.db.execute("ALTER TABLE ai_cases ADD COLUMN ai_counted_at INTEGER NOT NULL DEFAULT 0")
+        self.db.execute("CREATE INDEX IF NOT EXISTS ai_repeat_active ON ai_cases(chat_id,user_id,ai_counted_at) "
+                        "WHERE ai_counted_at>0")
         if "ai_check" not in columns:
             self.db.execute("ALTER TABLE ai_cases ADD COLUMN ai_check TEXT NOT NULL DEFAULT ''")
         if "check_score" not in columns:
@@ -132,11 +146,13 @@ class Repository:
         mode = changes.get("decision_mode", config["decision_mode"])
         if not isinstance(mode, str) or mode not in independent.MODES:
             raise ValueError("invalid_policy")
-        for key, choices in sweeps.LIMITS.items():
+        for key, choices in {**sweeps.LIMITS, **REPEAT_CHOICES}.items():
             if key in changes and (type(changes[key]) is not int or changes[key] not in choices):
                 raise ValueError("invalid_policy")
         reset = any(config[k] != v for k,v in changes.items() if k in unified.KEYS | {"enabled","observe_only"}) and (
             config["unified_enabled"] or changes.get("unified_enabled"))
+        restart_count = any(config[k]!=v for k,v in changes.items() if k in REPEAT_SETTINGS | {
+            "enabled","observe_only","decision_mode","semantic_enabled","profile","unified_enabled","unified_ladder"})
         config.update(changes)
         if not config["sweep_minutes"]:
             config["sweep_cleanup"] = False
@@ -168,6 +184,8 @@ class Repository:
         from .rules import compile_patterns
         compile_patterns(config['local_patterns'])
         with self.transaction():
+            if restart_count:
+                self.reset_repeat(cid)
             if reset:
                 # Don't reuse observations, queued media or a partially counted wave under a new action policy.
                 self.store.reset_unified_windows(cid)
@@ -176,6 +194,32 @@ class Repository:
                             (cid, version, json.dumps(config, ensure_ascii=False)))
             self.db.execute("DELETE FROM ai_cache WHERE chat_id=?", (cid,))
         return self.config(cid)
+
+    def reset_repeat(self, cid, uid=None, *, after_mute=False):
+        # The group activation boundary is inclusive. For an individual mute or
+        # release omit the whole second containing the previous set of posts.
+        self.db.execute("INSERT OR REPLACE INTO ai_repeat_since VALUES(?,?,?)",
+                        (cid,uid or 0,int(time.time())+int(after_mute)))
+        sql = "UPDATE ai_cases SET ai_counted_at=0 WHERE chat_id=? AND ai_counted_at>0"
+        if uid is None:
+            self.db.execute(sql,(cid,))
+        else:
+            self.db.execute(sql+" AND user_id=?",(cid,uid))
+
+    def repeat_since(self, cid, uid):
+        return self.db.execute("SELECT COALESCE(MAX(since),0) FROM ai_repeat_since "
+                               "WHERE chat_id=? AND user_id IN (0,?)",(cid,uid)).fetchone()[0]
+
+    def repeat_evidence(self, cid, uid, config):
+        # One row per logical (chat, message). Exclude corrected copies on every retry.
+        now = int(time.time())
+        return [r[0] for r in self.db.execute(
+            "SELECT c.id FROM ai_cases c WHERE c.chat_id=? AND c.user_id=? AND c.ai_counted_at>0 "
+            "AND c.ai_counted_at BETWEEN ? AND ? AND c.status NOT IN ('corrected','cancelled') "
+            "AND NOT EXISTS (SELECT 1 FROM ai_lists l WHERE l.chat_id=c.chat_id "
+            "AND l.kind='normal_fingerprint' AND l.value IN (c.fingerprint,c.version)) "
+            "ORDER BY c.ai_counted_at DESC,c.id DESC LIMIT ?",
+            (cid,uid,now-config["ai_repeat_hours"]*3600,now,config["ai_repeat_count"]))]
 
     def listed(self, cid, kind):
         return [r[0] for r in self.db.execute("SELECT value FROM ai_lists WHERE chat_id=? AND kind=? ORDER BY value LIMIT 1000", (cid,kind))]
@@ -201,6 +245,8 @@ class Repository:
             if len(self.listed(cid,kind)) >= 1000:
                 raise ValueError("list_full")
             self.db.execute("INSERT OR IGNORE INTO ai_lists VALUES(?,?,?,?,?)", (cid,kind,value,actor,int(time.time())))
+            if kind == 'user_white':
+                self.reset_repeat(cid,int(value))
             if kind == 'domain_white':
                 self.store.reset_group_ads(cid)
         self.db.execute("DELETE FROM ai_cache WHERE chat_id=?", (cid,))
@@ -274,11 +320,12 @@ class Repository:
         stats=self.store.stats(cid,day)
         for name in ('checked','passed','local','memory','model','cached','reviewed_normal','risk','deferred',
                      'inference_ms','completed','protected','merged','retry_ok','retry_failed','model_ads',
-                     'unified','disputed','backfill_queued','backfill_ok','window_ads','delete_only_fallback','independent_deleted','verify_requests','verify_reused','verify_failed'):
+                     'unified','disputed','backfill_queued','backfill_ok','window_ads','delete_only_fallback','independent_deleted','repeat_mutes','verify_requests','verify_reused','verify_failed'):
             result[name]=stats.get('guard_'+name,0)
         result['bulk_requested']=stats.get('flood_cleanup_requested',0)+stats.get('cross_cleanup_requested',0)
         result['accounts']=self.db.execute(
-            "SELECT COUNT(DISTINCT user_id) FROM ai_cases WHERE chat_id=? AND strike>0 AND "
+            "SELECT COUNT(DISTINCT user_id) FROM ai_cases WHERE chat_id=? AND (strike>0 OR "
+            "json_extract(previous,'$.repeat_muted')=1) AND "
             "status IN ('muted','unmuted','confirmed','unmute_needs_review') AND created_at>=? AND created_at<?",
             (cid,int(start.timestamp()),int((start+timedelta(days=1)).timestamp()))).fetchone()[0]
         result['avg_ms']=result['inference_ms']//max(1,result['completed'])
@@ -314,7 +361,9 @@ class Repository:
         now=int(time.time())
         # An existing action/feedback owns this logical message, even after edits.
         previous=self.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND message_id=?",(item['cid'],item['mid'])).fetchone()
-        if previous and (previous['strike'] or previous['stage']!='none' or previous['status'] in ('corrected','confirmed','deleted')):
+        if previous and (previous["strike"] or previous["ai_counted_at"] or previous["stage"]!="none"
+                         or previous["status"] in ("corrected","confirmed","deleted")
+                         or json.loads(previous["previous"]).get("repeat_ids")):
             return dict(previous)
         self.db.execute("""INSERT INTO ai_cases(chat_id,message_id,user_id,version,fingerprint,text,domains,image_hash,perceptual,label,confidence,category,reason,source,status,created_at,updated_at)
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,message_id) DO UPDATE SET version=excluded.version,
@@ -328,7 +377,7 @@ class Repository:
         return dict(self.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND message_id=?",(item['cid'],item['mid'])).fetchone())
 
     def update_case(self, case_id, **changes):
-        allowed={'ai_check','check_score','status','stage','strike','until_at','previous','attempts','next_at'}
+        allowed={'ai_counted_at','ai_check','check_score','status','stage','strike','until_at','previous','attempts','next_at'}
         if not changes or set(changes)-allowed:
             raise ValueError("invalid_case_update")
         changes['updated_at']=int(time.time())
@@ -363,7 +412,8 @@ class Repository:
                 raise ValueError("invalid_feedback")
         elif case["source"]=="sweep":
             from .sweeps import Sweeps
-            if (case["stage"]!="none" or case["reason"]!="sweep_review"
+            if (case["stage"]!="none" and not (case["stage"]=="mute_wait" and label=="normal")
+                    or case["reason"]!="sweep_review"
                     or label=="ad" and not Sweeps.can_memorize(case)):
                 raise ValueError("invalid_feedback")
         with self.transaction():
@@ -381,7 +431,7 @@ class Repository:
                 if case['memory_id']:
                     self.db.execute('UPDATE ai_memory SET active=0 WHERE chat_id=? AND id=?',(cid,case['memory_id']))
                 self.db.execute("INSERT OR REPLACE INTO ai_lists VALUES(?,?,?,?,?)",(cid,'normal_fingerprint',case['fingerprint'],actor,int(time.time())))
-                self.update_case(case_id,status='corrected')
+                self.update_case(case_id,status='corrected',ai_counted_at=0)
             self.db.execute("DELETE FROM ai_cache WHERE chat_id=?",(cid,))
         return self.case(cid,case_id)
 
@@ -389,6 +439,10 @@ class Repository:
         now=int(time.time())
         self.db.execute("DELETE FROM unified_candidates WHERE sent<?",(now-43200,))
         self.db.execute("DELETE FROM guard_edits WHERE changed<?",(now-2*86400,))
+        self.db.execute("DELETE FROM ai_repeat_since WHERE user_id<>0 AND since<?",
+                        (now-max(REPEAT_CHOICES["ai_repeat_hours"])*3600,))
+        self.db.execute("UPDATE ai_cases SET ai_counted_at=0 WHERE ai_counted_at>0 AND ai_counted_at<?",
+                        (now-max(REPEAT_CHOICES["ai_repeat_hours"])*3600,))
         self.db.execute("DELETE FROM ai_cache WHERE expires_at<?",(now,))
         self.db.execute("DELETE FROM ai_seen WHERE updated_at<?",(now-2*86400,))
         for row in self.db.execute('SELECT chat_id FROM chats').fetchall():

@@ -250,7 +250,7 @@
   ],
   "词条需为2–80字。": [
     "app/admin_ui.py:279",
-    "app/store.py:900"
+    "app/store.py:903"
   ],
   "请提供1–80个有效域名，整批尚未保存。": [
     "app/admin_ui.py:285"
@@ -1845,7 +1845,7 @@
     "app/store.py:669",
     "app/store.py:671",
     "app/store.py:673",
-    "app/store.py:851"
+    "app/store.py:854"
   ],
   "未知处罚方式。": [
     "app/flood_ui.py:771"
@@ -3201,7 +3201,7 @@
   ],
   "未知变体识别模式。": [
     "app/word_ui.py:116",
-    "app/store.py:870"
+    "app/store.py:873"
   ],
   "未知变体组合。": [
     "app/word_ui.py:121"
@@ -3220,7 +3220,7 @@
   ],
   "未知词库分类或模式。": [
     "app/word_ui.py:130",
-    "app/store.py:885"
+    "app/store.py:888"
   ],
   "未知组合。": [
     "app/word_ui.py:135"
@@ -3342,77 +3342,77 @@
     "app/store.py:681"
   ],
   "未知类型": [
-    "app/store.py:727"
+    "app/store.py:730"
   ],
   "未知规则类型": [
-    "app/store.py:757"
+    "app/store.py:760"
   ],
   "只支持查看当前群的违禁词列表": [
-    "app/store.py:765"
+    "app/store.py:768"
   ],
   "列表页码无效": [
-    "app/store.py:767"
+    "app/store.py:770"
   ],
   "仅支持批量导入违禁词、域名或例外短语": [
-    "app/store.py:799"
+    "app/store.py:802"
   ],
   "一次最多提交 80 条规则": [
-    "app/store.py:801"
+    "app/store.py:804"
   ],
   "导入词条或匹配方式无效。": [
-    "app/store.py:916"
+    "app/store.py:919"
   ],
   "未知关键词匹配方式": [
-    "app/store.py:961",
+    "app/store.py:964",
     "app/moderation.py:50"
   ],
   "搜索词需为1–80字": [
-    "app/store.py:981"
+    "app/store.py:984"
   ],
   "未知群组": [
-    "app/store.py:1001"
+    "app/store.py:1004"
   ],
   "不支持的媒体类型": [
-    "app/store.py:1033"
+    "app/store.py:1036"
   ],
   "Telegram 文件 ID 无效": [
-    "app/store.py:1035"
+    "app/store.py:1038"
   ],
   "按钮格式无效": [
-    "app/store.py:1037"
+    "app/store.py:1040"
   ],
   "最多允许 3 个链接按钮": [
-    "app/store.py:1042"
+    "app/store.py:1045"
   ],
   "最多 100 条自动回复": [
-    "app/store.py:1048"
+    "app/store.py:1051"
   ],
   "未知审核状态": [
-    "app/store.py:1113"
+    "app/store.py:1116"
   ],
   "统计范围仅允许 1-31 天": [
-    "app/store.py:1171"
+    "app/store.py:1174"
   ],
   "排行榜范围无效": [
-    "app/store.py:1190"
+    "app/store.py:1193"
   ],
   "群组尚未登记": [
-    "app/store.py:1209"
+    "app/store.py:1212"
   ],
   "不支持的定时类型": [
-    "app/store.py:1211"
+    "app/store.py:1214"
   ],
   "标题最多 60 字，内容最多 3500 字，均不能为空": [
-    "app/store.py:1213"
+    "app/store.py:1216"
   ],
   "单群最多保存 20 条定时消息，可先删除旧任务": [
-    "app/store.py:1218"
+    "app/store.py:1221"
   ],
   "本群尚未开启签到积分": [
-    "app/store.py:1325"
+    "app/store.py:1328"
   ],
   "单次调整必须在 1 到 10000 积分之间": [
-    "app/store.py:1366"
+    "app/store.py:1369"
   ],
   "未命名群组": [
     "app/store.py:557"
@@ -3421,35 +3421,35 @@
     "app/store.py:685"
   ],
   "域名规则最多 300 条": [
-    "app/store.py:735"
+    "app/store.py:738"
   ],
   "防刷屏设置已变化，请重新预览。": [
-    "app/store.py:856"
+    "app/store.py:859"
   ],
   "词库或变体设置已变化，请重新预览。": [
-    "app/store.py:875"
+    "app/store.py:878"
   ],
   "词库已被修改，请重新预览。": [
-    "app/store.py:889",
-    "app/store.py:904"
+    "app/store.py:892",
+    "app/store.py:907"
   ],
   "词库已被修改，请重新导入预览。": [
-    "app/store.py:920"
+    "app/store.py:923"
   ],
   "关键词已被修改或删除，请重新查看。": [
-    "app/store.py:966"
+    "app/store.py:969"
   ],
   "恢复定时任务时必须重算下次发送时间": [
-    "app/store.py:1249"
+    "app/store.py:1252"
   ],
   "积分已达上限": [
-    "app/store.py:1341"
+    "app/store.py:1344"
   ],
   "调整失败：积分不能为负数，也不能超过上限": [
-    "app/store.py:1377"
+    "app/store.py:1380"
   ],
   "超过每群域名 300 条上限，本次没有导入任何规则": [
-    "app/store.py:811"
+    "app/store.py:814"
   ],
   "免费抽奖标题必须是 2–100 字": [
     "app/raffle.py:34"

@@ -30,6 +30,8 @@ def render(db,cid,tz):
                             ('广告审核模式',unified.PRESETS[config['unified_mode']][0] if unified.active(config) else MODERATION_MODES[config['ad_mode']][0]),
                             ('AI 独立判定',independent.MODES[config["decision_mode"]][0]),
                             ('独立删除',stats.get("guard_independent_deleted",0)),
+                            ('AI 累计禁言',f"{config['ai_repeat_hours']} 小时 / {config['ai_repeat_count']} 条 / {config['ai_repeat_minutes']} 分钟" if config['ai_repeat_mute'] else "关闭"),
+                            ('今日累计禁言',stats.get("guard_repeat_mutes",0)),
                             ('二审请求',stats.get("guard_verify_requests",0)),
                             ('同广告回删成功',stats.get('guard_backfill_ok',0)),('刷屏确认广告',stats.get('guard_window_ads',0)),
                             ('进入群管',stats.get('guard_checked',0)),('广告送审请求',stats.get('guard_model',0)),
