@@ -37,6 +37,7 @@ gg
 | 7 | 卸载，默认保留数据 |
 | 8 | 服务器迁移：A导出加密包，B校验、备份并导入 |
 | A | [接入 Windows 本地 Ollama](docs/moderation/ollama.md)，运行 `gg ollama pair` 配对，[下载 Windows 连接工具](https://slobys.github.io/telegram-group-manager/GroupGuard-Link.cmd) |
+| A → 10 | [仅卸载 SSH 隧道](https://slobys.github.io/telegram-group-manager/moderation/ollama.html#uninstall)，服务器运行 `gg ollama uninstall`，Windows 连接工具选 **5** |
 | 0 | 退出 |
 
 也可直接更新，无需进入菜单：

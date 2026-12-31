@@ -119,7 +119,8 @@ def saved_routes():
     active=os.getenv("GROUPGUARD_OLLAMA","")
     if not active:
         return {}
-    saved={"home":active}
+    # No fallback for groups using a removed default. Preserve explicitly pinned routes.
+    saved={} if active == "fixed" else {"home":active}
     for kind in ROUTES:
         spec=os.getenv("GROUPGUARD_OLLAMA_"+kind.upper(),"")
         if spec:

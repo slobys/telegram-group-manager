@@ -38,6 +38,30 @@ python3 -u /tmp/model.py < /tmp/answer | ssh -T -o IdentitiesOnly=yes -o BatchMo
 """
 
 
+UNINSTALL = r"""
+set -eu
+base=/var/lib/groupguard-link
+helper() { python3 -I /opt/ollama-pair.py "$@"; }
+helper preview
+test -s "$base/.ssh/authorized_keys"
+helper uninstall
+test ! -e "$base"
+if id gg-ollama 2>/dev/null; then exit 1; fi
+helper uninstall
+test ! -e "$base"
+helper pair < /root/demo.pub
+test -s "$base/.ssh/authorized_keys"
+helper uninstall
+test ! -e "$base"
+test -s /root/demo
+test -s /root/.ssh/known_hosts
+test -s /etc/ssh/ssh_host_ed25519_key
+/usr/sbin/sshd -t
+ssh-keyscan -T 4 -t ed25519 127.0.0.1 | grep -q ssh-ed25519
+echo 'REAL OLLAMA UNINSTALL OK: live bridge, user, retry, re-pair, sshd remains available'
+"""
+
+
 def smoke(tag):
     demo = "groupguard-link-" + uuid.uuid4().hex[:12]
 
@@ -49,6 +73,19 @@ def smoke(tag):
         mount = f"{demo}:/var/lib/groupguard-link/run"
         try:
             docker("build", "-t", demo, "-", input=archive())
+            # Run the removal test without a mounted directory. The helper refuses foreign mounts.
+            docker("run", "-d", "--network=none", "--name", demo, demo)
+            docker("exec", "-i", demo, "sh", "-c", "cat >/tmp/model.py", input=REPLY.encode())
+            with subprocess.Popen(["docker", "exec", demo, "bash", "-c", RUN]) as client:
+                try:
+                    docker("exec", demo, "bash", "-ec",
+                           "for i in {1..50}; do test -S /var/lib/groupguard-link/run/model.sock && exit 0; sleep 0.2; done; exit 1")
+                    docker("exec", demo, "bash", "-c", UNINSTALL)
+                    client.wait(timeout=10)
+                finally:
+                    if client.poll() is None:
+                        client.terminate()
+            docker("rm", "-f", demo)
             docker("run", "-d", "--network=none", "--name", demo, "-v", mount, demo)
             docker("exec", "-i", demo, "sh", "-c", "cat >/tmp/model.py", input=REPLY.encode())
             with subprocess.Popen(["docker", "exec", demo, "bash", "-c", RUN]) as client:

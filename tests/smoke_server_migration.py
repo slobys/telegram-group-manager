@@ -25,7 +25,7 @@ def configuration(bot_id):
 def prepare(base, suffix, bot_id=None):
     project = base/f"ggmig-{suffix}-{secrets.token_hex(5)}"
     project.mkdir()
-    for name in ("Dockerfile", "requirements.txt", "requirements-ai-images.txt", "config.sample"):
+    for name in ("Dockerfile", "requirements.txt", "requirements-ai-images.txt", "config.sample", "compose.routes.yaml"):
         shutil.copy2(PROJECT/name, project/name)
     shutil.copytree(PROJECT/"app", project/"app", ignore=shutil.ignore_patterns("__pycache__"))
     compose = (PROJECT/"compose.yaml").read_text(encoding="utf-8")
@@ -105,6 +105,43 @@ class FailAfterStart(m.Deployment):
         raise m.MigrationError("injected failure after real container recreation")
 
 
+def unlink_ssh(deployment, expected):
+    """Real compose lifecycle, disposable mount, no privileged account changes."""
+    project = deployment.project
+    (project / "scripts").mkdir()
+    for name in ("server-manager.sh", "ollama-pair.py"):
+        shutil.copy2(PROJECT / "scripts" / name, project / "scripts" / name)
+    routes = project / "compose.routes.yaml"
+    routes.write_text(routes.read_text().replace("/var/lib/groupguard-link/run", "./fixture-run"))
+    config = (project / ".env").read_bytes()
+    for running in (True, False):
+        m.write_config(project / ".env", config + b"GROUPGUARD_OLLAMA=ssh,m\nGROUPGUARD_OLLAMA_SSH=ssh,m\n")
+        deployment.dc("up", "-d", "--no-build", "groupbot")
+        deployment.dc("exec", "-T", "groupbot", "test", "-d", "/run/groupguard-link")
+        if not running:
+            deployment.dc("stop", "groupbot")
+        deployment.command(["bash", "-c", r"""
+source scripts/server-manager.sh help >/dev/null
+root() {
+    case "$1" in
+        docker) if [[ "$EUID" == 0 ]]; then command "$@"; else sudo "$@"; fi ;;
+        python3) [[ "$4" == preview || "$4" == uninstall ]] ;;
+        *) exit 99 ;;
+    esac
+}
+tty_line() { REPLY=UNINSTALL; }
+ollama_action uninstall ''
+"""])
+        assert deployment.running()["groupbot"] == running
+        if not running:
+            deployment.dc("start", "groupbot")
+        deployment.dc("exec", "-T", "groupbot", "python", "-c",
+                      "import os; assert not os.path.exists('/run/groupguard-link'); "
+                      "assert not os.getenv('GROUPGUARD_OLLAMA_SSH') and not os.getenv('GROUPGUARD_OLLAMA')")
+        assert read_state(deployment) == expected
+    print("REAL COMPOSE UNINSTALL OK: mount, routes, running/stopped state and bot data")
+
+
 def main():
     deployments = []
     with tempfile.TemporaryDirectory(prefix="gg migration smoke ") as directory:
@@ -150,6 +187,7 @@ os._exit(0)
                 raise AssertionError("failure injection did not run")
             assert read_state(old_target) == previous, "rollback did not restore the original environment/data"
             assert not source.running()["groupbot"]
+            unlink_ssh(old_target, previous)
             print("REAL DOCKER MIGRATION OK: WAL, ownership, points/orders/config, AI memory/usage/profiles and rollback")
         finally:
             for deployment in reversed(deployments):

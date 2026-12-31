@@ -1,0 +1,6 @@
+# Only the SSH profile needs a host directory. Never interpolate an .env value into a host path.
+services:
+  local: {}
+  local-ssh:
+    volumes:
+      - /var/lib/groupguard-link/run:/run/groupguard-link:ro

@@ -12,6 +12,7 @@ import threading
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from app.ai_guard import ollama, providers, transport
@@ -91,6 +92,96 @@ class RouteTests(AIGuardFixture):
         self.assertNotIn("Tailscale", str(self.bot.ai_ui.page(1, CID, "routes")))
 
 
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux service account")
+class LinkRemovalTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name) / "link"
+        self.home.mkdir()
+        self.bridge = self.home / "bridge.py"
+        self.bridge.write_bytes((ROOT / "scripts/ollama-bridge.py").read_bytes())
+        self.keys = self.home / ".ssh" / "authorized_keys"
+        self.keys.parent.mkdir()
+        blob = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(32)).decode()
+        self.keys.write_text(f'restrict,command="/usr/bin/python3 -I {self.bridge}" ssh-ed25519 {blob}\n')
+        self.run_dir = self.home / "run"
+        self.run_dir.mkdir()
+        (self.run_dir / "session.lock").touch()
+        self.api = runpy.run_path(str(ROOT / "scripts/ollama-pair.py"))["uninstall"].__globals__
+        self.acct = SimpleNamespace(pw_uid=990, pw_gid=990, pw_name="gg-ollama",
+                                    pw_gecos=self.api["MARK"], pw_dir=str(self.home), pw_shell="/bin/sh")
+        self.api.update(HOME=self.home, BRIDGE=self.bridge)
+        self.api["pwd"] = SimpleNamespace(getpwnam=self.lookup, getpwall=lambda: [self.acct])
+        self.api["grp"] = SimpleNamespace(getgrnam=lambda _: SimpleNamespace(gr_gid=990, gr_mem=[]))
+        self.api["stop_bridge"] = lambda uid: self.assertEqual(uid, 990)
+        self.api["subprocess"] = SimpleNamespace(run=self.userdel)
+        self.api["os"] = SimpleNamespace(chown=lambda p, *args: self.assertEqual(p, self.run_dir))
+        original = Path.lstat
+
+        def fake_owner(path):
+            meta = original(path)
+            if path == self.home or self.home in path.parents:
+                return SimpleNamespace(st_uid=990 if path.parent == self.run_dir else 0,
+                                       st_mode=meta.st_mode, st_nlink=meta.st_nlink, st_size=meta.st_size)
+            return meta
+
+        self.enterContext(patch.object(Path, "lstat", fake_owner))
+
+    def lookup(self, name):
+        self.assertEqual(name, "gg-ollama")
+        if self.acct is None:
+            raise KeyError
+        return self.acct
+
+    def userdel(self, args, check):
+        self.assertEqual(args, ["/usr/sbin/userdel", "gg-ollama"])
+        self.assertTrue(check)
+        self.acct = None
+        self.api["grp"].getgrnam = self.lookup
+
+    def test_remove_and_retry(self):
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(self.run_dir / "model.sock"))
+        self.api["uninstall"](True)
+        self.assertTrue(self.keys.is_file())
+        self.api["uninstall"](False)
+        self.assertIsNone(self.acct)
+        self.assertFalse(self.home.exists())
+        self.api["uninstall"](False)
+        self.assertFalse(self.home.exists())
+
+    def test_foreign_account_or_authorization(self):
+        self.acct.pw_gecos = "Other"
+        with self.assertRaises(ValueError):
+            self.api["uninstall"](False)
+        self.assertTrue(self.keys.exists())
+        self.acct.pw_gecos = self.api["MARK"]
+        self.keys.write_text(self.keys.read_text() + "another key\n")
+        with self.assertRaises(ValueError):
+            self.api["uninstall"](False)
+        self.assertIn("another key", self.keys.read_text())
+
+    def test_link_unknown_files_and_bind_mount(self):
+        outside = self.home.parent / "outside"
+        outside.write_text("keep")
+        foreign = self.run_dir / "foreign"
+        foreign.touch()
+        with self.assertRaises(ValueError):
+            self.api["uninstall"](False)
+        self.assertTrue(foreign.exists())
+        foreign.unlink()
+        self.bridge.unlink()
+        self.bridge.symlink_to(outside)
+        with self.assertRaises(ValueError):
+            self.api["uninstall"](False)
+        self.assertTrue(self.keys.exists())
+        self.assertEqual(outside.read_text(), "keep")
+        with patch.object(Path, "read_text", return_value=f"1 2 3 / {self.run_dir} rw - ext4 /dev/fake"):
+            with self.assertRaises(ValueError):
+                self.api["inspect_link"]()
+
+
 class TransportTests(unittest.TestCase):
     def test_profiles_and_disabled(self):
         routes = {
@@ -107,6 +198,9 @@ class TransportTests(unittest.TestCase):
                 set(config.profiles), {"home", "home-ssh", "home-wg", "home-tailscale", "home-https"}
             )
             self.assertNotIn("secret", str(config.profiles["home-https"].public()))
+            del os.environ["GROUPGUARD_OLLAMA_SSH"]
+            os.environ["GROUPGUARD_OLLAMA"] = "fixed"
+            self.assertEqual(set(AIConfig.load().profiles), {"home-https", "home-tailscale", "home-wg"})
             os.environ["GROUPGUARD_OLLAMA"] = ""
             self.assertFalse(AIConfig.load().profiles)
         for spec in (

@@ -175,14 +175,88 @@ ollama_validate() {
   esac
 }
 
+# Read only the lifecycle state and the dedicated mount. Never dump container secrets.
+link_container() {
+  local id
+  id="$(dc ps -aq groupbot)" || return 1
+  if [[ -z "$id" ]]; then printf 'absent'; return; fi
+  [[ "$id" =~ ^[a-fA-F0-9]+$ ]] || return 1
+  root docker inspect --format '{{.State.Status}}{{range .Mounts}}{{if eq .Destination "/run/groupguard-link"}}:link{{end}}{{end}}' "$id"
+}
+
+uninstall_link() (
+  local helper="$SCRIPT_DIR/ollama-pair.py" state=absent running="" reload=0 plan="" backup="" candidate=""
+  info "预览 · 仅卸载本服务器 GroupGuard 的 Ollama SSH 隧道"
+  root python3 -I "$helper" preview || die "未通过安全检查，未更改机器人配置"
+  [[ ! -L "$ENV_FILE" ]] || die "不支持链接形式的 .env"
+  if [[ -f "$ENV_FILE" ]]; then
+    [[ -z "${DOCKER_HOST:-}${DOCKER_CONTEXT:-}${COMPOSE_FILE:-}${COMPOSE_PROJECT_NAME:-}" ]] ||
+      die "请使用本机默认 Docker 和当前安装目录，避免操作其他项目"
+    [[ -z "${GROUPGUARD_OLLAMA_SSH:-}" ]] || die "请先取消当前终端的 GROUPGUARD_OLLAMA_SSH 变量"
+    plan="$(python3 -I "$helper" routes < "$ENV_FILE")" || die "请检查 .env 的线路格式"
+    state="$(link_container)" || die "无法确认机器人容器状态，请检查 Docker"
+    case "${state%:link}" in
+      running) running=-d ;;
+      created|exited) running=--no-start ;;
+      absent) ;;
+      *) die "机器人正在切换状态或已暂停，未改动配置。请稍后重试" ;;
+    esac
+    if [[ -n "$running" && ( "$plan" != clean || "$state" == *:link ) ]]; then
+      reload=1
+      if [[ "$running" == -d ]]; then
+        warn "会短暂重建 groupbot 以移除旧挂载和线路，保留数据卷。"
+      else
+        info "会移除旧挂载和线路，已停止的机器人不会被启动。"
+      fi
+    fi
+  fi
+  info "移除专用公钥、连接进程、桥接脚本、套接字、专用账号及 SSH 快捷线路。保留其他线路、群设置、模型和系统 SSH。"
+  [[ "$plan" != default ]] || warn "默认 SSH 线路将停用。其他固定线路保留，不会自动切换。"
+  warn "原配对无法恢复。再次使用需在两端重新配对。"
+  tty_line "输入 UNINSTALL 确认，直接回车取消：" || return 0
+  [[ "$REPLY" == UNINSTALL ]] || { info "已取消，未更改。"; return 0; }
+  root python3 -I "$helper" preview >/dev/null || die "专用账号或文件发生变化，已停止"
+  if [[ -n "$plan" ]]; then
+    [[ "$state" == "$(link_container)" ]] || die "机器人状态发生变化，请重试"
+    [[ ! -L "$ENV_FILE" && "$plan" == "$(python3 -I "$helper" routes < "$ENV_FILE")" ]] ||
+      die "线路配置发生变化，请重试"
+    if [[ "$plan" != clean ]]; then
+      trap '[[ -z "$candidate" ]] || rm -f -- "$candidate"' EXIT
+      candidate="$(mktemp "$APP_DIR/.env.routes.XXXXXX")"
+      python3 -I "$helper" filter < "$ENV_FILE" > "$candidate" || die "无法生成新配置"
+      backup="$(mktemp "$APP_DIR/.env.rollback.XXXXXX")"
+      cp -- "$ENV_FILE" "$backup"
+      mv -f -- "$candidate" "$ENV_FILE"
+      candidate=""
+    fi
+    if [[ "$reload" == 1 ]]; then
+      if ! dc up "$running" --no-deps --no-build --force-recreate groupbot ||
+          ! state="$(link_container)" ||
+          ! { [[ "$running" == -d && "$state" == running ]] ||
+              [[ "$running" == --no-start && ( "$state" == created || "$state" == exited ) ]]; }; then
+        if [[ -n "$backup" ]]; then
+          mv -f -- "$backup" "$ENV_FILE"
+        fi
+        dc up "$running" --no-deps --no-build --force-recreate groupbot || warn "容器恢复失败，请检查 gg logs"
+        die "容器未通过检查，保留原配置和配对。请排查 Docker 和自定义挂载"
+      fi
+    fi
+    [[ -z "$backup" ]] || rm -f -- "$backup"
+    [[ "$(python3 -I "$helper" routes < "$ENV_FILE")" == clean ]] || die "仍有 SSH 线路，请检查配置后重试"
+  fi
+  root python3 -I "$helper" uninstall || die "未完成全部清理。请核对专用目录和进程，再执行 gg ollama uninstall"
+  info "服务器端卸载检查通过。Windows 端请使用最新版连接工具的第 5 项。"
+)
+
 ollama_action() {
   local host="$1" model="$2" previous spec kind="" saved="" secret="" tested oldkey oldkind="" backup="" choice
-  [[ -f "$ENV_FILE" ]] && token_ready || die "请先完成机器人安装"
+  if [[ "$host" == uninstall ]]; then uninstall_link; return; fi
   previous="$(env_get GROUPGUARD_OLLAMA)"
+  if [[ "$previous" == fixed ]]; then previous=""; fi
   if [[ -n "$previous" ]]; then oldkind="$(ollama_kind "${previous%%,*}")"; fi
   if [[ -z "$host" ]]; then
     info "Ollama · 默认 ${oldkind:-未启用} · 先测试再切换"
-    printf '%s\n' '  1. Windows 加密反向隧道（推荐，首次配对）' '  2. 启用已配对的隧道' '  3. Tailscale' '  4. WireGuard 私网' '  5. HTTPS + Bearer' '  6. 测速并预热默认模型' '  7. 切换已保存线路' '  8. 停用所有快捷线路' '  9. 撤销隧道配对' '  0. 返回'
+    printf '%s\n' '  1. Windows 加密反向隧道（推荐，首次配对）' '  2. 启用已配对的隧道' '  3. Tailscale' '  4. WireGuard 私网' '  5. HTTPS + Bearer' '  6. 测速并预热默认模型' '  7. 切换已保存线路' '  8. 停用所有快捷线路' '  9. 撤销隧道配对' ' 10. 彻底卸载 SSH 隧道（保留机器人）' '  0. 返回'
     tty_line "请选择：" || return 0
     choice="$REPLY"
     case "$choice" in
@@ -195,6 +269,7 @@ ollama_action() {
       7) host=use; tty_line "输入已保存的线路 ssh / tailscale / wg / https：" || return 0; model="$REPLY" ;;
       8) host=off ;;
       9) host=revoke ;;
+      10) uninstall_link; return ;;
       0|"") return 0 ;;
       *) die "无效选项" ;;
     esac
@@ -202,6 +277,7 @@ ollama_action() {
       2|3|4|5) tty_line "模型名（回车使用 qwen3.5:9b-q8_0）：" || return 0; model="$REPLY" ;;
     esac
   fi
+  [[ -f "$ENV_FILE" ]] && token_ready || die "请先完成机器人安装"
   oldkey="$(env_get GROUPGUARD_OLLAMA_KEY)"
   case "$host" in
     pair)
@@ -243,7 +319,13 @@ ollama_action() {
       fi
       spec="$host,$model"
       info "正在从机器人容器测速及预热，首次加载可能需要两分钟…"
-      tested="$(printf '%s\n' "$secret" | dc exec -T groupbot python -m app.ai_guard.ollama "$spec" --candidate)" || die "测试未通过，未更改原配置"
+      if [[ "$kind" == SSH && -z "$(env_get GROUPGUARD_OLLAMA_SSH)" ]]; then
+        # First pairing has no permanent mount yet. Probe with a short-lived process, never a second bot.
+        tested="$(dc run --rm --no-deps -T -v /var/lib/groupguard-link/run:/run/groupguard-link:ro groupbot \
+          python -m app.ai_guard.ollama "$spec" --candidate </dev/null)" || die "隧道测试未通过，未更改原配置"
+      else
+        tested="$(printf '%s\n' "$secret" | dc exec -T groupbot python -m app.ai_guard.ollama "$spec" --candidate)" || die "测试未通过，未更改原配置"
+      fi
       info "$tested"
       if [[ "$tested" == *" · 视觉可用" ]]; then spec="$spec,vision"; fi
       ;;
@@ -716,6 +798,7 @@ GroupGuard 服务器一键管理
   gg owner id                                           生成一次性私聊命令，查询个人数字 ID
   gg ollama             Windows 反向隧道、Tailscale、WireGuard、HTTPS 连接管理
   gg ollama pair / ssh / test / off / revoke    配对、启用、测速预热、停用、撤销
+  gg ollama uninstall   彻底卸载专用 SSH 隧道，保留机器人、Ollama 和系统 SSH
   gg ollama use ssh|tailscale|wg|https           使用已保存的线路
   gg video on / off                                     安装本地视频和图片工具，或停用视频抽帧
   gg images on / off                                    安装或停用图片模板、图片文案、跨媒体和 AI 群管共用的图片工具
@@ -755,7 +838,7 @@ menu() {
     printf '%s\n' '  6. 启动 / 停止 / 重启服务'
     printf '%s\n' '  7. 卸载（默认保留积分和群配置）'
     printf '%s\n' '  8. 服务器迁移（A导出 / B导入）'
-    printf '%s\n' '  A. Ollama 本地模型（连接 / 测试 / 停用）'
+    printf '%s\n' '  A. Ollama 本地模型（连接 / 测试 / 卸载隧道）'
     printf '%s\n' '  0. 退出'
     printf '%s\n' '======================================================'
     tty_line '请输入序号： ' || break
@@ -790,7 +873,7 @@ case "${1:-menu}" in
   update) update ;;
   shortcuts) install_shortcuts ;;
   configure) configure_action ;;
-  ollama) [[ $# -le 3 ]] || die "用法：gg ollama [pair | ssh | 地址 [模型名] | test | use 线路 | off | revoke]"; ollama_action "${2:-}" "${3:-}" ;;
+  ollama) [[ $# -le 3 ]] || die "用法：gg ollama [pair | ssh | 地址 [模型名] | test | use 线路 | off | revoke | uninstall]"; ollama_action "${2:-}" "${3:-}" ;;
   owner) [[ $# -le 2 ]] || die "用法：gg owner 个人数字ID（多个用英文逗号分隔）"; owner_action "${2:-}" ;;
   status) show_status ;;
   logs) show_logs ;;

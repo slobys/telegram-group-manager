@@ -29,6 +29,8 @@ class InstallerScriptTests(unittest.TestCase):
                      self.project / "config.sample")
         shutil.copy2(PROJECT / "compose.yaml",
                      self.project / "compose.yaml")
+        for filename in ("scripts/ollama-pair.py", "compose.routes.yaml"):
+            shutil.copy2(PROJECT / filename, self.project / filename)
         self.log = self.base / "calls.log"
         self.env = dict(os.environ)
         self.env.update({
@@ -213,6 +215,92 @@ root install -m 755 -- 'source with spaces' 'destination with spaces'
         self.assertEqual(env.read_bytes(), saved)
         self.assertEqual(self.run_source("ollama_action off ''").returncode,0)
         self.assertIn("GROUPGUARD_OLLAMA=",env.read_text().splitlines())
+
+    def unlink_fixture(self, route="ssh,m"):
+        self.provision_env()
+        env = self.project / ".env"
+        result = self.run_source(f"env_put GROUPGUARD_OLLAMA {route}\n"
+                                 "env_put GROUPGUARD_OLLAMA_SSH ssh,m\n"
+                                 "env_put GROUPGUARD_OLLAMA_WG wg:10.1.2.3,m\n"
+                                 "env_put GROUPGUARD_OLLAMA_KEY private_demo\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return env
+
+    def unlink_command(self, answer="UNINSTALL", command="uninstall", state="running"):
+        # No root commands. Use the real route filter and a simulated Docker lifecycle.
+        return self.run_source(r"""
+root() {
+    case "$1" in
+        docker) if [[ -f changed ]]; then echo '""" + state + r"""'; else echo '""" + state + r""":link'; fi ;;
+        python3) echo "pair-action=$4" >> "$GROUPGUARD_MOCK_LOG"
+                 if [[ "$4" == preview && -n "${CONFLICT:-}" ]]; then return 1; fi ;;
+        *) exit 96 ;;
+    esac
+}
+dc() {
+    case "$1" in
+        ps) [[ -n "${NO_CONTAINER:-}" ]] || echo aa77 ;;
+        up) echo "refresh=$*" >> "$GROUPGUARD_MOCK_LOG"
+            if [[ -n "${FAIL_UP:-}" ]]; then return 1; fi
+            touch changed ;;
+        *) exit 97 ;;
+    esac
+}
+tty_line() { if [[ "$1" == 请选择* ]]; then REPLY=10; else REPLY=""" + answer + r"""; fi; }
+ollama_action '""" + command + "' ''")
+
+    def test_unlink_default_keeps_fixed_and_deleted_ssh_stays_deleted(self):
+        env = self.unlink_fixture()
+        result = self.unlink_command(command="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log.read_text()
+        self.assertLess(log.index("refresh=up -d"), log.index("pair-action=uninstall"))
+        self.assertNotIn("private_demo", result.stdout + result.stderr + log)
+        self.assertIn("GROUPGUARD_OLLAMA=fixed\n", env.read_text())
+        self.assertIn("GROUPGUARD_OLLAMA_WG=wg:10.1.2.3,m", env.read_text())
+        self.assertIn("GROUPGUARD_OLLAMA_KEY=private_demo", env.read_text())
+        self.assertNotIn("ssh,m", env.read_text())
+        self.assertIn(self.token, env.read_text())
+        self.assertEqual(self.unlink_command().returncode, 0)
+        self.assertEqual(self.log.read_text().count("refresh="), 1)
+        self.assertEqual(self.run_source("ollama_action off ''").returncode, 0)
+        self.assertNotIn("GROUPGUARD_OLLAMA_SSH=", env.read_text())
+
+    def test_unlink_stopped_and_unrelated_default(self):
+        env = self.unlink_fixture("wg:10.1.2.3,m")
+        before = env.read_bytes()
+        result = self.unlink_command(state="created")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(env.read_bytes(), before.replace(b"GROUPGUARD_OLLAMA_SSH=ssh,m\n", b""))
+        self.assertIn("up --no-start", self.log.read_text())
+        self.assertNotIn("up -d", self.log.read_text())
+
+    def test_unlink_cancel_conflict_and_rollback_keep_pair(self):
+        env = self.unlink_fixture()
+        before = env.read_bytes()
+        self.assertEqual(self.unlink_command("cancel").returncode, 0)
+        self.env["CONFLICT"] = "yes"
+        self.assertNotEqual(self.unlink_command().returncode, 0)
+        self.assertNotIn("refresh=", self.log.read_text())
+        del self.env["CONFLICT"]
+        self.env["FAIL_UP"] = "yes"
+        self.assertNotEqual(self.unlink_command().returncode, 0)
+        self.assertEqual(env.read_bytes(), before)
+        self.assertEqual(self.log.read_text().count("refresh="), 2)
+        self.assertNotIn("pair-action=uninstall", self.log.read_text())
+        self.assertFalse(list(self.project.glob(".env.*")))
+
+    def test_unlink_missing_or_no_container_and_invalid_settings(self):
+        result = self.unlink_command()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.project / ".env").exists())
+        self.env["NO_CONTAINER"] = "yes"
+        env = self.unlink_fixture()
+        self.assertEqual(self.unlink_command().returncode, 0)
+        self.assertNotIn("refresh=", self.log.read_text())
+        env.write_text("GROUPGUARD_OLLAMA=ssh,m\nGROUPGUARD_OLLAMA=ssh,m\n")
+        self.assertNotEqual(self.unlink_command().returncode, 0)
+        self.assertEqual(env.read_text().count("ssh,m"), 2)
 
     def test_ollama_routes_switch_without_exposing_https_key(self):
         self.provision_env()

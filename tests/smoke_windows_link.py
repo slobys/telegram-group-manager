@@ -99,6 +99,7 @@ $path=(Resolve-Path 'docs/public/GroupGuard-Link.cmd').Path
 $s=[IO.File]::ReadAllText($path)
 $program=$s.Substring($s.IndexOf('# GroupGuard Link for Windows')).Replace('127.0.0.1:11434','127.0.0.1:PORT')
 $hooks=@'
+$startupKey=Join-Path $env:TEST_ROOT "unused-test-run-key"
 $answers=New-Object Collections.Queue
 foreach($v in @('127.0.0.1',$env:SSH_PORT,'',$env:HOST_PUBLIC,'n')){$answers.Enqueue($v)}
 function Read-Host {return $answers.Dequeue()}

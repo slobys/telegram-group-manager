@@ -1,5 +1,8 @@
 services:
   groupbot:
+    extends:
+      file: compose.routes.yaml
+      service: local${GROUPGUARD_OLLAMA_SSH:+-ssh}
     build:
       context: .
       args:
@@ -11,7 +14,6 @@ services:
     env_file: .env
     volumes:
       - bot_data:/app/data
-      - /var/lib/groupguard-link/run:/run/groupguard-link:ro
     read_only: true
     tmpfs:
       - /tmp

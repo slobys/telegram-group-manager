@@ -1,12 +1,14 @@
 @echo off
 setlocal
 set "GROUPGUARD_LAUNCHER=%~f0"
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -Command "$p=$env:GROUPGUARD_LAUNCHER; $s=[IO.File]::ReadAllText($p); & ([scriptblock]::Create($s.Substring($s.IndexOf('# GroupGuard Link for '+'Windows')))) -Launcher $p"
+set "GROUPGUARD_LINK_MODE=Menu"
+if /i "%~1"=="uninstall" set "GROUPGUARD_LINK_MODE=Uninstall"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -Command "$p=$env:GROUPGUARD_LAUNCHER; $s=[IO.File]::ReadAllText($p); & ([scriptblock]::Create($s.Substring($s.IndexOf('# GroupGuard Link for '+'Windows')))) -Launcher $p -Mode $env:GROUPGUARD_LINK_MODE"
 pause
 exit /b
 # GroupGuard Link for Windows 10/11. Works with Windows PowerShell 5.1 and PowerShell 7.
 # The model host uses its own SSH identity. No cloud administrator credentials are needed.
-param([ValidateSet('Menu','Run','Stop','Setup','Status','SelfTest')][string]$Mode='Menu',[string]$Launcher='')
+param([ValidateSet('Menu','Run','Stop','Setup','Status','Uninstall','SelfTest')][string]$Mode='Menu',[string]$Launcher='')
 $ErrorActionPreference='Stop'
 $utf8=New-Object System.Text.UTF8Encoding($false)
 $folder=Join-Path $env:LOCALAPPDATA 'GroupGuardLink'
@@ -20,6 +22,14 @@ $ssh=Join-Path $env:WINDIR 'System32\OpenSSH\ssh.exe'
 $ps=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $startupKey='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $runName='GroupGuardOllamaLink'
+function Get-LinkArguments {
+    return ('-F none -T -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ClearAllForwardings=yes '+
+        '-o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o HostKeyAlgorithms=ssh-ed25519 -o GlobalKnownHostsFile=none '+
+        '-o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o LogLevel=ERROR '+
+        '-o UserKnownHostsFile=known_hosts -i "'+$key+'"')
+}
+$workerArgs='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "'+$installed+'" -Mode Run'
+$startupCommand='"'+$ps+'" '+$workerArgs
 function Protect-LinkKey($path) {
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
     $acl=New-Object Security.AccessControl.FileSecurity
@@ -99,10 +109,7 @@ function Start-LinkChannel($item) {
     $start.RedirectStandardOutput=$true
     $start.RedirectStandardError=$true
     $start.StandardOutputEncoding=$utf8
-    $start.Arguments=('-F none -T -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ClearAllForwardings=yes '+
-        '-o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o HostKeyAlgorithms=ssh-ed25519 -o GlobalKnownHostsFile=none '+
-        '-o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o LogLevel=ERROR '+
-        '-o UserKnownHostsFile=known_hosts -i "'+$key+'" -p '+$port+' gg-ollama@'+$address+' groupguard')
+    $start.Arguments=(Get-LinkArguments)+' -p '+$port+' gg-ollama@'+$address+' groupguard'
     [void]$proc.Start()
     try {
         $errTask=$proc.StandardError.ReadToEndAsync()
@@ -150,20 +157,94 @@ function Show-LinkStatus {
         Write-Host $last
     } else { Write-Host '尚未配对。' }
 }
-function Stop-LinkWorker {
-    [IO.File]::WriteAllText((Join-Path $folder 'paused'),'1',$utf8)
-    $idFile=Join-Path $folder 'worker.pid'
-    if(Test-Path -LiteralPath $idFile){
-        $worker=[int][IO.File]::ReadAllText($idFile)
-        $found=Get-CimInstance Win32_Process -Filter "ProcessId=$worker"
-        if($found -and $found.Name -eq 'powershell.exe' -and $found.CommandLine.EndsWith(('"'+$installed+'" -Mode Run'),[StringComparison]::OrdinalIgnoreCase)){
-            $children=Get-CimInstance Win32_Process -Filter "ParentProcessId=$worker"
-            foreach($child in $children){
-                if($child.Name -eq 'ssh.exe' -and $child.CommandLine.Contains($key)){Stop-Process -Id $child.ProcessId -ErrorAction SilentlyContinue}
-            }
-            Stop-Process -Id $worker -ErrorAction SilentlyContinue
+function Get-LinkFiles {
+    if(!(Test-Path -LiteralPath $folder)){return}
+    $dir=Get-Item -LiteralPath $folder -Force
+    if(!$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw '连接目录异常，已停止。'}
+    $owned=@('GroupGuard-Link.ps1','link.json','known_hosts','id_ed25519','id_ed25519.pub','paused','worker.pid','status.txt')
+    $files=@(Get-ChildItem -LiteralPath $folder -Force | Where-Object {$_.Name -in $owned})
+    foreach($file in $files){
+        if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.LinkType){
+            throw "发现非普通文件 $($file.Name)，请先核对，已停止。"
         }
     }
+    if('GroupGuard-Link.ps1' -in $files.Name){
+        $reader=[IO.File]::OpenText($installed)
+        try{$header=$reader.ReadLine()}finally{$reader.Dispose()}
+        if($header -notlike '# GroupGuard Link for Windows*'){
+            throw '发现其他同名脚本，已停止。'
+        }
+    } elseif('id_ed25519' -in $files.Name -or 'id_ed25519.pub' -in $files.Name -or 'known_hosts' -in $files.Name){
+        if('id_ed25519.pub' -notin $files.Name -or [IO.File]::ReadAllText("$key.pub").Trim() -cnotmatch '^ssh-ed25519 [A-Za-z0-9+/]{68} GroupGuard$'){
+            throw '缺少专用脚本且无法核对密钥，已保留文件。'
+        }
+    }
+    $files
+}
+function Test-LinkStartup {
+    if(!(Test-Path -LiteralPath $startupKey)){return $false}
+    $entry=(Get-ItemProperty -LiteralPath $startupKey).$runName
+    if($null -eq $entry){return $false}
+    if($entry -ne $startupCommand){throw '同名自启项不属于此工具，已停止，请先核对。'}
+    return $true
+}
+function Get-LinkProcesses {
+    # A leftover PID can now belong to another program. Match the actual launch commands instead.
+    $pattern='^"?'+[regex]::Escape($ssh)+'"? '+[regex]::Escape((Get-LinkArguments))+' -p [0-9]{1,5} gg-ollama@[a-z0-9.-]+ groupguard$'
+    foreach($proc in (Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='ssh.exe'")){
+        if(!$proc.CommandLine -or $proc.ProcessId -eq $PID){continue}
+        $command=$proc.CommandLine.TrimEnd()
+        if(($proc.ExecutablePath -eq $ps -and ($command -eq $startupCommand -or $command -eq "$ps $workerArgs")) -or
+           ($proc.ExecutablePath -eq $ssh -and $command -match $pattern)){
+            $proc
+        }
+    }
+}
+function Disconnect-Link {
+    foreach($proc in (Get-LinkProcesses | Sort-Object Name)){
+        $process=Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue
+        if(!$process){continue}
+        try {
+            # Bind the handle before checking the creation time, so a recycled PID is never killed.
+            $null=$process.Handle
+            if($process.HasExited){continue}
+            if([Math]::Abs(($process.StartTime-$proc.CreationDate).TotalMilliseconds) -gt 1){throw '进程已变化，请重试。'}
+            $process.Kill()
+            if(!$process.WaitForExit(5000)){throw '连接进程仍在运行，请重试。'}
+        } finally {$process.Dispose()}
+    }
+    if(Get-LinkProcesses){throw '连接进程仍在运行，请先关闭其他连接工具窗口后重试。'}
+}
+function Uninstall-Link {
+    $files=@(Get-LinkFiles)
+    $null=Test-LinkStartup
+    $size=($files | Measure-Object -Property Length -Sum).Sum
+    Write-Host ''
+    Write-Host '彻底卸载本机 GroupGuard 连接工具' -ForegroundColor Yellow
+    Write-Host "  目录  $folder"
+    Write-Host "  文件  $($files.Count) 个，共 $([long]$size) 字节"
+    foreach($file in $files){Write-Host "        $($file.Name)"}
+    Write-Host '  断开本机专用隧道并取消登录自启。保留 Ollama、模型、系统 SSH 和下载的启动文件。'
+    Write-Host '  专用密钥删除后无法恢复。再次使用需在两端重新配对。'
+    if((Read-Host '输入 UNINSTALL 确认，直接回车取消') -cne 'UNINSTALL'){Write-Host '已取消，未做更改。';return}
+    $null=Get-LinkFiles
+    if(Test-LinkStartup){Remove-ItemProperty -LiteralPath $startupKey -Name $runName}
+    Disconnect-Link
+    # Never recurse; leave unrelated content alone, even inside the dedicated directory.
+    # Remove the installed script last, so an interrupted cleanup can still verify ownership.
+    foreach($file in @(Get-LinkFiles | Sort-Object @{Expression={$_.FullName -eq $installed}})){
+        [IO.File]::Delete($file.FullName)
+    }
+    if((Test-LinkStartup) -or (Get-LinkProcesses) -or (Get-LinkFiles)){throw '仍有残留，请重新运行卸载。'}
+    if(Test-Path -LiteralPath $folder){
+        if(@(Get-ChildItem -LiteralPath $folder -Force).Count){Write-Warning '已保留目录中的其他文件。'}
+        else{[IO.Directory]::Delete($folder,$false)}
+    }
+    Write-Host '本机卸载检查通过。服务器端请另行运行 gg ollama uninstall。' -ForegroundColor Green
+}
+function Stop-LinkWorker {
+    [IO.File]::WriteAllText((Join-Path $folder 'paused'),'1',$utf8)
+    Disconnect-Link
     Write-LinkState '已暂停'
 }
 function Start-LinkWorker {
@@ -171,8 +252,7 @@ function Start-LinkWorker {
     Stop-LinkWorker
     [IO.File]::WriteAllText((Join-Path $folder 'paused'),'0',$utf8)
     Write-LinkState '连接中'
-    $arguments='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "'+$installed+'" -Mode Run'
-    Start-Process -FilePath $ps -ArgumentList $arguments -WindowStyle Hidden
+    Start-Process -FilePath $ps -ArgumentList $workerArgs -WindowStyle Hidden
     Start-Sleep -Seconds 3
     Show-LinkStatus
     if([IO.File]::ReadAllText($statusFile,$utf8).EndsWith('连接中')){
@@ -216,8 +296,8 @@ function Register-Link {
     [IO.File]::WriteAllText($pins,"$hostField $serverKey`n",$utf8)
     [IO.File]::WriteAllText($config,($item|ConvertTo-Json),$utf8)
     $auto=Read-Host '是否在当前用户登录 Windows 后自动连接？[Y/n]'
+    $null=Test-LinkStartup
     if($auto -notmatch '^(n|no)$'){
-        $startupCommand='"'+$ps+'" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "'+$installed+'" -Mode Run'
         New-ItemProperty -Path $startupKey -Name $runName -Value $startupCommand -PropertyType String -Force|Out-Null
     } else {
         Remove-ItemProperty -Path $startupKey -Name $runName -ErrorAction SilentlyContinue
@@ -230,6 +310,7 @@ if($Mode -eq 'SelfTest'){
     Write-Host 'GroupGuard Link self-test OK'
     return
 }
+if($Mode -eq 'Uninstall'){Uninstall-Link;return}
 if($Mode -eq 'Run'){
     if([IO.File]::ReadAllText((Join-Path $folder 'paused')) -ne '0'){return}
     $lock=New-Object Threading.Mutex($false,'Local\GroupGuardOllamaLink')
@@ -252,9 +333,34 @@ if($Mode -eq 'Run'){
     return
 }
 if($Mode -eq 'Status'){Show-LinkStatus;return}
+$files=@(Get-LinkFiles)
+if($Mode -eq 'Stop'){if($files.Count){Stop-LinkWorker};return}
+if($Mode -eq 'Menu' -and ($files.Count -or (Test-LinkStartup))){
+    Write-Host ''
+    Write-Host 'GroupGuard  |  Ollama 连接工具' -ForegroundColor Cyan
+    Show-LinkStatus
+    Write-Host ''
+    Write-Host '  1. 连接或重连'
+    Write-Host '  2. 暂停连接'
+    Write-Host '  3. 重新配对或更换模型'
+    Write-Host '  4. 取消登录自启并断开'
+    Write-Host '  5. 彻底卸载连接工具' -ForegroundColor Yellow
+    Write-Host '  0. 退出'
+    Write-Host ''
+    switch(Read-Host '请选择序号'){
+        '1' {if(!(Test-Path -LiteralPath $config)){Write-Host '请先选择 3 完成配对。';return}}
+        '2' {if($files.Count){Stop-LinkWorker};return}
+        '3' {$Mode='Setup'}
+        '4' {
+            if(Test-LinkStartup){Remove-ItemProperty -LiteralPath $startupKey -Name $runName}
+            if($files.Count){Stop-LinkWorker}
+            return
+        }
+        '5' {Uninstall-Link;return}
+        default {return}
+    }
+}
 if(!(Test-Path -LiteralPath $folder)){New-Item -Path $folder -ItemType Directory |Out-Null}
-if((Get-Item -LiteralPath $folder).Attributes -band [IO.FileAttributes]::ReparsePoint){throw '工作目录不能使用链接。'}
-if($Mode -eq 'Stop'){Stop-LinkWorker;return}
 if($source -ne $installed){
     if(!$source){throw '请使用原版启动文件。'}
     $payload=[IO.File]::ReadAllText($source,$utf8)
@@ -262,11 +368,4 @@ if($source -ne $installed){
     [IO.File]::WriteAllText($installed,$payload,(New-Object Text.UTF8Encoding($true)))
 }
 if($Mode -eq 'Setup' -or !(Test-Path -LiteralPath $config)){Register-Link;return}
-Show-LinkStatus
-Write-Host '1 连接或重连    2 暂停    3 重新配对或更换模型    4 停用登录自启并断开    0 退出'
-switch(Read-Host '请选择'){
-    '1' {Start-LinkWorker}
-    '2' {Stop-LinkWorker}
-    '3' {Register-Link}
-    '4' {Stop-LinkWorker;Remove-ItemProperty -Path $startupKey -Name $runName -ErrorAction SilentlyContinue}
-}
+Start-LinkWorker

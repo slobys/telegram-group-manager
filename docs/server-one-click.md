@@ -113,6 +113,7 @@ gg
 | 7 | 卸载，默认保留数据 |
 | 8 | 服务器迁移：A导出加密包，B备份并导入 |
 | A | [接入 Windows 上的 Ollama](moderation/ollama.md)，用 `gg ollama pair` 配对，双击 [Windows 连接工具](https://slobys.github.io/telegram-group-manager/GroupGuard-Link.cmd) 后用 `gg ollama ssh` 启用。运行 `gg ollama` 切换线路、测速或停用 |
+| A → 10 | [彻底卸载 SSH 隧道](moderation/ollama.md#uninstall)。服务器运行 `gg ollama uninstall`，Windows 连接工具选 **5**。保留机器人、Ollama 和系统 SSH |
 | 0 | 退出 |
 
 OCR、只读网页看板、手动备份从主菜单移除，命令入口保留；更新前仍自动备份。第2项和 `gg update` 均执行 `bash 安装目录/scripts/server-manager.sh update`，不会仅重启旧容器。
