@@ -2,17 +2,19 @@
 import re
 
 from .i18n import msg as _ui
-from .moderation import _entities, _entity_text, _MENTION, compact, normalize
+from .moderation import _LINK, _entities, _entity_text, _MENTION, compact, normalize
 from .variants import aliases, join_short_gaps, simplify
 
 REASON = _ui('广告组合命中')
 TITLE = _ui('📣 广告组合识别')
 MODES = {"off": _ui('关闭'), "observe": _ui('仅观察'), "enforce": _ui('自动清理')}
-DESCRIPTION = _ui('识别能量租赁、博彩包赢和刷视频赚钱引流。引导查看、赚钱承诺和刷视频任务同时出现时，首条即可命中。')
+DESCRIPTION = (_ui('识别能量租赁、博彩包赢和刷视频赚钱引流。引导查看、赚钱承诺和刷视频任务同时出现时，首条即可命中。')
+               + "\n" + _ui('招人拍违停并明确按张报价，首条也可命中。'))
 HINT = _ui('需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。')
 EFFECT = _ui('全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。')
 RULES = {"energy_rental": _ui('能量租赁推广'), "gambling_profit": _ui('博彩包赢招揽'),
-         "video_earnings": _ui('刷视频赚钱引流')}
+         "video_earnings": _ui('刷视频赚钱引流'), "piecework": _ui('按件计酬招揽'),
+         "income_recruitment": _ui('高薪招募引流')}
 
 _CHAIN = re.compile(r"(?<![a-z])(?:trx|tron|usdt)(?![a-z])|波场")
 _PRICE = re.compile(r"\d{1,8}(?:\.\d{1,8})?\s*(?:trx|usdt)(?![a-z])")
@@ -81,16 +83,101 @@ def video_pitch(message):
     return body if _VIDEO_PITCH.fullmatch(body) else None
 
 
-def detect(message, *, has_contact=False):
+# Full, short recruitments only. Never assemble an offer from a name, a button,
+# separate paragraphs, or the URL path. A bare bounty can be a traffic report.
+_JOB_HOOK = r"(?:(?:不想|不用|无需)(?:再|靠|再靠)?(?:上班|打工)(?:[挣赚]钱)?|想(?:在家)?[挣赚](?:点)?(?:钱|外快|零花钱?))(?:的|的朋友)?"
+_JOB_INVITE = r"(?:来(?:做|干|试试)?|跟我(?:做|干)?|招聘|招募|招人(?:做)?|急招)"
+_JOB_TASK = r"(?:随手)?拍(?:摄)?(?:车辆)?(?:违停|违章停车|违规停车|违章|乱停车|挪车(?:电话|号码|手机号))"
+_JOB_PAY = r"(?:[1-9][0-9]{1,4}|[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九两][百千][一二三四五六七八九十零百]{0,4})"
+_JOB_UNIT = r"(?:张|单|条)"
+_JOB_RATE = (
+    rf"(?:(?:最低|至少|保底|起步)(?:都)?(?:是|有|给)?|都是)?"
+    rf"(?:{_JOB_PAY}(?:元|块钱?)?[一每]{_JOB_UNIT}|{_JOB_PAY}(?:元|块钱?){_JOB_UNIT}|"
+    rf"(?:[每一]|每拍一){_JOB_UNIT}(?:最低|至少|保底|就能)?(?:给|奖励|[挣赚]|到手)?{_JOB_PAY}(?:元|块钱?)?)"
+)
+_PIECEWORK = re.compile(
+    rf"(?:{_JOB_HOOK})?{_JOB_INVITE}(?:兼职)?{_JOB_TASK}(?:兼职)?{_JOB_RATE}"
+    r"(?:(?:详情)?(?:看我(?:的)?(?:签名|主页|简介)|私[信聊]我)|日结)?"
+)
+# Less formulaic invitations require semantic review. Allow only job-related
+# modifiers, not arbitrary prose that might turn a quote or denial into a pitch.
+_PIECEWORK_REVIEW = re.compile(
+    rf"(?:(?:{_JOB_HOOK})?{_JOB_INVITE}|{_JOB_HOOK})(?:兼职|用手机|拿手机|在家|有空就|帮忙)?"
+    rf"{_JOB_TASK}(?:兼职|的活|的任务)?(?:审核通过后?|过审后?|通过审核后?|成功后?)?"
+    rf"{_JOB_RATE}(?:当天结算|日结|想做的私聊我|有兴趣的私聊我|有意私聊)?"
+)
+
+
+_TASK_FIRST = re.compile(
+    rf"{_JOB_TASK}(?:待遇|报酬|佣金)?{_JOB_RATE}"
+    r"(?:(?:手机|相机)(?:像素高|清晰|拍照清晰)(?:的)?|有手机的|有意(?:向)?的|想做的)"
+    r"(?:来(?:就行|就好|找我)?|私聊我?|私信我?)(?:哦|哟|啊|呀)?"
+)
+_ASK_TASK = re.compile(
+    rf"(?:有(?:没有)?(?:人)?想|有谁想|谁想)(?:做)?{_JOB_TASK}(?:的)?(?:吗|嘛|么)?"
+    rf"(?:待遇|报酬|佣金|奖励)?{_JOB_RATE}(?:日结)?"
+)
+_BIG_PAY = r"(?:[1-9][0-9]?|[一二三四五六七八九十两]{1,3})(?:万|w)(?:多|元|块)?"
+_PROFILE = r"(?:详情)?(?:看|点开?|查看|戳)(?:我|我的|个人)?(?:简[介届屇芥借诫]|主页|签名|资料|头像)"
+_INCOME = re.compile(
+    rf"(?:(?:我[踏他]马)?还在抱怨(?:大)?环境不好)?"
+    rf"(?:一天|每天|日[赚入]){_BIG_PAY}保底(?:都|都有|都是|有)?{_BIG_PAY}"
+    r"(?:来|招|需要)(?:几|[一二三四五六七八九两0-9]{1,2})个(?:不忙的|有空的|想赚钱的)?(?:兄弟|朋友|伙伴|人|小伙伴)"
+    rf"(?:(?:一个月|一月|月入)(?:包|就能)?提(?:奔驰|宝马)?(?:大g|豪车|新车))?{_PROFILE}"
+)
+# A single internal question mark is meaningful only at the transition
+# between the invitation and its fee, or the hook and the daily guarantee.
+_QUESTION_BREAK = re.compile(r"(?:(?<=[吗嘛么的])|(?<=环境不好))\s*\?\s*(?=\S)")
+
+
+def recruitment(message):
+    """Match complete visible offers only. Never use a profile as proof."""
+    raw = message.get("text") or message.get("caption") or ""
+    if not 7 <= len(raw) <= 192 or ("拍" not in raw and "保底" not in raw):
+        return None
+    if quoted_or_code(message) or any(message.get(k) for k in (
+            "forward_origin", "forward_from", "forward_from_chat", "forward_date", "via_bot",
+            "is_automatic_forward", "sender_chat")):
+        return None
+    text = simplify(raw)
+    internal_question = "?" in text
+    text = _QUESTION_BREAK.sub("", text, count=1)
+    if _QUOTED.search(text) or "⚠" in text:
+        return None
+    parts = text.rsplit(None, 1)
+    if len(parts) == 2 and (_LINK.fullmatch(parts[1]) or _MENTION.fullmatch(parts[1])):
+        text = parts[0]
+    # Keep "100/张" distinct from a count of "100张". A trailing number
+    # may itself be the fee ("每张 100"), so test it before stripping counters.
+    text = re.sub(r"(?<=[0-9十百千元块])\s*/\s*(?=[张单条])", "每", text)
+    for candidate in dict.fromkeys((text, _TAG.sub("", text))):
+        body = compact(candidate)
+        if _INCOME.fullmatch(body):
+            return "income_recruitment"
+        if _ASK_TASK.fullmatch(body):
+            return "piecework"
+        if not internal_question:
+            if _PIECEWORK.fullmatch(body) or _TASK_FIRST.fullmatch(body):
+                return "piecework"
+            if _PIECEWORK_REVIEW.fullmatch(body):
+                return "piecework_review"
+    return None
+
+
+def detect(message, *, has_contact=False, include_review=False):
     """Return a stable rule ID, without retaining text or reading sender names.
 
     Features must co-occur in a bounded paragraph/window. A lone link/contact,
     price, crypto token, sports term or homophone is never sufficient.
+    Only the semantic review gate may opt in to the non-actionable review hint.
     """
     if quoted_or_code(message):
         return None
     if video_pitch(message):
         return "video_earnings"
+    job = recruitment(message)
+    if job and (include_review or job != "piecework_review"):
+        return job
     content = message.get("text") or message.get("caption") or ""
     if re.search(r"[“”「」『』]|被骗|靠谱吗",content):
         return None
@@ -129,7 +216,8 @@ def hit(message, settings):
 
 def page(bot, cid):
     conf, b = bot.store.settings(cid), bot._button
-    text = TITLE + "\n" + MODES[conf["promotion_mode"]] + "\n\n" + DESCRIPTION + "\n\n" + HINT + "\n\n" + EFFECT
+    text = TITLE + "\n" + MODES[conf["promotion_mode"]] + "\n\n" + DESCRIPTION
+    text += "\n" + RULES["income_recruitment"] + "\n\n" + HINT + "\n\n" + EFFECT
     text += "\n\n" + _ui('🛡️ 智能反垃圾') + ": " + (_ui('开') if conf["spam_guard_enabled"] else _ui('关'))
     keyboard = [[b(("✅ " if conf["promotion_mode"] == mode else "")+label, f"ad:{cid}:promotion:{mode}")
                  for mode, label in MODES.items()]]

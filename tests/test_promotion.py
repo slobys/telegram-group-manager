@@ -17,9 +17,76 @@ ENERGY = ("⚡ 转 USDT 别再烧 TRX!\n"
           "👉 @TRXGO_APP")
 GAMBLING = "菠莱足球篮球包赢 日赚5千"
 VIDEO = "看·这·就能铮！·唰/斗/音"
+PIECEWORK = "不想靠上班挣钱的，来做拍违停，最低都是一百一张"
+
+
+LATE_PITCH = "拍违停🚗，一百一张。手机像素高的来就行哦！"
+ASK_PITCH = "有想拍挪车🚗电话的吗？待遇一百一张"
+INCOME_PITCH = "我踏马，还在抱怨大环境不好？一天5万多，保底都3万，来几个不忙的兄弟，一个月包提奔驰大G，看我简届"
 
 
 class PromotionRulesTests(unittest.TestCase):
+    def test_job_pitch_order_and_question_boundaries(self):
+        for text in (LATE_PITCH, ASK_PITCH, "有想拍挪車電話的嗎？待遇100/張",
+                     "拍·违停，一张100元，手机清晰的来！", "有没有想拍违停的？每张给八十元"):
+            self.assertEqual(detect({"text": text}), "piecework", text)
+            self.assertEqual(detect({"caption": text}), "piecework", text)
+        for text in (INCOME_PITCH, INCOME_PITCH.replace("简届", "简屇"),
+                     "一天五万，保底三万，招几个兄弟，详情看我简介"):
+            self.assertEqual(detect({"text": text}), "income_recruitment", text)
+        for text in ("当前有空", "清纯甜美风", "主页展示着最新项目的情况。", "有想拍挪车电话的吗？",
+                     "拍违停，一百一张，手机像素高的来就行哦？", "有想拍违停的吗？一百一张靠谱吗？",
+                     "提前说一下，" + LATE_PITCH, "我看到" + ASK_PITCH, "曝光：" + INCOME_PITCH,
+                     ASK_PITCH + "？", "拍违停，手机像素高的来", "一天5万，保底3万，看我简介",
+                     "想招几个兄弟帮忙看我简介", "保底三万一天五万，来几个兄弟，看看这是骗局吗？"):
+            self.assertIsNone(detect({"text": text}), text)
+        for text in (LATE_PITCH, ASK_PITCH, INCOME_PITCH):
+            for extra in ({"quote":{"text":"举报"}}, {"reply_to_message":{"message_id": 5}},
+                          {"entities":[{"type":"code","offset":0,"length":2}]}):
+                self.assertIsNone(detect({"text": text, **extra}))
+
+    def test_piecework_requires_recruitment_task_and_pay_per_item(self):
+        for text in (
+            PIECEWORK,
+            "不想靠上班掙錢的，來做拍違停，最低都是一百一張",
+            "不想上班的来做，拍·违/停，每张至少１００元！",
+            "想赚外快的，来拍违停，一张给八十块",
+            "招募随手拍违停兼职，每单100元",
+            "想赚钱的来拍违章，最低100一张，详情看我签名",
+            "不想打工的，来做拍违停，最低100元/张",
+            "来做拍违停，一张赚100元",
+            "想赚外快的来拍违停，100/张",
+            "招募随手拍违停，每拍一张 100",
+            "招聘拍违停，一张100元 @example_hr",
+            "不想靠上班挣\u200b钱的\n来做拍违停\n最低都是一百一张 #23",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(detect({"text": text}), "piecework")
+                self.assertEqual(detect({"caption": text}), "piecework")
+
+    def test_piecework_excludes_discussion_and_fragments(self):
+        for text in (
+            "上班路上拍了违停，罚单一百一张", "不想靠上班挣钱的", "拍违停一百一张",
+            "不想上班了，来拍照，最低一百一张", "拍违停上传到哪里？", "来做拍违停",
+            "想赚钱的来做拍违停，罚款100元一张", "不想上班的来拍违停，一张照片有100辆车",
+            "招募用手机拍违停，审核通过后一张给100元", "想赚外快的，拍违停，保底一百一张",
+            "来了个拍违停的，一张100", "招聘拍违停，每张100像素", "100张违停照片",
+            "靠上班挣钱也能买车，今天违停罚了100元", "不想上班挣钱的来做拍违停，最低100",
+            "我朋友说" + PIECEWORK, "大家别信" + PIECEWORK, "“" + PIECEWORK + "”",
+            PIECEWORK + "这是真的吗", PIECEWORK + "？", "有人发：" + PIECEWORK,
+            "https://example.org/" + PIECEWORK, "/ask " + PIECEWORK,
+            "来做拍违停\n\n一百一张", "来做拍违停，最低100张", "来做拍违停，一张不给钱",
+        ):
+            self.assertIsNone(detect({"text": text}), text)
+        for extra in (
+            {"reply_to_message": {"message_id": 12}}, {"quote": {"text": "诈骗"}},
+            {"entities": [entity(PIECEWORK, PIECEWORK, "blockquote")]},
+            {"entities": [entity(PIECEWORK, PIECEWORK, "code")]},
+        ):
+            self.assertIsNone(detect({"text": PIECEWORK, **extra}))
+        self.assertIsNone(detect({"text": "来做拍违停", "from": {"first_name": "HR经理 看我签名 一百一张"},
+                                  "reply_markup": {"inline_keyboard": [[{"text": "一百一张"}]]}}))
+
     def test_video_pitch_requires_a_direct_hook_profit_and_video_task(self):
         for text in (
             VIDEO,
@@ -195,6 +262,18 @@ class PromotionWorkflowTests(unittest.TestCase):
 
     def deletes(self):
         return [p["message_id"] for m, p in self.api.calls if m == "deleteMessage"]
+
+    def test_piecework_first_post_respects_settings_and_audit(self):
+        self.group(PIECEWORK)
+        self.store.set(-1001, "promotion_mode", "observe")
+        self.group(PIECEWORK, mid=2)
+        self.store.set(-1001, "promotion_mode", "enforce")
+        self.group(PIECEWORK, mid=3, uid=1)
+        self.group(PIECEWORK, mid=4, uid=4)
+        self.assertEqual(self.deletes(), [4])
+        rows = self.store.audit_page(-1001)[0]
+        self.assertEqual({(r["rule_key"], r["outcome"]) for r in rows},
+                         {("按件计酬招揽", "observed"), ("按件计酬招揽", "deleted")})
 
     def test_slow_video_pitch_is_removed_on_first_post_and_after_long_gaps(self):
         self.store.set(-1001, "promotion_mode", "enforce")

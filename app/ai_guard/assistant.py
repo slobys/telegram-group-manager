@@ -80,6 +80,7 @@ class Assistant:
             self.activity.popitem(last=False)
 
     def forget(self, cid, ids=None):
+        self.engine.sweeps.forget(cid, ids)
         self.clear_dialogues(cid, ids=ids)
         if ids is None:
             self.history.pop(cid, None)

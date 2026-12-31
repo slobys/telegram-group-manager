@@ -7,6 +7,7 @@ from tests import test_ad_copy as media, test_group_video as video
 from app.ai_guard import unified
 from app.api import TelegramAPIError
 from tests import test_ai_guard as ai, test_rotation as rotation
+from tests.test_promotion import ASK_PITCH, INCOME_PITCH, LATE_PITCH, PIECEWORK
 
 CID = -1001
 
@@ -32,6 +33,100 @@ class UnifiedTests(ai.AIGuardFixture):
         self.assertFalse(self.deleted() or self.muted())
         self.bot.ai.cooldown.clear()
         self.bot.ai.classifier = self.classify
+
+    def test_job_pitch_questions_across_windows_and_single_action(self):
+        from app import slow_flood, rotation, group_ads
+        for mid, text in enumerate((LATE_PITCH, ASK_PITCH, INCOME_PITCH), 1):
+            msg = self.group(text, mid=mid, uid=mid+1)
+            self.drain()
+            self.assertTrue(slow_flood.promotional(msg), text)
+            self.assertEqual(rotation.classify(msg), ("job", 2))
+            self.assertEqual(group_ads.classify(msg), ("job", 2))
+            for extra in ({"forward_origin":{"type":"user"}}, {"quote":{"text":"举报"}}):
+                self.assertFalse(slow_flood.promotional({**msg, **extra}))
+                self.assertIsNone(group_ads.classify({**msg, **extra}))
+        self.assertEqual(self.deleted(), [1,2,3])
+        self.assertEqual(self.muted(), [2,3,4])
+        self.assertFalse(self.calls)
+        for mid, text in enumerate((ASK_PITCH + "？", "别信：" + INCOME_PITCH, "帮忙看一下" + LATE_PITCH), 10):
+            self.group(text, mid=mid, uid=mid)
+        self.drain()
+        self.assertEqual(self.deleted(), [1,2,3])
+
+    def test_piecework_first_post_and_replay_only_one_local_strike(self):
+        self.store.set(CID, "promotion_mode", "enforce")
+        for _ in range(2):
+            self.group(PIECEWORK, entities=[{"type":"bold", "offset":0, "length":len(PIECEWORK)}])
+            self.drain()
+        self.assertEqual(self.deleted(), [1])
+        self.assertEqual(self.muted(), [2])
+        self.assertFalse(self.calls)
+        case, = self.repo.cases(CID)
+        self.assertEqual((case["source"], case["category"], case["strike"]), ("local", "job", 1))
+        self.assertIn("piecework", case["reason"])
+        self.assertIn("按件计酬招揽", self.bot.ai_ui.page(1, CID, "cases")[0])
+
+    def test_piecework_review_does_not_act_on_unavailable_or_uncertain_model(self):
+        text = "招募用手机拍违停，审核通过后一张给100元"
+        local = self.bot.ai.control(1, CID, "analyze", {"text": text})["data"]["local"]
+        self.assertTrue(local["suspect"])
+        self.assertFalse(local["local_ad"])
+        self.assertNotIn("promotion", local["evidence"])
+        self.offline(text=text)
+        self.bot.ai.classifier = lambda *args: ({**ai.AD, "confidence": .7}, {"total": 100})
+        self.group("想赚外快的，拍违停，保底一百一张", mid=2)
+        self.drain()
+        self.assertFalse(self.deleted() or self.muted())
+        self.assertEqual({c["message_id"]: c["status"] for c in self.repo.cases(CID)},
+                         {1: "needs_review", 2: "observed"})
+
+    def test_piecework_preview_explains_hit_without_enforcing(self):
+        for text, expected in ((PIECEWORK, "明确的广告组合 · 按件计酬招揽"),
+                               ("想赚外快的，拍违停，保底一百一张", "疑似推广，需要进一步判断 · 按件计酬招揽")):
+            self.bot.ai_ui.drafts[1] = {"cid": CID, "form": "test", "expires": time.monotonic() + 120}
+            self.bot.ai_ui.input({"from": {"id": 1}, "text": text})
+            self.assertIn(expected, self.actions("sendMessage")[-1]["text"])
+        self.assertFalse(self.calls or self.deleted() or self.muted() or self.repo.cases(CID))
+
+    def test_piecework_disabled_local_rule_and_whitelist(self):
+        self.changes(local_enabled=False, semantic_enabled=False)
+        self.group(PIECEWORK)
+        self.drain()
+        self.assertFalse(self.deleted() or self.muted() or self.calls)
+        self.changes(local_enabled=True, semantic_enabled=True)
+        self.repo.list_change(CID, "user_white", "7", 1)
+        self.group(PIECEWORK, uid=7, mid=2)
+        self.drain()
+        self.assertFalse(self.deleted() or self.muted() or self.calls)
+        local = self.bot.ai.control(1, CID, "analyze", {"text": PIECEWORK})["data"]["local"]
+        self.assertTrue(local["local_ad"])
+        self.assertIn("piecework", local["signals"])
+        self.assertIn("promotion", local["evidence"])
+
+    def test_piecework_veto_and_edits(self):
+        self.changes(observe_only=True)
+        self.group(PIECEWORK)
+        self.drain()
+        self.assertFalse(self.deleted() or self.muted())
+        self.changes(observe_only=False)
+        self.group("拍违停一张罚100元",mid=2)
+        self.group(PIECEWORK,mid=3,quote={"text":"请核实"})
+        self.group("不想上班了，拍违停一百一张是真的吗？",mid=4)
+        self.group("别信这种广告：" + PIECEWORK,mid=5)
+        self.drain()
+        self.assertFalse(self.deleted() or self.muted() or self.calls)
+        self.group(PIECEWORK, mid=2, edit=True)
+        self.drain()
+        self.assertEqual(self.deleted(), [2])
+
+    def test_piecework_long_windows_only_include_actual_recruitment(self):
+        from app import slow_flood, rotation, group_ads
+        msg = {"text": PIECEWORK}
+        self.assertTrue(slow_flood.promotional(msg))
+        self.assertEqual(rotation.classify(msg), ("job",2))
+        self.assertEqual(group_ads.classify(msg), ("job",2))
+        for text in ("上班路上拍违停，一张罚一百", "我今天上班兼职日结，私聊我", "求证：" + PIECEWORK):
+            self.assertIsNone(group_ads.classify({"text":text}))
 
     def test_switch_is_reversible_scoped_and_no_preset_forces_full_review(self):
         original = self.store.settings(CID)

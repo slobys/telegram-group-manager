@@ -43,6 +43,7 @@ def render(db,cid,tz):
                           ('ad_edits','编辑后重新检测'),('flexible_rotation','不定时检测'),
                           ('qa','Ollama 问答'),('questions','主动答疑'),('review','群规复核'),('digest','总结采样'),('daily','自动日报')):
             body+=f'<p>{label}：{"开启" if config.get(key,False) else "关闭"}</p>'
+        body+=f'<p>定时广告筛查：{esc(config.get("sweep_minutes") or "关闭")}{" 分钟" if config.get("sweep_minutes") else ""}</p>'
         body+='<p>回复格式：'+('自动排版' if config.get('rich_replies',True) else '纯文本')+'</p>'
         if config.get('qa') and config.get('dialogue', True):
             limits = ' · '.join(esc(config.get(key, default)) + unit for key, default, unit in (

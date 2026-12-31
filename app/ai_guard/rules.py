@@ -93,6 +93,8 @@ def prepare(message, limit=800, *, fingerprint_only=False):
     # old results without recording another member's text or changing plain IDs.
     if quoted_or_code(message):
         body['quoted']=True
+    if any(message.get(k) for k in ('forward_from_chat','forward_date','is_automatic_forward','via_bot')):
+        body['forward']=True
     if any(e.get('type')=='text_mention' for _,e in _entities(message)):
         body['mention']=True
     video=message.get('video')
@@ -121,7 +123,7 @@ def prepare(message, limit=800, *, fingerprint_only=False):
             'forwarded':body['forward'],'has_contact':bool(mentions or domains or any(e.get('type') in ('text_link','text_mention') for _,e in _entities(message))),
             # Preserve the quote/reply veto locally without copying another user's message.
             'message':{'text':original,'caption':message.get('caption',''),'entities':message.get('entities',[]),
-                       'quote':body.get('quoted',False),
+                       'quote':body.get('quoted',False),'forward_origin':body['forward'],
                        'caption_entities':message.get('caption_entities',[]),'reply_markup':message.get('reply_markup',{})}}
 
 
@@ -169,7 +171,9 @@ def signals(item, config, black=(), white=()):
     if any(p.search(text[:512]) for p in compile_patterns(config['local_patterns'])): labels.append('custom_pattern')
     # Local score is a routing hint, never the model's confidence or punishment authority.
     classic=len(labels)>=2 and any(v in labels for v in ('solicitation','commercial','custom_pattern','blacklisted_domain'))
-    known=bool(promotion_detect(item['message']))
+    combination=promotion_detect(item['message'], include_review=True)
+    job_review=combination == "piecework_review"
+    known=bool(combination) and not job_review
     if not known and config.get("unified_enabled") and contact:
         # Accept one trailing contact only after an independently complete short pitch.
         from ..promotion import video_pitch
@@ -177,17 +181,27 @@ def signals(item, config, black=(), white=()):
         parts = raw.rsplit(None, 1)
         if len(parts) == 2 and (_LINK.fullmatch(parts[1]) or _MENTION.fullmatch(parts[1])):
             known = bool(video_pitch({**item["message"], "text": parts[0]}))
-    if item.get('media_text'):
-        known=known or bool(promotion_detect({'text':item['media_text']}, has_contact=contact))
+    if not known and item.get('media_text'):
+        media_rule=promotion_detect({'text':item['media_text']}, has_contact=contact)
+        if media_rule:
+            combination,known,job_review=media_rule,True,False
     direct=bool(known or cta and _OFFER.search(prose) and (price or contact))
     if entry: labels.append('profile')
     if benefit: labels.append('benefit')
     if pitch: labels.append('offer')
     if known: labels.append('combination')
+    if combination in ("piecework", "income_recruitment") or job_review:
+        labels.append("piecework" if job_review else combination)
+        # Only these complete pitches can use an internal rhetorical question.
+        # Never waive a quote, explicit report, warning or a question in a button.
+        if known and not item['message'].get('reply_markup') and not item.get("media_text"):
+            question=False
+        if "solicitation" not in labels:
+            labels.append("solicitation")
     score=min(100, 30*sell + 30*cta + 35*entry + 20*price + 20*benefit +
               15*pitch + 15*('contact' in labels) + 40*('custom_pattern' in labels)
-              + 40*('blacklisted_domain' in labels) + 80*known)
-    expanded=bool((entry and (pitch or benefit or sell or price)) or
+              + 40*('blacklisted_domain' in labels) + 80*known + 65*job_review)
+    expanded=bool(job_review or (entry and (pitch or benefit or sell or price)) or
                   (benefit and (cta or contact)) or (pitch and cta and price))
     risk=bool(item.get('recent_risk') and (cta or entry or sell or benefit or 'custom_pattern' in labels))
     if risk: score=min(100, score+25)

@@ -35,6 +35,9 @@ def classify(message, *, protect=True, qr_contact=False, review=False):
         return None
     _, body, _ = evidence
     if _DISCUSSION.search(body):
+        # Keep the general 上班 veto, except for a complete opt-in job pitch.
+        if "上班" in body and promotion.recruitment(message) == "piecework":
+            return "job", 2
         return None
     if _BET.fullmatch(body):
         return "gambling", 2

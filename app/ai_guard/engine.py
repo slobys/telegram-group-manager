@@ -16,7 +16,7 @@ from .config import AIConfig
 from .store import Repository
 from .assistant import Assistant, FEATURES
 from . import dialogue, ollama
-from . import rules, providers, images, unified
+from . import rules, providers, images, sweeps, unified
 
 LOG=logging.getLogger('groupguard.ai')
 REASON=_ui('AI 广告识别')
@@ -39,6 +39,7 @@ class Controller:
         self.verdicts=deque()
         self.controls=Queue(maxsize=64); self.closed=False; self.cooldown={}
         self.last_prune=0; self.server=None
+        self.sweeps=sweeps.Sweeps(self)
         self.assistant=Assistant(self)
 
     def _pool(self):
@@ -108,6 +109,10 @@ class Controller:
         item['thread']=message.get('message_thread_id',0)
         item['received']=int(time.time())
         if config['enabled'] and is_edit:
+            # A dismissed catch-up finding only referred to the old text.
+            self.repo.db.execute("UPDATE ai_cases SET status='cancelled' WHERE chat_id=? AND message_id=? "
+                                 "AND source='sweep' AND status IN ('needs_review','corrected','missing_permissions') "
+                                 "AND stage='none' AND version<>?", (cid,item['mid'],item['version']))
             self.repo.db.execute("UPDATE ai_cases SET stage='none',status='cancelled',strike=0 "
                                  "WHERE chat_id=? AND message_id=? AND stage='delete_wait' AND version<>?",
                                  (cid,item['mid'],item['version']))
@@ -176,6 +181,11 @@ class Controller:
                 if message.get('reply_to_message'):
                     item['capture'][0]['reply_to_message']={k:v for k,v in message['reply_to_message'].items()
                         if k in ('from','chat','message_id','message_thread_id','is_topic_message','forward_origin','sender_chat')}
+        if (config["enabled"] and config["sweep_minutes"] and not item.get("exact_memory")
+                and not gate["suspect"] and not gate["local_ad"] and not gate["protected"]):
+            # A Telegram photo is not marked normal until image checks finish.
+            # The sweep only receives its visible caption, never the file or OCR.
+            self.sweeps.capture(item, message, config)
         if (gate['normal'] or gate.get('full_only') and not config['semantic_enabled']) and not item.get('exact_memory'):
             if config['enabled']:
                 self.bot.store.stat(cid,'guard_passed')
@@ -291,6 +301,10 @@ class Controller:
             if memory_id: item={**item,'memory_id':memory_id}
             verdict={'label':'ad','confidence':1.,'category':'commercial','intent':'sell',
                      'reason':'administrator_confirmed_memory' if memory_id else 'multiple_local_promotion_signals'}
+            if not memory_id and "piecework" in gate["signals"]:
+                verdict.update(category="job",intent="redirect",reason="piecework_recruitment")
+            if not memory_id and "income_recruitment" in gate["signals"]:
+                verdict.update(category="job",intent="redirect",reason="income_recruitment")
             self._verdict(item,verdict,'memory' if memory_id else 'local')
             return
         if item.get('photo_id') and config['images_enabled'] and not item.get('image_hash'):
@@ -299,6 +313,8 @@ class Controller:
             return self._unavailable(item,'context_requires_review')
         if not gate.get('suspect'):
             return
+        if item.get("photo_id"):
+            self.sweeps.forget(item["cid"], [item["mid"]])
         if not config['semantic_enabled'] and not (item.get('image_hash') and config['images_enabled'] and item.get('jpeg')):
             if item.get("unified") and gate["strong"]:
                 return self._unavailable(item,'semantic_disabled')
@@ -388,6 +404,9 @@ class Controller:
             if time.monotonic()>control_deadline: break
         self.assistant.schedule()
         for key,flight in list(self.flights.items()):
+            if flight['kind']=='sweep':
+                self.sweeps.finish(key,flight)
+                continue
             if flight['kind']=='assistant':
                 self.assistant.finish(flight)
                 continue
@@ -525,11 +544,12 @@ class Controller:
         for row in due:
             self._step(row[0])
             if time.monotonic()>apply_deadline: break
+        self.sweeps.schedule()
         if time.monotonic()-self.last_prune>3600:
             self.repo.prune(); self.last_prune=time.monotonic()
 
     def _slots(self,profile):
-        return sum(f['kind'] in ('model','assistant') and f['profile'].pool==profile.pool
+        return sum(f['kind'] in ('model','assistant','sweep') and f['profile'].pool==profile.pool
                    for f in self.flights.values()) < profile.concurrency
 
     def _verdict(self,item,verdict,source):
@@ -705,7 +725,8 @@ class Controller:
                 or not self.bot.access.allowed(cid) or case['status']=='corrected' or not config['enabled'] or config['observe_only']
                 or self.unified.settings(cid)['observe_only'] or config['revision']!=previous.get('revision')
                 or self.repo.has(cid,'user_white',uid) or not self.repo.current(cid,case['message_id'],case['version'])
-                or int(time.time())-case['created_at']>600):
+                or case['source']=='sweep' and not self.sweeps.available(cid,config)
+                or int(time.time())-previous.get("queued_at",case["created_at"])>600):
             self.repo.update_case(case_id,stage='none',strike=0,status='cancelled' if case['status']!='corrected' else 'corrected'); return
         stage=case['stage']
         try:
@@ -729,7 +750,7 @@ class Controller:
                 if unified.active(config):
                     if case['source']=='backfill':
                         self.bot.store.stat(cid,'guard_backfill_ok')
-                    else:
+                    elif case['source']!='sweep':
                         self.unified.backfill(case,config)
                     self.unified.discard(cid,case['message_id'])
                 if delete_only: return
@@ -820,7 +841,17 @@ class Controller:
                 if not (old and old.route and new and new.route):
                     changes={**{k:False for k in FEATURES},**changes}
             if changes.get('images_enabled') is True and not all(images.capabilities().values()): raise ValueError('image_tools_unavailable')
+            if changes.get('profile',current['profile'])!=current['profile']:
+                changes={**changes,"sweep_minutes":0,"sweep_cleanup":False}
             effective = {**current, **changes}
+            if changes.get("sweep_minutes") or changes.get("sweep_cleanup"):
+                if not self.bot.access.models(cid): raise ValueError("model_access_denied")
+                if not ollama.local(self.config.profiles.get(effective["profile"])):
+                    raise ValueError("local_model_required")
+                if not self.sweeps.available(cid,effective):
+                    raise ValueError("sweep_inactive")
+                if changes.get("sweep_cleanup") and not self.bot.bot_can(cid,'can_delete_messages'):
+                    raise ValueError('missing_permissions')
             check_action = changes.get('observe_only') is False or (
                 unified.active(effective) and not effective["observe_only"] and
                 (not unified.active(current) or changes.get("unified_ladder") is True))
@@ -829,6 +860,7 @@ class Controller:
                     restrict and (not self.bot.is_supergroup(cid) or not self.bot.bot_can(cid,'can_restrict_members'))):
                 raise ValueError('missing_permissions')
             result=self.repo.configure(cid,changes,expected=data.get('revision'))
+            self.sweeps.forget(cid)
             if result['profile']!=current['profile']:
                 self.assistant.activity.pop(cid,None)
                 self.assistant.probes.pop(cid,None)
@@ -837,6 +869,17 @@ class Controller:
             if (not result['enabled'] or not result['qa'] or result['profile']!=current['profile']
                     or any(current[key]!=result[key] for key in dialogue.SETTINGS)):
                 self.assistant.clear_dialogues(cid)
+        elif op=='sweep_case':
+            conf=self.repo.config(cid)
+            case=self.repo.case(cid,int(data["id"]))
+            if (not case or case["source"]!="sweep" or case["status"]!="needs_review"
+                    or case["version"]!=data["version"] or conf["revision"]!=data["revision"]):
+                raise ValueError("stale_settings")
+            if data["action"]=="ignore":
+                self.repo.update_case(case["id"],status="corrected")
+            elif data["action"]!="remove" or not self.sweeps.remove(case,conf):
+                raise ValueError("sweep_stale")
+            result={"status": self.repo.case(cid,case["id"])["status"]}
         elif op=='clear_dialogues':
             if not self.bot.access.models(cid): raise ValueError('model_access_denied')
             if type(data.get('revision')) is not int or data['revision']!=self.repo.config(cid)['revision']:
@@ -916,11 +959,12 @@ class Controller:
 
     def shutdown(self):
         self.closed=True
+        self.sweeps.groups.clear()
         if self.server:
             self.server.shutdown(); self.server.server_close()
         if self.executor: self.executor.shutdown(wait=False,cancel_futures=True)
         if self.image_executor: self.image_executor.shutdown(wait=False,cancel_futures=True)
         if self.video_executor: self.video_executor.shutdown(wait=False,cancel_futures=True)
         for flight in self.flights.values():
-            if flight['kind'] in ('model','assistant') and flight['future'].cancelled():
+            if flight['kind'] in ('model','assistant','sweep') and flight['future'].cancelled():
                 self.repo.settle(flight['request_id'],{'input':0,'output':0,'total':0},cancelled=True)

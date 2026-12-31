@@ -19,6 +19,7 @@ DEFAULTS = {
     "unified_history": True, "unified_ladder": True, "unified_windows": True,
     "ad_mode": "enhanced", "review_score": 60, "risk_enabled": True, "second_review": True,
     "ad_edits": True, "flexible_rotation": True,
+    "sweep_minutes": 0, "sweep_cleanup": False,
     "enabled": False, "observe_only": True, "local_enabled": True,
     "semantic_enabled": True, "images_enabled": False, "profile": "default",
     "daily_tokens": 20000, "threshold": 0.95,
@@ -118,10 +119,15 @@ class Repository:
         for key, value in changes.items():
             if isinstance(DEFAULTS[key], bool) and type(value) is not bool:
                 raise ValueError("invalid_boolean")
-        from . import unified
+        from . import sweeps, unified
+        if "sweep_minutes" in changes and (
+                type(changes["sweep_minutes"]) is not int or changes["sweep_minutes"] not in sweeps.INTERVALS):
+            raise ValueError("invalid_policy")
         reset = any(config[k] != v for k,v in changes.items() if k in unified.KEYS | {"enabled","observe_only"}) and (
             config["unified_enabled"] or changes.get("unified_enabled"))
         config.update(changes)
+        if not config["sweep_minutes"]:
+            config["sweep_cleanup"] = False
         if not isinstance(config["unified_mode"],str) or config["unified_mode"] not in unified.PRESETS:
             raise ValueError("invalid_policy")
         if (not isinstance(config["ad_mode"], str) or config["ad_mode"] not in MODERATION_MODES
@@ -285,7 +291,11 @@ class Repository:
         row=self.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND id=?",(cid,case_id)).fetchone()
         return dict(row) if row else None
 
-    def cases(self, cid, limit=20):
+    def cases(self, cid, limit=20, *, sweeps_only=False):
+        if sweeps_only:
+            return [dict(r) for r in self.db.execute(
+                "SELECT * FROM ai_cases WHERE chat_id=? AND source='sweep' ORDER BY id DESC LIMIT ?",
+                (cid, min(100,max(1,int(limit)))))]
         return [dict(r) for r in self.db.execute("SELECT * FROM ai_cases WHERE chat_id=? ORDER BY id DESC LIMIT ?",(cid,min(100,max(1,int(limit)))))]
 
     def record(self, item, verdict, source, status='observed'):
@@ -334,7 +344,7 @@ class Repository:
 
     def feedback(self, cid, case_id, actor, label):
         case=self.case(cid,case_id)
-        if not case or case['source']=='rule' or label not in ('ad','normal'):
+        if not case or case['source'] in ('rule','sweep') or label not in ('ad','normal'):
             raise ValueError("invalid_feedback")
         with self.transaction():
             self.db.execute("INSERT INTO ai_feedback(chat_id,case_id,actor,label,created_at) VALUES(?,?,?,?,?)",(cid,case_id,actor,label,int(time.time())))
