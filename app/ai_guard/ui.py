@@ -11,7 +11,7 @@ from collections import OrderedDict
 from ..i18n import render, msg
 from .management import safe_error
 from .assistant import FEATURES, FAILURES
-from .dialogue import PRESETS, SETTINGS
+from .dialogue import MODES, PRESETS, SETTINGS
 from .ollama import local as local_model, SECRET
 from .config import ROUTES
 
@@ -35,10 +35,16 @@ REPLY_FORMATS={
 }
 DIALOGUE_LABELS={
     'dialogue':('🧠 对话记忆','🧠 Conversation memory'),
+    'dialogue_mode':('记忆模式','Sharing mode'),
     'followups':('💬 直接续聊（无需问号）','💬 Continue without a question mark'),
     'dialogue_turns':('记忆轮数','Turns'),
     'dialogue_minutes':('有效期（分钟）','Lifetime in minutes'),
     'dialogue_chars':('历史字数上限','History characters'),
+}
+MODE_HELP={
+    'personal':('只有提问者回复自己的 AI 答案才能接上前文。','Only the asker can continue by replying to their AI answer.'),
+    'reply':('任何成员都能回复 AI 答案继续讨论。各条回复分开，单独提问另起对话。','Anyone can reply to an AI answer. Replies branch separately. Standalone questions start fresh.'),
+    'topic':('在 Telegram 话题中，单独发 /ask 或 @机器人 会接上最近的指定问答。手动回复优先，主动答疑不改变主讨论。普通群按回复共享。','In a forum topic, /ask or a mention continues the latest explicit Q&A. Replies take priority. Auto-answers do not redirect the discussion. Other chats use shared replies.'),
 }
 
 DOC='https://slobys.github.io/telegram-group-manager/moderation/ai-guard.html'
@@ -113,9 +119,9 @@ class GuardUI:
             kb.append([b(tr('⚙️ 模型与策略','⚙️ Models and policy'),route('view','config'))])
             kb.append([b(('✅ ' if conf['enabled'] else '⭕ ')+tr('AI 群管总开关','Master switch'),route('toggle','enabled'))])
             if conf['qa'] and conf['dialogue']:
-                lines.append(tr('回复自己的 AI 答案可继续对话。/new 重开当前话题，/forget 清除你在本群的问答记忆。',
-                                'Reply to your own AI answer to continue. /new resets this topic, /forget clears your Q&A in this group.'))
-            kb.append([b(tr(*DIALOGUE_LABELS['dialogue'])+' · '+(tr('开启','On') if conf['dialogue'] else tr('关闭','Off')),route('view','dialogue'))])
+                lines.append(tr(*MODE_HELP[conf['dialogue_mode']]))
+            mode=tr(*MODES[conf['dialogue_mode']]) if conf['dialogue'] else tr('关闭','Off')
+            kb.append([b(tr(*DIALOGUE_LABELS['dialogue'])+' · '+mode,route('view','dialogue'))])
             for key,labels in OPTIONS.items():
                 if key=='questions' and not conf['qa'] or key=='daily' and not conf['digest']: continue
                 kb.append([b(('✅ ' if conf[key] else '⭕ ')+tr(*labels),route('toggle',key))])
@@ -133,14 +139,21 @@ class GuardUI:
             lines.append(tr('🧠 对话记忆 · 仅本群','🧠 Conversation memory · This group'))
             if not (conf['enabled'] and conf['qa'] and local_model(profile)):
                 lines.append(tr('当前未运行。请在本地助手选择模型，打开总开关和指定问答。','Inactive. Select Ollama and enable the master switch and Ask the bot.'))
-            lines.append(tr('用 /ask 提问，再回复机器人给你的回答。只沿用你在本群、当前话题、这条对话里的前文。回答在群内公开。',
-                            'Ask with /ask, then reply to your own answer. Context stays in your thread, group and topic. Answers are public in the group.'))
+            if conf['dialogue']:
+                mode=conf['dialogue_mode']
+                lines += [tr(*MODES[mode]),tr(*MODE_HELP[mode])]
+            else:
+                lines.append(tr('记忆已关闭，每次单独回答。','Memory is off. Each question stands alone.'))
+            lines.append(tr('不跨群或话题读取问答。回答在群内公开。/new 另起对话，/forget 清除你的本群记忆。',
+                            'No context crosses groups or topics. Answers are public. /new starts fresh, /forget clears your memory in this group.'))
             lines.append(tr('每轮为一问一答。仅存内存，到期或重启后清除。更改下方设置会清空本群问答记忆。',
                             'One turn is a question and answer. In RAM only, lost on expiry or restart. Changing these settings clears group Q&A memory.'))
             for key in ('dialogue','followups'):
                 if key=='followups' and not conf['dialogue']: continue
                 kb.append([b(('✅ ' if conf[key] else '⭕ ')+tr(*DIALOGUE_LABELS[key]),route('dialog',key))])
             if conf['dialogue']:
+                for key,label in MODES.items():
+                    kb.append([b(('✅ ' if key==conf['dialogue_mode'] else '')+tr(*label),route('dialog','dialogue_mode='+key))])
                 for key,options in PRESETS.items():
                     kb.append([b(tr(*DIALOGUE_LABELS[key])+' · '+str(conf[key]),route('view','dialogue'))])
                     kb.append([b(('✅ ' if conf[key]==n else '')+str(n),route('dialog',f'{key}={n}')) for n in options])
@@ -148,10 +161,11 @@ class GuardUI:
                    [b(tr('📖 功能说明','📖 How it works'),route('view','dialogue_help'))],
                    [b(tr('🏠 返回本地助手','🏠 Back to assistant'),route('view','assistant'))]]
         elif tab=='dialogue_help' and models:
-            lines += [tr('同一话题中回复自己收到的 AI 回答即可追问。关掉直接续聊时，请在回复中加问号或使用 /ask。关掉记忆后只做单轮回答。',
-                         'Reply to an AI answer you received. With follow-ups off, use a question mark or /ask in your reply. With memory off, each question stands alone.'),
-                      tr('单独发送 /ask 或 @机器人 会另起一条对话。/new 清除你在当前话题的记忆。/forget 清除你在本群所有话题的记忆。',
-                         'A standalone /ask or mention starts a separate chain. /new resets your current topic. /forget clears your memory across this group.'),
+            lines.extend(tr(*label)+'\n'+tr(*MODE_HELP[key]) for key,label in MODES.items())
+            lines += [tr('关闭直接续聊后，请在回复中加问号或使用 /ask。关闭记忆后只做单轮回答。普通聊天不加入上下文。',
+                         'With direct follow-ups off, use a question mark or /ask in your reply. Memory off means single answers. Ordinary chats are excluded.'),
+                      tr('/new 清除你当前话题的记忆，下次单独提问从头开始。/forget 清除你在本群所有话题的记忆。依赖这些内容的追问也会失效。',
+                         '/new clears your current topic and starts fresh. /forget clears your memory across this group. Dependent branches expire too.'),
                       tr('不回读聊天记录。历史按轮数、时长和字数限制，额度不足时优先舍弃较早的内容。清除不删除群消息，不影响广告记忆和总结。',
                          'No chat history fetch. Context is bounded by turns, age, size and budget. Clearing does not delete messages or affect ad memory or summaries.')]
             kb.append([b(tr('⬅️ 返回对话记忆','⬅️ Back to conversation memory'),route('view','dialogue'))])
@@ -242,7 +256,8 @@ class GuardUI:
                     token=self.choice(uid,cid,{'kind':kind,'value':value,'remove':True})
                     kb.append([b('− '+value[:30],route('remove',token))])
             lines.append(tr('单个黑名单网址只作为疑似信号，不会单独触发封禁；白名单只影响AI模块。','One blocked domain is only a suspicion signal, never a standalone ban; allowlists affect this module only.'))
-        kb += [[{'text':tr('📖 功能说明与配置','📖 Guide and setup'),'url':DOC}],
+        guide=DOC.replace('ai-guard.html','ollama.html#多轮对话记忆') if tab in ('dialogue','dialogue_help') else DOC
+        kb += [[{'text':tr('📖 功能说明与配置','📖 Guide and setup'),'url':guide}],
                [b(tr('🔄 刷新','🔄 Refresh'),route('view',tab))]]
         if tab!='home': kb.append([b(tr('⬅️ 返回AI群管','⬅️ AI moderation'),route('view','home'))])
         return '\n\n'.join(lines)[:3900],kb
@@ -266,6 +281,9 @@ class GuardUI:
                     'local_patterns':('本地正则规则','Local patterns')}
             lines=[]
             for key,value in data['changes'].items():
+                if key=='dialogue_mode':
+                    lines += [tr('记忆模式','Sharing mode')+' · '+tr(*MODES[value]),tr(*MODE_HELP[value])]
+                    continue
                 if key=='rich_replies':
                     lines.append(tr('回复格式 · ','Reply format · ')+tr(*REPLY_FORMATS['rich' if value else 'plain']))
                     lines.append(tr('仅影响之后的问答、总结和日报。','Only affects future answers, summaries and daily posts.'))
@@ -282,9 +300,11 @@ class GuardUI:
                 lines.append(tr('请先告知群成员。内存保留24小时内最多60条脱敏片段，生成总结时发送给本地模型。','Notify members first. Up to 60 masked excerpts in RAM for 24h, sent to your local model for summaries.'))
             if any(data['changes'].get(x) for x in ('qa','questions','daily')):
                 lines.append(tr('机器人会在群内发言，仅检测模式下也会发送。','Public messages may be sent even in detect-only mode.'))
-            if data['changes'].get('qa'):
-                if self.bot.ai.repo.config(cid)['dialogue']:
-                    lines.append(tr('对话记忆已开启，按用户和话题临时保留问答。可在本地助手 → 对话记忆调整。','Conversation memory is on, separated by user and topic. Adjust it under Local assistant → Conversation memory.'))
+            if data['changes'].get('qa') or data['changes'].get('dialogue'):
+                current=self.bot.ai.repo.config(cid)
+                if data['changes'].get('dialogue',current['dialogue']):
+                    mode=current['dialogue_mode']
+                    lines += [tr(*MODES[mode]),tr(*MODE_HELP[mode])]
             if 'profile' in data['changes']:
                 lines.append(tr('切换配置会清空摘要素材和问答记忆。快捷线路间切换保留助手开关，随后请测试连接。切换其他模型会关闭助手功能。',
                                 'Switching clears excerpts and Q&A memory. Quick routes keep assistant switches. Test after switching. Other profile changes turn features off.'))
@@ -347,6 +367,8 @@ class GuardUI:
                 key,sep,number=arg.partition('=')
                 if not sep and key in ('dialogue','followups'):
                     value=not conf[key]
+                elif key=='dialogue_mode' and number in MODES:
+                    value=number
                 elif key in PRESETS and number in {str(n) for n in PRESETS[key]}:
                     value=int(number)
                 else:

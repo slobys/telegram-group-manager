@@ -5,7 +5,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
-from .dialogue import PRESETS
+from .dialogue import DEFAULT_MODE, MODES, PRESETS
 
 DEFAULTS = {
     "enabled": False, "observe_only": True, "local_enabled": True,
@@ -14,7 +14,7 @@ DEFAULTS = {
     "mute_minutes": [1440, 10080, 0], "retention_days": 7,
     "content_chars": 800, "local_patterns": [],
     "qa": False, "questions": False, "review": False, "watch": [], "rich_replies": True,
-    "dialogue": True, "followups": True, "dialogue_turns": 5, "dialogue_minutes": 30, "dialogue_chars": 4000,
+    "dialogue": True, "dialogue_mode": DEFAULT_MODE, "followups": True, "dialogue_turns": 5, "dialogue_minutes": 30, "dialogue_chars": 4000,
     "digest": False, "daily": False, "digest_hour": 21,
 }
 
@@ -93,6 +93,8 @@ class Repository:
             if isinstance(DEFAULTS[key], bool) and type(value) is not bool:
                 raise ValueError("invalid_boolean")
         config.update(changes)
+        if not isinstance(config["dialogue_mode"], str) or config["dialogue_mode"] not in MODES:
+            raise ValueError("invalid_policy")
         if any(type(config[k]) is not int or config[k] not in options for k, options in PRESETS.items()):
             raise ValueError("invalid_policy")
         if (type(config['digest_hour']) is not int or not 0 <= config['digest_hour'] <= 23

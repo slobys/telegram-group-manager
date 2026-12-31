@@ -4,6 +4,8 @@ import json
 import sqlite3
 from datetime import datetime
 
+from .dialogue import DEFAULT_MODE, MODES
+
 
 def render(db,cid,tz):
     esc=lambda value:html.escape(str(value),quote=True)
@@ -29,7 +31,8 @@ def render(db,cid,tz):
         if config.get('qa') and config.get('dialogue', True):
             limits = ' · '.join(esc(config.get(key, default)) + unit for key, default, unit in (
                 ('dialogue_turns', 5, ' 轮'), ('dialogue_minutes', 30, ' 分钟'), ('dialogue_chars', 4000, ' 字')))
-            body+='<p>对话记忆：'+limits+' · 直接续聊：'+('开启' if config.get('followups',True) else '关闭')+'</p>'
+            mode=MODES[config.get('dialogue_mode',DEFAULT_MODE)][0]
+            body+='<p>对话记忆：'+esc(mode)+' · '+limits+' · 直接续聊：'+('开启' if config.get('followups',True) else '关闭')+'</p>'
         else:
             body+='<p>对话记忆：未启用</p>'
         body+='<p>禁言分钟阶梯（0为永久）：'+esc(config.get('mute_minutes',[1440,10080,0]))+'</p></div>'

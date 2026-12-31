@@ -23,9 +23,9 @@
 | 精确调整阈值 | /guardset flood_limit 7（推荐私聊机器人通过按钮调整） |
 | 域名白名单 | /allowdomain example.com、/deldomain example.com、/domains |
 | 群规 | /setrules 请文明交流、/rules |
-| [Ollama 群内问答](moderation/ollama.md) | 群管理员开启指定问答后，在群里发送 `/ask 你的问题`，回复自己的 AI 答案可继续对话 |
-| [`/new`](moderation/ollama.md#多轮对话记忆) | 在群里清除自己当前话题的问答记忆，用 `/ask` 重新开始 |
-| [`/forget`](moderation/ollama.md#多轮对话记忆) | 在群里清除自己在该群全部话题的问答记忆，不删除聊天消息 |
+| [Ollama 群内问答](moderation/ollama.md) | 群管理员开启指定问答后，在群里发送 `/ask 你的问题`，默认使用回复共享，同一话题的成员可以回复同一条 AI 答案分别追问 |
+| [`/new`](moderation/ollama.md#多轮对话记忆) | 清除自己当前话题的问答记忆，单独发 `/ask` 重新开始。依赖旧内容的分支也会失效 |
+| [`/forget`](moderation/ollama.md#多轮对话记忆) | 清除自己在该群全部话题的问答记忆及依赖它的分支，不删除聊天消息 |
 | 自动回复 | /addreply 帮助,教程 \| 请联系管理员、/delreply 帮助,教程、/replies |
 | 静默封禁 | 回复违规消息，发送 /dban（删消息+封禁） |
 | 其他处罚 | 回复用户消息 /warn、/unwarn、/mute 60、/unmute、/ban、/kick |

@@ -39,12 +39,17 @@ FAILURES = {
 }
 
 
-def question(bot, message, auto, linked=False):
-    text = (message.get("text") or "").strip()
+def addressed(bot, text):
     name = re.escape(bot.username)
     match = re.match(rf"^/ask(?:@{name})?(?:\s+|$)|^@{name}(?:[，,：:\s]+|$)", text, re.IGNORECASE)
-    if match:
-        return text[match.end() :].strip()
+    return text[match.end() :].strip() if match else None
+
+
+def question(bot, message, auto, linked=False):
+    text = (message.get("text") or "").strip()
+    explicit = addressed(bot, text)
+    if explicit is not None:
+        return explicit
     if text.startswith("/"):
         return ""
     reply = message.get("reply_to_message") or {}
@@ -84,16 +89,13 @@ class Assistant:
                 rows.pop(mid, None)
 
     def clear_dialogues(self, cid, uid=None, topic=None, ids=None):
-        self.dialogues.clear(cid, uid, topic, ids)
+        invalid = self.dialogues.clear(cid, uid, topic, ids)
         # A running model request cannot be recalled. Discard its result and still settle usage.
         for t in [*self.engine.waiting, *self.engine.flights.values()]:
-            if not t.get("scope") or not dialogue.matches(t["scope"], cid, uid, topic):
+            if not t.get("scope") or not dialogue.matches(t["scope"], cid, topic=topic):
                 continue
-            if (
-                ids is not None
-                and t["item"]["mid"] not in ids
-                and not set(ids).intersection(t["sources"])
-            ):
+            own = ids is None and (uid is None or uid == t["scope"][1])
+            if not own and t["item"]["mid"] not in invalid and invalid.isdisjoint(t["sources"]):
                 continue
             if "future" in t:
                 t["discard"] = True
@@ -108,8 +110,10 @@ class Assistant:
         if not conf["qa"]:
             return True
         cid, uid = item["cid"], item["uid"]
+        scope, _ = self.context(item, message, conf)
+        if conf["dialogue"] and conf["dialogue_mode"] == "topic" and scope[2]:
+            self.set_limit((*scope, "start"), time.monotonic() + 60 * conf["dialogue_minutes"])
         if command == "/new":
-            scope, _ = self.context(item, message, conf)
             self.clear_dialogues(cid, uid, scope[2])
             # Permit an immediate new question, at most once per member per 30s.
             if conf["dialogue"] and not self.throttle((cid, "reset_credit", uid), 30):
@@ -125,6 +129,12 @@ class Assistant:
                     "已清除你在本群所有话题的问答记忆。"
                     if cn
                     else "Your Q&A memory in this group was cleared."
+                )
+            if conf["dialogue"] and conf["dialogue_mode"] != "personal":
+                notice += (
+                    " 依赖已清除内容的追问也已失效。"
+                    if cn
+                    else " Replies relying on cleared context have expired too."
                 )
             options = {"message_thread_id": item["thread"]} if item["thread"] else {}
             self.bot.send(
@@ -156,7 +166,7 @@ class Assistant:
             or (reply.get("chat") or {}).get("id", scope[0]) != scope[0]
         ):
             return scope, []
-        turns = self.dialogues.history(scope, parent)
+        turns = self.dialogues.history(scope, parent, conf)
         # Non-forum supergroups can assign a thread on the first reply to a root post.
         if (
             not turns
@@ -164,10 +174,25 @@ class Assistant:
             and not (message.get("is_topic_message") or message["chat"].get("is_forum"))
         ):
             general = (scope[0], scope[1], 0)
-            candidate = self.dialogues.history(general, parent)
+            candidate = self.dialogues.history(general, parent, conf)
             if candidate and scope[2] in candidate[-1].origin:
                 return general, candidate
         return scope, turns
+
+    def topic_question(self, scope, message, conf):
+        """Only explicit, standalone forum questions may start or pick up shared topic context."""
+        reply = message.get("reply_to_message")
+        return not (
+            not conf["dialogue"]
+            or conf["dialogue_mode"] != "topic"
+            or not scope[2]
+            or not message.get("is_topic_message")
+            or message.get("external_reply")
+            or message.get("quote")
+            or message.get("reply_to_story")
+            or (reply and not (reply.get("forum_topic_created") and reply.get("message_id") == scope[2]))
+            or not addressed(self.bot, message["text"].strip())
+        )
 
     def throttle(self, key, seconds):
         now = time.monotonic()
@@ -240,13 +265,20 @@ class Assistant:
                 for r in self.bot.store.replies(cid)
             ):
                 return
+            # Pin the parent on arrival so a queued question never switches branches.
+            linked = bool(turns)
             now = time.monotonic()
+            topic_question = not linked and self.topic_question(scope, message, conf)
+            if topic_question and self.limits.get((*scope, "start"), 0) <= now:
+                parent = self.dialogues.latest(scope)
+                turns = self.dialogues.history(scope, parent, conf)
             slot = max(now, self.limits.get((cid, "reply"), 0))
             fresh = (*scope, "fresh")
-            if turns or conf["dialogue"] and self.limits.get(fresh, 0) > now:
-                if slot > now + 6:
-                    return
-            elif slot > now or self.limits.get((cid, "question", uid), 0) > now:
+            reset = conf["dialogue"] and self.limits.get(fresh, 0) > now
+            if not linked and not reset and self.limits.get((cid, "question", uid), 0) > now:
+                return
+            # A small burst of replies may wait for the existing per-group cadence.
+            if slot > now + (18 if turns or reset else 0):
                 return
             self.enqueue(
                 cid,
@@ -255,9 +287,12 @@ class Assistant:
                 data={"question": ollama.project(query, 600)},
                 scope=scope,
                 turns=turns,
+                topic_candidate=topic_question,
                 not_before=slot,
             )
-            if not turns:
+            if not linked:
+                if topic_question:
+                    self.limits.pop((*scope, "start"), None)
                 self.limits.pop(fresh, None)
                 self.set_limit((cid, "question", uid), now + 30)
             self.set_limit((cid, "reply"), slot + 6)
@@ -300,7 +335,18 @@ class Assistant:
         )
 
     def enqueue(
-        self, cid, kind, *, item=None, actor=None, data=None, refs=(), scope=None, turns=(), not_before=0
+        self,
+        cid,
+        kind,
+        *,
+        item=None,
+        actor=None,
+        data=None,
+        refs=(),
+        scope=None,
+        turns=(),
+        not_before=0,
+        topic_candidate=False,
     ):
         engine = self.engine
         conf = self.repo.config(cid)
@@ -352,6 +398,7 @@ class Assistant:
                 sources=tuple(mid for turn in turns for mid in (turn.question_id, turn.answer_id)),
                 not_before=not_before,
                 remember=conf["dialogue"],
+                topic_candidate=topic_candidate,
             )
         engine.waiting.append(task)
 
@@ -384,7 +431,7 @@ class Assistant:
             if not all(mid in rows and rows[mid][1] == v for mid, v in t["refs"]):
                 return False
         if t.get("parent"):
-            turns = self.dialogues.history(t["scope"], t["parent"])
+            turns = self.dialogues.history(t["scope"], t["parent"], conf)
             if t["sources"] != tuple(
                 mid for turn in turns for mid in (turn.question_id, turn.answer_id)
             ):
@@ -413,12 +460,11 @@ class Assistant:
         if t["op"] != "probe" and engine.cooldown.get(p.name, 0) > time.monotonic():
             return self.fail(t, "provider_cooldown")
         request_id = uuid.uuid4().hex
+        conf = self.repo.config(cid)
         if t.get("parent"):
-            t["input"]["history"] = [
-                {"question": turn.question, "answer": turn.answer}
-                for turn in self.dialogues.history(t["scope"], t["parent"])
-            ]
-        cap = self.repo.config(cid)["daily_tokens"]
+            turns = self.dialogues.history(t["scope"], t["parent"], conf)
+            t["input"]["history"] = dialogue.project(turns, t["scope"][1])
+        cap = conf["daily_tokens"]
         while True:
             amount = ollama.estimate(ollama.payload(p, t["op"], t["input"]))
             if self.repo.reserve(request_id, cid, p, amount, cap):
@@ -455,6 +501,7 @@ class Assistant:
                 task["input"]["question"],
                 ollama.project(source, 1500),
                 self.repo.config(destination),
+                topic_candidate=task["topic_candidate"],
             )
 
     def finish(self, t):
