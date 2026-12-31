@@ -1741,7 +1741,7 @@
     "app/flood_ui.py:560",
     "app/service.py:63",
     "app/service.py:87",
-    "app/feature_help.py:520"
+    "app/feature_help.py:515"
   ],
   "至少{p0}个账号": [
     "app/flood_ui.py:253"
@@ -1759,7 +1759,7 @@
     "app/flood_ui.py:372",
     "app/flood_ui.py:583",
     "app/service.py:500",
-    "app/feature_help.py:516"
+    "app/feature_help.py:511"
   ],
   "⬅️ 返回防刷屏": [
     "app/flood_ui.py:553",
@@ -1775,7 +1775,7 @@
     "app/flood_ui.py:460",
     "app/service.py:498",
     "app/service.py:611",
-    "app/feature_help.py:520"
+    "app/feature_help.py:515"
   ],
   "永久": [
     "app/flood_ui.py:650",
@@ -1887,11 +1887,11 @@
   ],
   "📖 群规": [
     "app/member_ui.py:144",
-    "app/feature_help.py:545"
+    "app/feature_help.py:540"
   ],
   "🆔 我的ID": [
     "app/member_ui.py:144",
-    "app/feature_help.py:546"
+    "app/feature_help.py:541"
   ],
   "当前不是群成员或验证未完成。": [
     "app/member_ui.py:39"
@@ -1905,8 +1905,8 @@
   "未知功能说明，请重新打开功能页。": [
     "app/member_ui.py:59",
     "app/service.py:988",
-    "app/feature_help.py:528",
-    "app/feature_help.py:536"
+    "app/feature_help.py:523",
+    "app/feature_help.py:531"
   ],
   "📖 群规\n": [
     "app/member_ui.py:63"
@@ -2079,7 +2079,7 @@
   ],
   "🎉 免费抽奖": [
     "app/service.py:62",
-    "app/feature_help.py:544"
+    "app/feature_help.py:539"
   ],
   "🔗 链接管理": [
     "app/service.py:62"
@@ -2123,11 +2123,11 @@
   ],
   "🪙 积分签到": [
     "app/service.py:70",
-    "app/feature_help.py:542"
+    "app/feature_help.py:537"
   ],
   "🎁 积分商城": [
     "app/service.py:71",
-    "app/feature_help.py:543"
+    "app/feature_help.py:538"
   ],
   "📊 今日统计": [
     "app/service.py:71"
@@ -3725,13 +3725,13 @@
     "app/language_ui.py:20",
     "app/feature_help.py:486",
     "app/feature_help.py:490",
-    "app/feature_help.py:506",
-    "app/feature_help.py:508",
-    "app/feature_help.py:510",
-    "app/feature_help.py:512",
+    "app/feature_help.py:501",
+    "app/feature_help.py:503",
+    "app/feature_help.py:505",
+    "app/feature_help.py:507",
     "app/feature_help.py:435",
     "app/feature_help.py:439",
-    "app/feature_help.py:516"
+    "app/feature_help.py:511"
   ],
   "⬅️ 返回": [
     "app/language_ui.py:22"
@@ -3957,10 +3957,13 @@
     "app/feature_help.py:441"
   ],
   "🌐 在线详细文档": [
-    "app/feature_help.py:522"
+    "app/feature_help.py:517"
   ],
   "⬅️ 返回本功能": [
-    "app/feature_help.py:523"
+    "app/feature_help.py:518"
+  ],
+  "默认智能增强，仅送审可疑内容。全量审核也会提交普通文字。默认仅检测，自动处罚需要删帖和限制成员权限，管理员豁免。": [
+    "app/feature_help.py:440"
   ],
   "OCR引擎未启用或未安装。\n在服务器SSH运行 gg ocr，选择1，等待构建并重启机器人。\n之后回到本页选择“仅审核”或“自动删除”。安装引擎不会自动开启各群OCR。": [
     "app/ocr.py:32"

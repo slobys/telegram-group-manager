@@ -1122,7 +1122,7 @@
   "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Nécessite l’anti-spam intelligent. Désactivé par défaut ; observez d’abord. Ne lit ni les noms, ni l’historique, ni le texte dans les images.",
   "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "L’observation globale est prioritaire. Les suppressions automatiques peuvent compter pour la mise en sourdine cumulée ; les autres règles restent indépendantes.",
   "🧠 AI 智能群管": "🧠 Modération IA du groupe",
-  "仅疑似广告调用AI；默认仅检测。需要删除消息和限制成员权限，管理员豁免。": "Seuls les messages suspects vont à l’IA ; détection seule par défaut. Droits de suppression et de restriction requis ; administrateurs exemptés.",
+  "默认智能增强，仅送审可疑内容。全量审核也会提交普通文字。默认仅检测，自动处罚需要删帖和限制成员权限，管理员豁免。": "Par défaut, le mode renforcé envoie uniquement les contenus suspects. Le mode intégral envoie aussi le texte ordinaire. Détection seule par défaut. Les sanctions exigent les droits de suppression et de restriction. Les administrateurs sont exemptés.",
   "模型密钥通过服务器环境变量配置。低置信度、请求失败或额度耗尽均不处罚。": "Les clés du modèle sont définies dans l’environnement du serveur. Faible confiance, échecs ou quota épuisé ne déclenchent aucune sanction.",
   "禁言阶梯默认24小时、7天、永久；误判可复核并撤销本模块禁言。": "Durées par défaut : 24 heures, 7 jours, permanent. Les faux positifs peuvent être révisés et les restrictions de ce module annulées.",
   "AI 广告识别": "Détection publicitaire IA",

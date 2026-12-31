@@ -1122,7 +1122,7 @@
   "需要开启智能反垃圾。默认关闭，先观察；不读取昵称、历史消息或图片内文字。": "Cần bật chống rác thông minh. Mặc định tắt; hãy quan sát trước. Không đọc tên, lịch sử tin nhắn hoặc chữ trong ảnh.",
   "全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。": "Quan sát toàn cục được ưu tiên. Xóa tự động có thể tính vào ngưỡng cấm chat tích lũy; các quy tắc khác hoạt động độc lập.",
   "🧠 AI 智能群管": "🧠 Quản trị nhóm bằng AI",
-  "仅疑似广告调用AI；默认仅检测。需要删除消息和限制成员权限，管理员豁免。": "Chỉ quảng cáo đáng ngờ được gửi tới AI; mặc định chỉ phát hiện. Cần quyền xóa và hạn chế; quản trị viên được miễn.",
+  "默认智能增强，仅送审可疑内容。全量审核也会提交普通文字。默认仅检测，自动处罚需要删帖和限制成员权限，管理员豁免。": "Theo mặc định, chế độ nâng cao chỉ gửi nội dung đáng ngờ. Kiểm tra toàn bộ gửi cả văn bản thông thường. Ban đầu chỉ phát hiện. Xử phạt cần quyền xóa tin nhắn và hạn chế thành viên. Quản trị viên được miễn.",
   "模型密钥通过服务器环境变量配置。低置信度、请求失败或额度耗尽均不处罚。": "Khóa mô hình được đặt trong môi trường máy chủ. Độ tin cậy thấp, lỗi hoặc hết hạn mức không gây xử phạt.",
   "禁言阶梯默认24小时、7天、永久；误判可复核并撤销本模块禁言。": "Bậc mặc định: 24 giờ, 7 ngày, vĩnh viễn. Có thể duyệt lại lỗi và gỡ hạn chế do mô-đun này tạo.",
   "AI 广告识别": "Nhận diện quảng cáo AI",

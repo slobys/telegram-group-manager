@@ -437,7 +437,7 @@ GUIDES["promotion"] = (_ui('📖 功能说明') + "\n" + promotion.TITLE + "\n\n
 GUIDES["spam"] = (GUIDES["spam"][0] + "\n\n" + promotion.TITLE + ": " + promotion.DESCRIPTION
                   + "\n" + promotion.HINT, GUIDES["spam"][1])
 GUIDES["aiguard"] = (_ui('📖 功能说明') + "\n" + _ui('🧠 AI 智能群管') + "\n\n"
-                    + "{review_scope}" + "\n\n"
+                    + _ui('默认智能增强，仅送审可疑内容。全量审核也会提交普通文字。默认仅检测，自动处罚需要删帖和限制成员权限，管理员豁免。') + "\n\n"
                     + _ui('模型密钥通过服务器环境变量配置。低置信度、请求失败或额度耗尽均不处罚。') + "\n\n"
                     + _ui('禁言阶梯默认24小时、7天、永久；误判可复核并撤销本模块禁言。'), "moderation/ai-guard.html")
 
@@ -496,11 +496,6 @@ class FeatureHelp:
             values.update(mention_trigger=values["mention_limit"]+1,
                           flood_trigger=values["flood_limit"]+1,
                           media_trigger=values["media_flood_limit"]+1)
-        if topic == "aiguard":
-            values["review_scope"] = self.bot.ai_ui.text(
-                uid, "默认智能增强，仅送审可疑内容。全量审核也会提交普通文字。默认仅检测，自动处罚需要删帖和限制成员权限，管理员豁免。",
-                "Enhanced sends suspicious content by default. Full review also sends ordinary text. "
-                "Detect only is the default. Actions require delete and restrict permissions. Admins are exempt.")
         text = template.format(**values)
         if topic == "groupvideo":
             text = _ui("📖 功能说明") + "\n\n" + video_summary(values) + "\n\n" + text
