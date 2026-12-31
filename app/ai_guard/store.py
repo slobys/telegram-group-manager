@@ -19,7 +19,7 @@ DEFAULTS = {
     "unified_history": True, "unified_ladder": True, "unified_windows": True,
     "ad_mode": "enhanced", "review_score": 60, "risk_enabled": True, "second_review": True,
     "ad_edits": True, "flexible_rotation": True,
-    "sweep_minutes": 0, "sweep_cleanup": False,
+    "sweep_minutes": 0, "sweep_count": 80, "sweep_capacity": 500, "sweep_cleanup": False,
     "enabled": False, "observe_only": True, "local_enabled": True,
     "semantic_enabled": True, "images_enabled": False, "profile": "default",
     "daily_tokens": 20000, "threshold": 0.95,
@@ -120,9 +120,9 @@ class Repository:
             if isinstance(DEFAULTS[key], bool) and type(value) is not bool:
                 raise ValueError("invalid_boolean")
         from . import sweeps, unified
-        if "sweep_minutes" in changes and (
-                type(changes["sweep_minutes"]) is not int or changes["sweep_minutes"] not in sweeps.INTERVALS):
-            raise ValueError("invalid_policy")
+        for key, choices in sweeps.LIMITS.items():
+            if key in changes and (type(changes[key]) is not int or changes[key] not in choices):
+                raise ValueError("invalid_policy")
         reset = any(config[k] != v for k,v in changes.items() if k in unified.KEYS | {"enabled","observe_only"}) and (
             config["unified_enabled"] or changes.get("unified_enabled"))
         config.update(changes)

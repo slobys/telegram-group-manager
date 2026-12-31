@@ -55,7 +55,7 @@ class Controller:
 
     @property
     def active(self):
-        return bool(self.flights or self.waiting or self.verdicts or not self.controls.empty()
+        return bool(self.flights or self.waiting or self.verdicts or self.sweeps.ready() or not self.controls.empty()
                     or self.repo.db.execute("SELECT 1 FROM ai_cases WHERE stage IN ('delete_wait','mute_wait') LIMIT 1").fetchone())
 
     def _member(self,cid,uid):
@@ -844,6 +844,11 @@ class Controller:
             if changes.get('profile',current['profile'])!=current['profile']:
                 changes={**changes,"sweep_minutes":0,"sweep_cleanup":False}
             effective = {**current, **changes}
+            if set(changes) & {"sweep_count", "sweep_capacity"} and not self.bot.access.models(cid):
+                raise ValueError("model_access_denied")
+            if (type(changes.get("sweep_capacity")) is int and changes["sweep_capacity"] in sweeps.CAPACITIES
+                    and effective["sweep_minutes"] and changes["sweep_capacity"] < self.sweeps.status(cid)[0]):
+                raise ValueError("sweep_capacity_busy")
             if changes.get("sweep_minutes") or changes.get("sweep_cleanup"):
                 if not self.bot.access.models(cid): raise ValueError("model_access_denied")
                 if not ollama.local(self.config.profiles.get(effective["profile"])):
@@ -860,7 +865,7 @@ class Controller:
                     restrict and (not self.bot.is_supergroup(cid) or not self.bot.bot_can(cid,'can_restrict_members'))):
                 raise ValueError('missing_permissions')
             result=self.repo.configure(cid,changes,expected=data.get('revision'))
-            self.sweeps.forget(cid)
+            self.sweeps.reconfigure(cid,current,result)
             if result['profile']!=current['profile']:
                 self.assistant.activity.pop(cid,None)
                 self.assistant.probes.pop(cid,None)

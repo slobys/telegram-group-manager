@@ -24,6 +24,8 @@ REVIEW_OPTIONS = {
     'flexible_rotation': ('跨账号不定时检测', 'Irregular rotations'),
 }
 SWEEP_LABELS = {"sweep_minutes": ("定时广告筛查（分钟）", "Scheduled review (minutes)"),
+                "sweep_count": ("触发条数", "Message trigger"),
+                "sweep_capacity": ("缓存容量", "Queue capacity"),
                 "sweep_cleanup": ("高置信补删", "High-confidence cleanup")}
 SWEEP_STATE = {"waiting": ("等待中", "Waiting"), "running": ("筛查中", "Reviewing"),
                "done": ("本轮完成", "Finished"), "offline": ("暂不可用，稍后重试", "Unavailable, retrying later"),
@@ -141,12 +143,15 @@ class GuardUI:
                    [b(tr('👥 黑白名单','👥 Lists'),route('view','lists')),b(tr('🧪 测试本地规则','🧪 Test local rules'),route('edit','test'))]]
         elif tab=="sweep":
             minutes=conf["sweep_minutes"]
-            pending,checked,hits,dropped,state,eta=ai.sweeps.status(cid)
+            count,capacity=conf["sweep_count"],conf["sweep_capacity"]
+            pending,checked,hits,_,state,eta=ai.sweeps.status(cid)
+            stats=self.bot.store.stats(cid)
+            missed=stats.get("sweep_overflow",0)+stats.get("sweep_expired",0)
             ready=ai.sweeps.available(cid,conf)
             auto=conf["sweep_cleanup"] and not (conf["observe_only"] or self.bot.store.settings(cid)["observe_only"])
             lines += [tr("🕒 定时广告筛查","🕒 Scheduled ad review"),
-                      tr("只补查实时放过的文字和媒体说明。每群内存最多 96 条，发送给所选本地 Ollama。重启、修改 AI 配置后重新积累。",
-                         "Rechecks locally passed text and captions. Up to 96 in memory per group, sent to local Ollama. Restarts and AI settings changes reset the buffer."),
+                      tr("只补查初筛放过的文字和媒体说明。每批最多 8 条，仅发给本地 Ollama。待查内容保留在内存中，最长 7 小时。",
+                         "Local Ollama rechecks passed text and captions in batches of up to 8. Pending excerpts stay in RAM for up to 7h."),
                       tr("高置信补删仅处理有明确招揽证据的广告，不禁言。其他疑点由管理员复核。",
                          "Cleanup only removes explicit high-confidence ads. No mutes. Review other findings manually.")]
             if not local_model(profile):
@@ -156,19 +161,42 @@ class GuardUI:
             if ready and conf["ad_mode"]=="full" and not unified.active(conf):
                 lines.append(tr("全量审核已送审普通文字。建议改用智能增强搭配定时筛查。",
                                 "Full review already sends ordinary text. Use Enhanced with scheduled review instead."))
+            if minutes:
+                trigger=tr(f"{minutes} 分钟",f"{minutes} min")
+                if count:
+                    trigger+=tr(f" 或 {count} 条，先到先查",f" or {count} posts, whichever comes first")
+                lines.append(tr("触发条件 · ","Trigger · ")+trigger)
+            else:
+                lines.append(tr("当前关闭，确认开启后开始收集。","Off. Collection starts after confirmation."))
             if ready:
                 lines += [f"{profile.model} · "+(tr("高置信补删","High-confidence cleanup") if auto else tr("仅复核","Review only")),
-                          tr(*SWEEP_STATE[state])+f" · "+tr("待查","Pending")+f" {pending} · "+tr("已查","Checked")+f" {checked} · "+tr("疑点","Findings")+f" {hits}"]
-                if dropped:
-                    lines.append(tr("过期或超出容量","Expired or overflow")+f" {dropped}")
-                if pending and state not in ("offline","budget","running"):
-                    lines.append(tr("距下次约 ","Next in about ")+str(eta)+tr(" 分钟"," minutes"))
+                          tr(*SWEEP_STATE[state])+tr(f" · 待查 {pending}/{capacity} · 本轮已查 {checked} · 疑点 {hits}",
+                                                     f" · Pending {pending}/{capacity} · Checked {checked} · Findings {hits}")]
+                if pending and state in ("offline","budget"):
+                    lines.append(tr(f"约 {eta} 分钟后重试，积压消息保留。",f"Retry in ~{eta} min. Backlog retained."))
+                elif pending and state!="running":
+                    remaining=tr(f" 或再收 {count-pending} 条",f" or {count-pending} more posts") if count>pending else ""
+                    lines.append(tr(f"约 {eta} 分钟后",f"In ~{eta} min")+remaining if eta else tr("已达到条件，等待模型空闲","Ready, waiting for model"))
+                if pending*5 >= capacity*4:
+                    lines.append(tr("⚠️ 队列已达八成，请检查模型连接和额度。","⚠️ Queue at least 80% full. Check model and budget."))
+            total=stats.get("sweep_checked",0)
+            reused=stats.get("sweep_reused",0)
+            findings=stats.get("sweep_hits",0)
+            lines.append(tr(f"今日已查 {total} · 疑点 {findings} · 去重复用 {reused} · 超限或过期遗漏 {missed}",
+                            f"Today · Checked {total} · Findings {findings} · Reused {reused} · Overflow/expired {missed}"))
+            if not minutes or (minutes,count,capacity)!=(30,80,500):
+                kb.append([b(tr("⭐ 推荐 · 30 分钟或 80 条 · 缓存 500","⭐ 30 min or 80 posts · capacity 500"), route("sweep","preset"))])
             choices=[]
             for n in sweeps.INTERVALS:
                 label=tr("关闭","Off") if not n else (tr("30 分钟","30 min") if n==30 else str(n//60)+tr(" 小时"," h"))
                 choices.append(b(("✅ " if n==minutes else "")+label,route("sweep",n)))
             kb.extend([choices[:3],choices[3:]])
             if minutes:
+                triggers=[b(("✅ " if n==count else "")+(tr(f"满 {n} 条",f"At {n}") if n else tr("仅计时","Timer only")),
+                            route("sweep",f"count{n}")) for n in sweeps.COUNTS]
+                kb.extend([triggers[:3],triggers[3:]])
+                kb.append([b(("✅ " if n==capacity else "")+tr(f"缓存 {n}",f"Cap {n}"),
+                             route("sweep",f"cap{n}")) for n in sweeps.CAPACITIES])
                 kb.append([b(("✅ " if conf["sweep_cleanup"] else "⭕ ")+tr("高置信补删","High-confidence cleanup"),route("sweep","cleanup"))])
             if ready:
                 kb.append([b(tr("立即筛查","Review now"),route("sweep","now"))])
@@ -549,9 +577,17 @@ class GuardUI:
                         lines.append(tr("AI 群管仍开启，按原审核档位运行。","AI moderation stays on with the independent review preset."))
                         if effective["ad_mode"] == "full":
                             lines.append(tr("⚠️ 将恢复全量审核，普通文字也可能送审。","⚠️ Full review resumes, including ordinary text."))
-            if data["changes"].get("sweep_minutes"):
-                lines.append(tr("请先告知群成员。开启后本地 Ollama 将分批复查普通文字和媒体说明。内存最多 96 条，最长 7 小时。关闭后清空待查内容。",
-                                "Inform members first. Local Ollama reviews passed text and captions. Up to 96 in memory for 7h. Turning off clears pending samples."))
+            if set(data["changes"]) & sweeps.LIMITS.keys():
+                settings={**self.bot.ai.repo.config(cid),**data["changes"]}
+                cap=settings["sweep_capacity"]
+                if settings["sweep_minutes"]:
+                    count=settings["sweep_count"]
+                    trigger=tr(f"或满 {count} 条，先到先查。",f"or {count} posts, whichever comes first.") if count else tr("仅按时间筛查。","Timer only.")
+                    lines.append(tr(f'每 {settings["sweep_minutes"]} 分钟',f'Every {settings["sweep_minutes"]} min ')+trigger)
+                    lines.append(tr(f"请先告知群成员。本地 Ollama 将分批复查普通文字和媒体说明。内存最多 {cap} 条，最长 7 小时。关闭后清空待查内容。",
+                                    f"Inform members first. Local Ollama reviews text and captions. Up to {cap} in memory for 7h. Turning off clears pending samples."))
+                else:
+                    lines.append(tr("关闭后清空待查内容，同时停用高置信补删。","Disabling clears pending messages and disables cleanup."))
             if data["changes"].get("sweep_cleanup"):
                 lines.append(tr("仅在自动处罚模式下补删有招揽证据且置信度至少 98% 的广告。不禁言、不追删其他消息。",
                                 "In enforcement mode only, remove explicit solicitations at 98% or higher. No mutes or backfill."))
@@ -638,13 +674,21 @@ class GuardUI:
                     self.bot.ai.sweeps.request(cid,conf)
                     self.bot.answer(qid,self.text(uid,"已排队，请稍后刷新","Queued. Refresh shortly."))
                     return self.show(uid,cid,"sweep",mid)
-                if arg=="cleanup":
+                if arg=="preset":
+                    changes={"sweep_minutes":30,"sweep_count":80,"sweep_capacity":500}
+                elif arg=="cleanup":
                     changes={"sweep_cleanup":not conf["sweep_cleanup"]}
+                elif conf["sweep_minutes"] and arg in {f"count{n}" for n in sweeps.COUNTS}:
+                    changes={"sweep_count":int(arg[5:])}
+                elif conf["sweep_minutes"] and arg in {f"cap{n}" for n in sweeps.CAPACITIES}:
+                    changes={"sweep_capacity":int(arg[3:])}
                 elif arg in {str(x) for x in sweeps.INTERVALS}:
-                    if conf["sweep_minutes"]==int(arg):
-                        return self.bot.answer(qid,self.text(uid,"已选用此设置","Already selected"))
                     changes={"sweep_minutes":int(arg)}
                 else: raise ValueError("invalid_action")
+                if all(conf[k]==v for k,v in changes.items()):
+                    return self.bot.answer(qid,self.text(uid,"已选用此设置","Already selected"))
+                if "sweep_capacity" in changes and changes["sweep_capacity"] < self.bot.ai.sweeps.status(cid)[0]:
+                    raise ValueError("sweep_capacity_busy")
                 self.bot.answer(qid)
                 return self.preview(uid,cid,"configure",{"changes":changes,"revision":conf["revision"]},mid)
             if action in ("ignore","removehit"):
@@ -768,6 +812,7 @@ class GuardUI:
     def error(self,uid,exc):
         code=safe_error(exc)
         messages={'sweep_empty':('暂无待查消息，开启后收到新消息再试。','No pending messages since enabling.'),
+                  'sweep_capacity_busy':('待查条数超过新容量，请先筛查或选择更大容量。','Review the backlog first or choose a larger capacity.'),
                   'sweep_busy':('已排队或正在等待重试，请稍后刷新。','Queued or waiting to retry. Refresh later.'),
                   'sweep_inactive':('请检查定时筛查、AI 群管、语义识别、本地模型和额度。','Check scheduled review, AI, semantics, local model and budget.'),
                   'sweep_stale':('状态已变化或仍在观察，请刷新筛查记录。','State changed or detect-only. Refresh findings.'),

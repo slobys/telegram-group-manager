@@ -5,13 +5,17 @@ import re
 import time
 import uuid
 from collections import OrderedDict
+from itertools import islice
 
 from ..moderation import compact
 from ..variants import simplify
 from . import ollama, providers
 
 INTERVALS = (0, 30, 60, 120, 180, 360)
-CAPACITY = 96
+COUNTS = (0, 20, 40, 80, 120, 160)
+CAPACITIES = (200, 500, 1000)
+LIMITS = {"sweep_minutes": INTERVALS, "sweep_count": COUNTS, "sweep_capacity": CAPACITIES}
+CAPACITY = max(CAPACITIES)
 MAX_CHATS = 48
 BATCH = 8
 MAX_AGE = 7 * 3600
@@ -83,7 +87,12 @@ def parse(raw, count):
 
 
 def run(profile, body, count):
-    ollama.inspect_model(profile)
+    try:
+        ollama.inspect_model(profile)
+    except (providers.ProviderError, ValueError, TypeError):
+        # /api/show cannot consume inference tokens. A disconnected tunnel
+        # must not drain the day's budget before Ollama comes back.
+        raise providers.ProviderError("model_unavailable", {"total": 0}) from None
     response = providers.post_json(profile, profile.base_url.rstrip("/") + "/api/chat",
                                    {"Content-Type": "application/json"}, body)
     used = None
@@ -115,12 +124,45 @@ class Sweeps:
 
     def forget(self, cid, ids=None):
         if ids is None:
-            self.groups.pop(cid, None)
+            group = self.groups.pop(cid, None)
+            if group:
+                group["rows"].clear()
+                group["due"].clear()
+                group["results"].clear()
         elif cid in self.groups:
             group = self.groups[cid]
             for mid in ids:
                 group["rows"].pop(mid, None)
                 group["due"].pop(mid, None)
+
+    def reconfigure(self, cid, before, after):
+        group = self.groups.get(cid)
+        if not group:
+            return
+        changed = {k for k in before if before[k] != after[k]} - {"revision"}
+        if (group["revision"] != before["revision"] or not self.available(cid, after)
+                or changed - LIMITS.keys()):
+            self.forget(cid)
+            return
+        # Timing-only changes do not invalidate existing samples or an outstanding request.
+        group.update(revision=after["revision"], count=after["sweep_count"])
+        if group["rows"] and group["next"] and "sweep_minutes" in changed:
+            group["next"] = next(iter(group["rows"].values()))["stamp"] + after["sweep_minutes"]*60
+        self.next_tick = 0
+
+    @staticmethod
+    def triggered(group, now):
+        return bool(group["rows"] and now >= group["retry"] and (
+            group["due"] or now >= group["next"] or group["count"] and len(group["rows"]) >= group["count"]))
+
+    def ready(self):
+        now = time.monotonic()
+        return now >= self.next_tick and any(self.triggered(g, now) for g in self.groups.values())
+
+    def missed(self, cid, group, reason, count=1):
+        if group:
+            group["dropped"] += count
+        self.bot.store.stat(cid, "sweep_"+reason, count)
 
     def capture(self, item, message, conf):
         cid, mid, uid = item["cid"], item["mid"], item["uid"]
@@ -139,15 +181,25 @@ class Sweeps:
         now = time.monotonic()
         group = self.groups.get(cid)
         if not group or group["revision"] != conf["revision"]:
-            group = dict(revision=conf["revision"], rows=OrderedDict(), due={}, dropped=0,
-                         next=now+conf["sweep_minutes"]*60, retry=0, state="waiting", checked=0, hits=0)
+            if not group and len(self.groups) >= MAX_CHATS:
+                # Don't let a single post in another chat evict an entire active queue.
+                idle = next((c for c,g in self.groups.items() if not g["rows"] and not g["busy"]), None)
+                if idle is None:
+                    self.missed(cid, None, "overflow")
+                    return
+                self.forget(idle)
+            group = dict(revision=conf["revision"], rows=OrderedDict(), due={}, busy=set(), results={},
+                         count=conf["sweep_count"], dropped=0, next=0, retry=0, state="waiting", checked=0, hits=0)
             self.groups[cid] = group
-        self.groups.move_to_end(cid)
-        if len(self.groups) > MAX_CHATS:
-            self.groups.popitem(last=False)
         rows = group["rows"]
-        if mid in rows and rows[mid]["version"] == item["version"]:
-            return
+        if mid in rows:
+            if rows[mid]["version"] == item["version"]:
+                return
+            self.forget(cid, [mid])
+        if not rows:
+            group["next"] = now + conf["sweep_minutes"]*60
+            if now >= group["retry"]:
+                group["state"] = "waiting"
         folded = compact(simplify(original))
         cleanup = (not message.get("reply_markup") and not item.get("photo_id") and not message.get("media_group_id")
                    and not message.get("video") and len(original) <= min(240, conf["content_chars"])
@@ -156,10 +208,12 @@ class Sweeps:
         rows[mid] = dict(cid=cid, mid=mid, uid=uid, thread=item["thread"], version=item["version"],
                          fingerprint=item["fingerprint"], text=text, targets=[], received=item["received"],
                          hint=hint(message, original), cleanup=cleanup, stamp=now)
-        if len(rows) > CAPACITY:
-            old, _ = rows.popitem(last=False)
-            group["due"].pop(old, None)
-            group["dropped"] += 1
+        if len(rows) > min(CAPACITY, conf["sweep_capacity"]):
+            old = next(key for key in rows if key not in group["busy"])
+            self.forget(cid, [old])
+            self.missed(cid, group, "overflow")
+        if group["count"] and len(rows) == group["count"] and now >= group["retry"]:
+            self.next_tick = 0
 
     def request(self, cid, conf):
         group = self.groups.get(cid)
@@ -175,8 +229,10 @@ class Sweeps:
         group = self.groups.get(cid)
         if not group:
             return 0, 0, 0, 0, "waiting", 0
-        return (len(group["rows"]), group["checked"], group["hits"], group["dropped"],
-                group["state"], max(0, math.ceil((group["next"]-time.monotonic())/60)))
+        now = time.monotonic()
+        eta = group["retry"] if group["retry"] > now else group["next"]
+        minutes = 0 if self.triggered(group, now) else max(0, math.ceil((eta-now)/60))
+        return (len(group["rows"]), group["checked"], group["hits"], group["dropped"], group["state"], minutes)
 
     def valid(self, row):
         cid, mid, uid = row["cid"], row["mid"], row["uid"]
@@ -189,25 +245,40 @@ class Sweeps:
                     "AND NOT(source='sweep' AND status='cancelled' AND version<>?)",
                     (cid, mid, row["version"])).fetchone())
 
+    @staticmethod
+    def signature(row):
+        # Version includes media and hidden destinations. Never share a result across
+        # topics, safety gates, or a different nickname-derived hint.
+        return row["thread"], row["version"], row["hint"], row["cleanup"]
+
+    def expire(self, cid, group, now):
+        expired = []
+        for mid, row in group["rows"].items():
+            if now-row["stamp"] <= MAX_AGE:
+                break
+            expired.append(mid)
+        if expired:
+            self.forget(cid, expired)
+            self.missed(cid, group, "expired", len(expired))
+        if not group["due"] and not group["busy"]:
+            group["results"].clear()
+            if group["state"] == "running":
+                group["state"] = "done"
+            if not group["rows"]:
+                group["state"] = "done" if group["checked"] else "waiting"
+
     def schedule(self):
         now = time.monotonic()
         ai = self.ai
         if not self.groups or now < self.next_tick:
             return
         self.next_tick = now + 5
-        busy = ai.waiting or any(f["kind"]=="sweep" for f in ai.flights.values())
+        for cid, group in self.groups.items():
+            self.expire(cid, group, now)
+        if ai.waiting or ai.verdicts or any(f["kind"]=="sweep" for f in ai.flights.values()):
+            return
         for cid, group in list(self.groups.items()):
-            expired = [mid for mid,row in group["rows"].items() if now-row["stamp"] > MAX_AGE]
-            if expired:
-                self.forget(cid, expired)
-                group["dropped"] += len(expired)
-            if busy:
-                continue
-            if not group["rows"]:
-                if group["state"] == "running":
-                    group["state"] = "done"
-                continue
-            if now < group["retry"] or (not group["due"] and now < group["next"]):
+            if not self.triggered(group, now):
                 continue
             conf = self.repo.config(cid)
             if conf["revision"] != group["revision"] or not self.available(cid, conf):
@@ -217,26 +288,30 @@ class Sweeps:
             if not ai._slots(profile) or ai.cooldown.get(profile.name, 0) > now or len(ai.flights) >= ai.config.queue_size:
                 continue
             if not group["due"]:
-                group["due"] = dict.fromkeys(group["rows"])
-                group.update(next=now+conf["sweep_minutes"]*60, checked=0, hits=0)
+                # Freeze only IDs. Posts received during this pass start their own timer.
+                group.update(due=dict.fromkeys(group["rows"]), checked=0, hits=0, results={})
             admins = self.bot._get_admins(cid)
             if admins is None:
                 group.update(state="offline", retry=now+60)
                 continue
-            items = []
-            for mid in list(group["due"]):
+            self.groups.move_to_end(cid)
+            items, unique = [], {}
+            for mid in list(islice(group["due"], BATCH)):
                 row = group["rows"][mid]
                 if row["uid"] in admins or not self.valid(row):
                     self.forget(cid, [mid])
                     continue
                 items.append(row)
-                if len(items) == BATCH:
-                    break
-            if not items:
-                group["state"] = "done"
-                continue
+                key = self.signature(row)
+                if key not in group["results"]:
+                    unique.setdefault(key, row)
+            if not unique:
+                # Replaying duplicates still has bounded per-message checks and actions.
+                self.apply_batch(cid, group, conf, admins, items, 0)
+                self.next_tick = 0
+                return
             aliases, topics, posts = {}, {}, []
-            for index, row in enumerate(items):
+            for index, row in enumerate(unique.values()):
                 topic = topics.setdefault(row["thread"], len(topics))
                 post = dict(index=index, topic=topic, author=aliases.setdefault((topic, row["uid"]), len(aliases)),
                             text=row["text"])
@@ -244,25 +319,31 @@ class Sweeps:
                     post["hint"] = row["hint"]
                 posts.append(post)
             request_id = uuid.uuid4().hex
-            while items:
-                body = payload(profile, posts[:len(items)])
+            while posts:
+                body = payload(profile, posts)
                 if self.repo.reserve(request_id, cid, profile, ollama.estimate(body), conf["daily_tokens"]):
                     break
                 # A large batch may not fit the remaining daily allowance.
-                items = items[:len(items)//2]
-            if not items:
-                group.update(state="budget", retry=now+min(1800,conf["sweep_minutes"]*60))
+                posts = posts[:len(posts)//2]
+            if not posts:
+                group.update(state="budget", retry=now+1800)
                 continue
+            keys = list(unique)[:len(posts)]
+            # Only consume the FIFO prefix covered by the successful reservation.
+            for pos, row in enumerate(items):
+                key = self.signature(row)
+                if key not in group["results"] and key not in keys:
+                    items = items[:pos]
+                    break
             try:
-                future = ai._pool().submit(run, profile, body, len(items))
+                future = ai._pool().submit(run, profile, body, len(keys))
             except RuntimeError:
                 self.repo.settle(request_id, {"total":0}, cancelled=True)
                 group.update(state="offline", retry=now+300)
                 continue
             self.bot.store.stat(cid, "guard_model")
-            group["state"] = "running"
-            self.groups.move_to_end(cid)
-            ai.flights[request_id] = dict(kind="sweep", profile=profile, future=future, items=items,
+            group.update(state="running", retry=0, busy={row["mid"] for row in items})
+            ai.flights[request_id] = dict(kind="sweep", profile=profile, future=future, items=items, keys=keys,
                                           group=group, cid=cid, request_id=request_id, started=now)
             return
 
@@ -274,6 +355,7 @@ class Sweeps:
                 self.repo.settle(key, {"total":0}, cancelled=True)
             return
         del self.ai.flights[key]
+        group["busy"].clear()
         try:
             hits, usage = job.result()
         except Exception as exc:
@@ -290,15 +372,25 @@ class Sweeps:
         self.bot.store.stat(cid, "guard_completed")
         self.bot.store.stat(cid, "guard_inference_ms", int((time.monotonic()-flight["started"])*1000))
         admins = self.bot._get_admins(cid)
-        for index, row in enumerate(flight["items"]):
+        if admins is None:
+            group.update(state="offline", retry=time.monotonic()+60)
+            return
+        self.expire(cid, group, time.monotonic())
+        for index, signature in enumerate(flight["keys"]):
+            group["results"][signature] = hits.get(index, (0, "other"))
+        self.apply_batch(cid, group, conf, admins, flight["items"], len(flight["keys"]))
+
+    def apply_batch(self, cid, group, conf, admins, items, sent):
+        checked, hits = group["checked"], group["hits"]
+        for row in items:
             mid = row["mid"]
             if group["rows"].get(mid) is not row:
                 continue
             self.forget(cid, [mid])
-            if admins is None or row["uid"] in admins or not self.valid(row):
+            if row["uid"] in admins or not self.valid(row):
                 continue
             group["checked"] += 1
-            score, kind = hits.get(index, (0, "other"))
+            score, kind = group["results"][self.signature(row)]
             # Weak profile bait always stays human-only, even if the model says ad.
             if score < 70 and not row["hint"]:
                 continue
@@ -311,7 +403,18 @@ class Sweeps:
             if (conf["sweep_cleanup"] and not conf["observe_only"] and not self.bot.store.settings(cid)["observe_only"]
                     and row["cleanup"] and not row["hint"] and score/100 >= max(.98, conf["threshold"])):
                 self.remove(case, conf)
+        count = group["checked"] - checked
+        if count:
+            self.bot.store.stat(cid, "sweep_checked", count)
+        if count > sent:
+            self.bot.store.stat(cid, "sweep_reused", count-sent)
+        if group["hits"] > hits:
+            self.bot.store.stat(cid, "sweep_hits", group["hits"]-hits)
         group["state"] = "running" if group["due"] else "done"
+        if not group["due"]:
+            group["results"].clear()
+            if group["rows"]:
+                group["next"] = next(iter(group["rows"].values()))["stamp"] + conf["sweep_minutes"]*60
 
     def remove(self, case, conf):
         """Delete exactly the reviewed version. Never escalate, backfill or create ad memory."""

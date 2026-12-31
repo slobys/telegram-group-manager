@@ -78,7 +78,9 @@ class ScheduledTests(AIGuardFixture):
         self.assertIn("定时广告筛查",self.bot.ai_ui.page(1,CID,"sweep")[0])
         for minute in (60,120,180,360,30):
             self.click("sweep:"+str(minute))
-            self.assertIn("96", self.actions("editMessageText")[-1]["text"])
+            preview = self.actions("editMessageText")[-1]["text"]
+            self.assertIn("500 条", preview)
+            self.assertIn("80 条", preview)
             self.confirm()
             self.assertEqual(self.repo.config(CID)["sweep_minutes"], minute)
         self.group(PROJECT,mid=2)
@@ -308,3 +310,228 @@ class ScheduledTests(AIGuardFixture):
             self.now()
         self.assertEqual([len(batch) for batch in self.batches],[8,2])
         self.assertEqual(self.sweep.status(CID)[:3],(0,10,0))
+
+    def feed(self, start, end, cid=CID):
+        for mid in range(start, end+1):
+            self.group(f"天冷注意保暖第{mid}条", mid=mid, uid=mid+10, cid=cid)
+
+    def test_threshold_interrupts_idle_poll_and_old_96_limit_no_longer_drops(self):
+        self.enable(unified_windows=False)
+        self.feed(1,79)
+        self.ai.tick()
+        self.assertFalse(self.batches or self.sweep.ready())
+        self.feed(80,80)
+        self.assertTrue(self.sweep.ready())
+        self.feed(81,120)
+        self.drain()
+        self.assertEqual(self.sweep.status(CID)[:4],(0,120,0,0))
+        self.assertEqual([len(batch) for batch in self.batches],[8]*15)
+        self.assertEqual([r["text"] for batch in self.batches for r in batch],
+                         [f"天冷注意保暖第{i}条" for i in range(1,121)])
+        self.assertEqual(self.store.stats(CID)["sweep_checked"],120)
+        self.assertEqual(self.repo.usage(CID)["requests"],15)
+        self.assertFalse(self.sweep.ready())
+
+    def test_ui_trigger_presets_keep_backlog_and_timer_only(self):
+        from app.ai_guard.dashboard import render
+        self.click("sweep:preset")
+        self.assertEqual(0,self.repo.config(CID)["sweep_minutes"])
+        self.confirm()
+        self.assertIn("30 分钟 或 80 条",self.actions("editMessageText")[-1]["text"])
+        self.assertIn("30 分钟 或 80 条 · 缓存 500",render(self.store.db,CID,self.store.tz))
+        self.feed(1,20)
+        g=self.sweep.groups[CID]
+        first=g["rows"][1]["stamp"]
+        for action in ("count0","cap200","60"):
+            self.click("sweep:"+action)
+            self.confirm()
+        self.assertEqual(20,self.sweep.status(CID)[0])
+        self.assertEqual(g["next"],first+3600)
+        self.assertEqual(self.repo.config(CID)["sweep_capacity"],200)
+        self.assertEqual(self.repo.config(CID)["sweep_count"],0)
+        self.drain()
+        self.assertFalse(self.batches)
+        self.click("sweep:count20")
+        self.confirm()
+        self.drain()
+        self.assertEqual((0,20,0,0),self.sweep.status(CID)[:4])
+        self.click("sweep:preset")
+        self.confirm()
+        conf=self.repo.config(CID)
+        self.assertEqual((30,80,500),tuple(conf[k] for k in sweeps.LIMITS))
+        self.assertEqual(0,self.repo.config(-1002)["sweep_minutes"])
+        self.assertFalse(conf["sweep_cleanup"])
+        for key,value in (("sweep_count",True),("sweep_count","80"),("sweep_count",10000),
+                          ("sweep_capacity",False),("sweep_capacity",0),("sweep_capacity",1001)):
+            with self.assertRaisesRegex(ValueError,"invalid_policy"):
+                self.configure(**{key:value})
+
+    def test_low_volume_timer_early_late_and_no_empty_calls(self):
+        self.enable()
+        start=time.monotonic()
+        with patch.object(sweeps.time,"monotonic",return_value=start):
+            self.feed(1,1)
+        with patch.object(sweeps.time,"monotonic",return_value=start+1790):
+            self.feed(2,2)
+            self.ai.tick()
+            self.assertFalse(self.batches)
+        with patch.object(sweeps.time,"monotonic",return_value=start+1800):
+            self.drain()
+            self.assertEqual((0,2,0),self.sweep.status(CID)[:3])
+        with patch.object(sweeps.time,"monotonic",return_value=start+5400):
+            self.drain()
+            self.feed(3,3)
+            self.assertEqual(self.sweep.status(CID)[-1],30)
+        self.assertEqual(len(self.batches),1)
+
+    def test_busy_round_keeps_new_arrivals_and_rearms_immediately(self):
+        self.enable(sweep_count=20,unified_windows=False)
+        self.feed(1,20)
+        g=self.sweep.groups[CID]
+        self.ai.tick()
+        self.assertTrue(g["busy"])
+        self.feed(21,40)
+        self.configure(sweep_capacity=1000,sweep_minutes=60)
+        self.drain()
+        self.assertEqual([len(batch) for batch in self.batches],[8,8,4,8,8,4])
+        self.assertEqual(self.store.stats(CID)["sweep_checked"],40)
+        self.feed(41,60)
+        self.ai.tick()
+        self.feed(61,62)
+        first=g["rows"][61]["stamp"]
+        self.drain()
+        self.assertEqual(list(g["rows"]),[61,62])
+        self.assertEqual(g["next"],first+3600)
+        self.assertFalse(self.sweep.ready())
+
+    def test_dedup_reuses_only_this_topic_and_round_still_checks_each_message(self):
+        self.enable(unified_windows=False)
+        self.hits=[hit()]
+        for mid in range(1,18):
+            self.group(MISS,mid=mid,uid=mid+10,message_thread_id=4)
+        self.group(MISS,mid=18,uid=30,message_thread_id=5)
+        self.sweep.request(CID,self.repo.config(CID))
+        self.ai.tick()
+        self.repo.list_change(CID,"user_white","13",1)
+        self.drain()
+        self.assertTrue(self.sweep.ready())
+        self.drain()
+        self.assertEqual([len(batch) for batch in self.batches],[1,1])
+        self.assertEqual(self.sweep.status(CID)[:4],(0,17,17,0))
+        self.assertEqual(self.store.stats(CID)["sweep_reused"],15)
+        self.assertEqual({r["message_id"] for r in self.repo.cases(CID)}, set(range(1,19))-{3})
+        self.assertFalse(self.actions("deleteMessage"))
+        self.group(MISS,mid=19,uid=99,message_thread_id=4)
+        self.now()
+        self.assertEqual(len(self.batches),3)
+
+    def test_offline_threshold_does_not_bypass_backoff_then_catches_up(self):
+        self.enable(sweep_count=20)
+        self.feed(1,20)
+        self.response=lambda: (_ for _ in ()).throw(providers.ProviderError("offline"))
+        self.drain()
+        g=self.sweep.groups[CID]
+        self.assertEqual(g["state"],"offline")
+        self.assertEqual(self.sweep.status(CID)[0],20)
+        self.feed(21,40)
+        self.sweep.next_tick=0
+        self.drain()
+        self.assertEqual(len(self.batches),1)
+        self.assertFalse(self.actions("deleteMessage"))
+        self.response=None
+        g["retry"]=self.sweep.next_tick=0
+        self.drain()
+        self.assertEqual(self.store.stats(CID)["sweep_checked"],40)
+        self.assertEqual(self.sweep.status(CID)[0],0)
+        self.assertEqual(self.batches[0],self.batches[1])
+
+    def test_overflow_protects_outstanding_batch_and_records_expiry(self):
+        self.enable(sweep_count=20,unified_windows=False)
+        self.feed(1,20)
+        self.ai.tick()
+        with patch.object(sweeps,"CAPACITY",20):
+            self.feed(21,22)
+        g=self.sweep.groups[CID]
+        self.assertEqual(list(g["rows"]),list(range(1,9))+list(range(11,23)))
+        self.drain()
+        self.assertEqual(self.sweep.status(CID)[:4],(2,18,0,2))
+        self.assertEqual(self.store.stats(CID)["sweep_overflow"],2)
+        g["rows"][21]["stamp"]-=sweeps.MAX_AGE+60
+        self.sweep.next_tick=0
+        self.ai.tick()
+        self.assertEqual(self.store.stats(CID)["sweep_expired"],1)
+        self.assertIn("超限或过期遗漏 3",self.bot.ai_ui.page(1,CID,"sweep")[0])
+
+    def test_refuse_shrink_without_losing_messages_and_keep_other_chats_safe(self):
+        self.enable(unified_windows=False)
+        self.feed(1,201)
+        with self.assertRaisesRegex(ValueError,"sweep_capacity_busy"):
+            self.configure(sweep_capacity=200)
+        self.assertEqual(self.repo.config(CID)["sweep_capacity"],500)
+        self.assertEqual(self.sweep.status(CID)[0],201)
+        self.repo.configure(-1002,{"profile":"home","sweep_minutes":30})
+        with patch.object(sweeps,"MAX_CHATS",1):
+            self.feed(1,1,cid=-1002)
+        self.assertNotIn(-1002,self.sweep.groups)
+        self.assertEqual(self.store.stats(-1002)["sweep_overflow"],1)
+        self.assertEqual(self.sweep.status(CID)[0],201)
+
+    def test_offline_model_probe_uses_no_inference_budget(self):
+        self.enable()
+        self.group(MISS)
+        with patch.object(sweeps.ollama, "inspect_model", side_effect=providers.ProviderError("offline")):
+            self.now()
+        self.assertEqual(self.repo.usage(CID)["tokens"],0)
+        self.assertEqual(self.repo.usage(CID)["failures"],1)
+        self.assertEqual(self.sweep.status(CID)[0],1)
+        self.assertFalse(self.batches)
+        self.sweep.groups[CID]["retry"]=self.sweep.next_tick=0
+        self.drain()
+        self.assertEqual(self.sweep.status(CID)[:2],(0,1))
+        self.assertEqual(self.repo.usage(CID)["tokens"],80)
+
+    def test_backlogged_groups_rotate_even_while_first_keeps_receiving(self):
+        self.enable(sweep_count=20)
+        self.repo.configure(-1002,{"profile":"home","sweep_minutes":30,"sweep_count":20})
+        self.feed(1,20)
+        self.feed(21,40,cid=-1002)
+        self.ai.waiting.append({"kind":"realtime"})
+        self.sweep.schedule()
+        self.assertFalse(self.batches or self.ai.flights)
+        self.ai.waiting.pop()
+        self.sweep.next_tick=0
+        self.ai.tick()
+        self.feed(41,41)
+        self.drain()
+        self.assertEqual([b[0]["text"] for b in self.batches],
+                         [f"天冷注意保暖第{n}条" for n in (1,21,9,29,17,37)])
+        self.assertEqual(self.sweep.status(CID)[:2],(1,20))
+        self.assertEqual(self.sweep.status(-1002)[:2],(0,20))
+
+    def test_admin_lookup_outage_retains_batch_then_rechecks(self):
+        self.enable()
+        self.group(MISS)
+        self.hits=[hit()]
+        self.sweep.request(CID,self.repo.config(CID))
+        self.ai.tick()
+        with patch.object(self.bot,"_get_admins",return_value=None):
+            self.drain()
+        self.assertEqual(self.sweep.status(CID)[:5],(1,0,0,0,"offline"))
+        self.assertFalse(self.repo.cases(CID))
+        self.sweep.groups[CID]["retry"]=self.sweep.next_tick=0
+        self.drain()
+        self.assertEqual(self.sweep.status(CID)[:3],(0,1,1))
+
+    def test_partial_reservation_retries_only_not_yet_processed_prefix(self):
+        self.enable()
+        self.feed(1,8)
+        original=self.repo.reserve
+        with patch.object(self.repo,"reserve",side_effect=[False,True]) as reserve:
+            self.sweep.request(CID,self.repo.config(CID))
+            self.ai.tick()
+            self.assertEqual(reserve.call_count,2)
+            self.assertTrue(original(*reserve.call_args.args))
+        self.drain()
+        self.assertEqual([len(batch) for batch in self.batches],[4,4])
+        self.assertEqual([p["text"] for batch in self.batches for p in batch],
+                         [f"天冷注意保暖第{i}条" for i in range(1,9)])
