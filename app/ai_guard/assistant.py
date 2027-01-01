@@ -81,6 +81,7 @@ class Assistant:
 
     def forget(self, cid, ids=None):
         self.engine.sweeps.forget(cid, ids)
+        self.engine.history.invalidate(cid, ids)
         self.clear_dialogues(cid, ids=ids)
         if ids is None:
             self.history.pop(cid, None)

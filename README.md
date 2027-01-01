@@ -91,7 +91,7 @@ gg update
 | --- | --- |
 | [服务器部署与维护](docs/server-one-click.md) | 安装、旧版升级、gg/GG、备份恢复准备、OCR、看板和排障 |
 | [服务器迁移](docs/maintenance/migration.md) | A导出加密包、B准备与导入、数据核对及失败恢复 |
-| [AI智能群管](docs/moderation/ai-guard.md) | [AI 独立判定](docs/moderation/ai-guard.md#ai-独立判定)、[AI 累计禁言](docs/moderation/ai-guard.md#ai-累计禁言)、[阶梯处罚与解禁后再犯](docs/moderation/ai-guard.md#解禁后又发广告怎么办)、[昵称与短句联合判断](docs/moderation/ai-guard.md#昵称与短句联合判断)、定时和立即筛查、模型配置、处罚、广告记忆、用量与 OpenClaw Skill |
+| [AI智能群管](docs/moderation/ai-guard.md) | [AI 独立判定](docs/moderation/ai-guard.md#ai-独立判定)、[AI 累计禁言](docs/moderation/ai-guard.md#ai-累计禁言)、[阶梯处罚与解禁后再犯](docs/moderation/ai-guard.md#解禁后又发广告怎么办)、[昵称与短句联合判断](docs/moderation/ai-guard.md#昵称与短句联合判断)、定时和立即筛查、[历史消息深度筛查](docs/moderation/ai-guard.md#历史消息深度筛查)、模型配置、处罚、广告记忆、用量与 OpenClaw Skill |
 | [Ollama 本地助手](docs/moderation/ollama.md) | SSH 反向隧道、Tailscale、WireGuard 和 HTTPS 可按群切换，支持[多人协同对话](docs/moderation/ollama.md#多轮对话记忆)、群规复核和总结 |
 | [中文按钮操作](docs/button-management.md) | 管理员与成员各项功能入口、表单、预览确认 |
 | [词库与中文变体](docs/word-library.md) | 启用分类、短词/同音识别、例外、导入格式及来源 |

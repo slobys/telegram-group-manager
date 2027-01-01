@@ -40,6 +40,7 @@ DEFAULTS = {
     "ai_repeat_mute": False, "ai_repeat_count": 3, "ai_repeat_hours": 24, "ai_repeat_minutes": 1440,
     "ad_mode": "enhanced", "review_score": 60, "risk_enabled": True, "second_review": True,
     "ad_edits": True, "flexible_rotation": True,
+    "history_enabled": False, "history_hours": 24,
     "sweep_minutes": 0, "sweep_count": 80, "sweep_capacity": 500, "sweep_cleanup": False, "sweep_behavior": True,
     "enabled": False, "observe_only": True, "local_enabled": True,
     "semantic_enabled": True, "images_enabled": False, "profile": "default",
@@ -70,6 +71,13 @@ CREATE TABLE IF NOT EXISTS ai_repeat_since(
  chat_id INTEGER NOT NULL,user_id INTEGER NOT NULL,since INTEGER NOT NULL,PRIMARY KEY(chat_id,user_id));
 CREATE TABLE IF NOT EXISTS ai_seen(chat_id INTEGER NOT NULL,message_id INTEGER NOT NULL,version TEXT NOT NULL,
  user_id INTEGER NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(chat_id,message_id));
+CREATE TABLE IF NOT EXISTS ai_history(
+ chat_id INTEGER NOT NULL,message_id INTEGER NOT NULL,user_id INTEGER NOT NULL,thread INTEGER NOT NULL,
+ sent INTEGER NOT NULL,version TEXT NOT NULL,fingerprint TEXT NOT NULL,text TEXT NOT NULL,
+ hint TEXT NOT NULL,nickname_hint TEXT NOT NULL,family BLOB,checked INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(chat_id,message_id));
+CREATE INDEX IF NOT EXISTS ai_history_time ON ai_history(sent);
+CREATE INDEX IF NOT EXISTS ai_history_chat ON ai_history(chat_id,sent,message_id);
 CREATE TABLE IF NOT EXISTS ai_cases(id INTEGER PRIMARY KEY,chat_id INTEGER NOT NULL,message_id INTEGER NOT NULL,
  user_id INTEGER NOT NULL,version TEXT NOT NULL,fingerprint TEXT NOT NULL,text TEXT NOT NULL DEFAULT '',
  domains TEXT NOT NULL DEFAULT '[]',image_hash TEXT NOT NULL DEFAULT '',perceptual TEXT NOT NULL DEFAULT '',
@@ -114,6 +122,8 @@ class Repository:
         if 'memory_id' not in {row[1] for row in self.db.execute('PRAGMA table_info(ai_cases)')}:
             self.db.execute('ALTER TABLE ai_cases ADD COLUMN memory_id INTEGER NOT NULL DEFAULT 0')
         columns = {r[1] for r in self.db.execute("PRAGMA table_info(ai_cases)")}
+        if "history_sent" not in columns:
+            self.db.execute("ALTER TABLE ai_cases ADD COLUMN history_sent INTEGER NOT NULL DEFAULT 0")
         if "ai_counted_at" not in columns:
             self.db.execute("ALTER TABLE ai_cases ADD COLUMN ai_counted_at INTEGER NOT NULL DEFAULT 0")
         self.db.execute("CREATE INDEX IF NOT EXISTS ai_repeat_active ON ai_cases(chat_id,user_id,ai_counted_at) "
@@ -157,18 +167,21 @@ class Repository:
         for key, value in changes.items():
             if isinstance(DEFAULTS[key], bool) and type(value) is not bool:
                 raise ValueError("invalid_boolean")
-        from . import sweeps, unified, independent
+        from . import sweeps, unified, independent, history
         mode = changes.get("decision_mode", config["decision_mode"])
         if not isinstance(mode, str) or mode not in independent.MODES:
             raise ValueError("invalid_policy")
-        for key, choices in {**sweeps.LIMITS, **REPEAT_CHOICES}.items():
+        for key, choices in {**sweeps.LIMITS, **REPEAT_CHOICES, "history_hours": history.HOURS}.items():
             if key in changes and (type(changes[key]) is not int or changes[key] not in choices):
                 raise ValueError("invalid_policy")
         reset = any(config[k] != v for k,v in changes.items() if k in unified.KEYS | {"enabled","observe_only"}) and (
             config["unified_enabled"] or changes.get("unified_enabled"))
         restart_count = any(config[k]!=v for k,v in changes.items() if k in REPEAT_SETTINGS | {
             "enabled","observe_only","decision_mode","semantic_enabled","profile","unified_enabled","unified_ladder"})
+        route_changed = changes.get("profile", config["profile"]) != config["profile"]
         config.update(changes)
+        if route_changed or not all(config[k] for k in ("enabled","semantic_enabled","sweep_minutes","daily_tokens")):
+            config["history_enabled"] = False
         validate_repeat_steps(config["ai_repeat_steps"])
         if not config["sweep_minutes"]:
             config["sweep_cleanup"] = False
@@ -205,6 +218,8 @@ class Repository:
             if reset:
                 # Don't reuse observations, queued media or a partially counted wave under a new action policy.
                 self.store.reset_unified_windows(cid)
+            if not config["history_enabled"]:
+                self.db.execute("DELETE FROM ai_history WHERE chat_id=?", (cid,))
             version = config.pop('revision')+1
             self.db.execute("INSERT INTO ai_settings VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET revision=excluded.revision,config=excluded.config",
                             (cid, version, json.dumps(config, ensure_ascii=False)))
@@ -321,7 +336,7 @@ class Repository:
         self.db.execute("INSERT INTO ai_cache VALUES(?,?,?,?) ON CONFLICT(chat_id,cache_key) DO UPDATE SET verdict=excluded.verdict,expires_at=excluded.expires_at",
                         (cid,key,json.dumps(verdict,ensure_ascii=False),int(time.time())+ttl))
 
-    def reserve(self, request_id, cid, profile, amount, group_cap, now=None):
+    def reserve(self, request_id, cid, profile, amount, group_cap, now=None, *, percent=100):
         now=int(time.time()) if now is None else int(now)
         day=datetime.fromtimestamp(now,self.store.tz).date().isoformat()
         with self.transaction():
@@ -329,7 +344,7 @@ class Repository:
                 return False
             group_used=self.db.execute("SELECT COALESCE(SUM(charged),0) FROM ai_requests WHERE chat_id=? AND day=?", (cid,day)).fetchone()[0]
             global_used=self.db.execute("SELECT COALESCE(SUM(charged),0) FROM ai_requests WHERE profile=? AND day=?", (profile.pool,day)).fetchone()[0]
-            if group_used+amount>group_cap or global_used+amount>profile.daily_tokens:
+            if group_used+amount>group_cap*percent//100 or global_used+amount>profile.daily_tokens*percent//100:
                 return False
             self.db.execute("INSERT INTO ai_requests(id,chat_id,profile,day,reserved,charged,status,created_at) VALUES(?,?,?,?,?,?,'pending',?)",
                             (request_id,cid,profile.pool,day,amount,amount,now))
@@ -406,8 +421,8 @@ class Repository:
           created_at=excluded.created_at,ai_check='',check_score=NULL,attempts=0,next_at=0,until_at=0,previous='{}'""",
           (item['cid'],item['mid'],item['uid'],item['version'],item['fingerprint'],item['text'],json.dumps(item['targets']),item.get('image_hash',''),item.get('perceptual',''),
            verdict['label'],verdict['confidence'],verdict['category'],verdict['reason'][:160],source,status,now,now))
-        self.db.execute('UPDATE ai_cases SET urls=?,image_id_hash=?,memory_id=? WHERE chat_id=? AND message_id=?',
-                        (json.dumps(item.get('urls',[])),item.get('image_id_hash',''),item.get('memory_id',0),item['cid'],item['mid']))
+        self.db.execute('UPDATE ai_cases SET urls=?,image_id_hash=?,memory_id=?,history_sent=? WHERE chat_id=? AND message_id=?',
+                        (json.dumps(item.get('urls',[])),item.get('image_id_hash',''),item.get('memory_id',0),item.get('history_sent',0),item['cid'],item['mid']))
         return dict(self.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND message_id=?",(item['cid'],item['mid'])).fetchone())
 
     def update_case(self, case_id, **changes):

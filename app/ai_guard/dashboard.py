@@ -59,6 +59,8 @@ def render(db,cid,tz):
                           ('ad_edits','编辑后重新检测'),('flexible_rotation','不定时检测'),
                           ('qa','Ollama 问答'),('questions','主动答疑'),('review','群规复核'),('digest','总结采样'),('daily','自动日报')):
             body+=f'<p>{label}：{"开启" if config.get(key,False) else "关闭"}</p>'
+        if config["history_enabled"]:
+            body+=f'<p>历史消息深度筛查 · 保留 24 小时 · 复查 {esc(config["history_hours"])} 小时 · 今日补删 {esc(stats.get("history_deleted",0))}</p>'
         trigger="关闭"
         if config["sweep_minutes"]:
             trigger=esc(config["sweep_minutes"])+" 分钟"

@@ -73,8 +73,8 @@ def hint(message, text):
     return ""
 
 
-def payload(profile, posts):
-    system=providers.prompt(_PROMPT,any(p.get("nickname_hint") for p in posts))
+def payload(profile, posts, *, instructions=_PROMPT):
+    system=providers.prompt(instructions,any(p.get("nickname_hint") for p in posts))
     return {"model": profile.model, "stream": False, "think": False,
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": json.dumps(posts, ensure_ascii=False, separators=(",", ":"))}],
@@ -122,6 +122,9 @@ def run(profile, body, count):
 
 class Sweeps:
     """The poller owns the bounded inbox. Only projected batches enter a worker."""
+    instructions = _PROMPT
+    budget_percent = 100
+
     def __init__(self, ai):
         self.ai = ai
         self.repo = ai.repo
@@ -155,7 +158,7 @@ class Sweeps:
             return
         changed = {k for k in before if before[k] != after[k]} - {"revision"}
         if (group["revision"] != before["revision"] or not self.available(cid, after)
-                or changed - LIMITS.keys() - REPEAT_SETTINGS - {"decision_mode","sweep_cleanup","sweep_behavior"}):
+                or changed - LIMITS.keys() - {"history_enabled","history_hours"} - REPEAT_SETTINGS - {"decision_mode","sweep_cleanup","sweep_behavior"}):
             self.forget(cid)
             return
         # Changes to timing or decision policy must not discard unscreened messages.
@@ -191,7 +194,7 @@ class Sweeps:
             group["dropped"] += count
         self.bot.store.stat(cid, "sweep_"+reason, count)
 
-    def capture(self, item, message, conf):
+    def sample(self, item, message, conf):
         cid, mid, uid = item["cid"], item["mid"], item["uid"]
         original = message.get("text") or message.get("caption") or ""
         if (item.get("forwarded")
@@ -206,6 +209,37 @@ class Sweeps:
         if not text or len(compact(text)) < 3:
             return
         now = time.monotonic()
+        folded = compact(simplify(original))
+        cleanup = (not message.get("reply_markup") and not item.get("photo_id") and not message.get("media_group_id")
+                   and not message.get("video") and len(original) <= min(240, conf["content_chars"])
+                   and not _VETO.search(original) and not _VETO.search(folded)
+                   and not item["targets"] and bool(_TASK.search(folded) and _OFFER.search(folded) and _CTA.search(folded)))
+        protected = (bool(message.get("reply_markup") or message.get("media_group_id"))
+                     or len(original)>min(240,conf["content_chars"])
+                     or bool(item["targets"] and "contact" not in item.get("sweep_signals", ())))
+        nickname=item.get("nickname_hint","")
+        row = dict(cid=cid, mid=mid, uid=uid, thread=item["thread"], version=item["version"],
+                   protected=protected, repeat_sent=item.get("repeat_sent") if conf["sweep_cleanup"] else None,
+                   fingerprint=item["fingerprint"], text=text, targets=[], received=item["received"],
+                   nickname_hint=nickname,hint="" if nickname else hint(message,original),cleanup=cleanup,stamp=now)
+        if (conf["sweep_behavior"] and message.get("text") and not protected and not item["has_contact"]
+                and not nickname and not row["hint"] and 6 <= len(folded) <= 240
+                and not rules.quoted_or_code(message) and not item.get("photo_id")
+                and (independent.safe(text) or independent.borderline(text))
+                and not independent._CASUAL.search(text) and not re.search(r"[?？]|祝大家",text)):
+            # Preserve decimal separators. A differing price must not identify a copy.
+            body=compact(re.sub(r"(?<=\d)[.,](?=\d)","点",simplify(original)))
+            family=(uid,item["thread"],hashlib.sha256(body.encode()).digest())
+            row["family"]=family
+        return row
+
+    def capture(self, item, message, conf):
+        row = self.sample(item, message, conf)
+        if not row:
+            return
+        cid, mid, uid, now = row["cid"], row["mid"], row["uid"], row["stamp"]
+        if conf["history_enabled"]:
+            self.ai.history.save(row, item, message)
         group = self.groups.get(cid)
         if not group or group["revision"] != conf["revision"]:
             if not group and len(self.groups) >= MAX_CHATS:
@@ -228,28 +262,9 @@ class Sweeps:
             group["next"] = now + conf["sweep_minutes"]*60
             if now >= group["retry"]:
                 group["state"] = "waiting"
-        folded = compact(simplify(original))
-        cleanup = (not message.get("reply_markup") and not item.get("photo_id") and not message.get("media_group_id")
-                   and not message.get("video") and len(original) <= min(240, conf["content_chars"])
-                   and not _VETO.search(original) and not _VETO.search(folded)
-                   and not item["targets"] and bool(_TASK.search(folded) and _OFFER.search(folded) and _CTA.search(folded)))
-        protected = (bool(message.get("reply_markup") or message.get("media_group_id"))
-                     or len(original)>min(240,conf["content_chars"])
-                     or bool(item["targets"] and "contact" not in item.get("sweep_signals", ())))
-        nickname=item.get("nickname_hint","")
-        rows[mid] = dict(cid=cid, mid=mid, uid=uid, thread=item["thread"], version=item["version"],
-                         protected=protected, repeat_sent=item.get("repeat_sent") if conf["sweep_cleanup"] else None,
-                         fingerprint=item["fingerprint"], text=text, targets=[], received=item["received"],
-                         nickname_hint=nickname,hint="" if nickname else hint(message,original),cleanup=cleanup,stamp=now)
-        if (conf["sweep_behavior"] and message.get("text") and not protected and not item["has_contact"]
-                and not nickname and not rows[mid]["hint"] and 6 <= len(folded) <= 240
-                and not rules.quoted_or_code(message) and not item.get("photo_id")
-                and (independent.safe(text) or independent.borderline(text))
-                and not independent._CASUAL.search(text) and not re.search(r"[?？]|祝大家",text)):
-            # Preserve decimal separators. A differing price must not identify a copy.
-            body=compact(re.sub(r"(?<=\d)[.,](?=\d)","点",simplify(original)))
-            family=(uid,item["thread"],hashlib.sha256(body.encode()).digest())
-            rows[mid]["family"]=family
+        rows[mid] = row
+        family = row.get("family")
+        if family:
             history=group["history"]
             history[mid]=dict(cid=cid,mid=mid,uid=uid,thread=item["thread"],stamp=now,
                               family=family,version=item["version"],fingerprint=item["fingerprint"])
@@ -318,6 +333,9 @@ class Sweeps:
     def saved_action(self, case, conf, manual):
         # Reconstruct only complete, unaltered plain text. No inference on a partial
         # projection, an old quoted post or a finding previously dismissed by an admin.
+        if case["history_sent"]:
+            # A later sweep must never promote a disagreement or a report-only replay.
+            return None
         if case["ai_check"] in ("checking","disagree"):
             return None
         if case["source"]=="sweep":
@@ -418,7 +436,8 @@ class Sweeps:
 
     def valid(self, row):
         cid, mid, uid = row["cid"], row["mid"], row["uid"]
-        return (time.monotonic()-row["stamp"] <= MAX_AGE and self.repo.current(cid, mid, row["version"])
+        return ((row.get("history_sent") or time.monotonic()-row["stamp"] <= MAX_AGE)
+                and self.repo.current(cid, mid, row["version"])
                 and not self.bot.store.already_removed(cid, mid, uid)
                 and not self.repo.has(cid, "normal_fingerprint", row["fingerprint"])
                 and not self.repo.has(cid, "user_white", uid)
@@ -460,7 +479,7 @@ class Sweeps:
 
     def backfill_ad(self, case, conf):
         """Only earlier, already screened copies of this successfully deleted ad."""
-        if (not conf["sweep_behavior"] or not conf["sweep_cleanup"]
+        if (case["history_sent"] or not conf["sweep_behavior"] or not conf["sweep_cleanup"]
                 or unified.active(conf) and not conf["unified_history"]
                 or conf["decision_mode"]=="conservative" or case["ai_check"] not in ("direct","verified")
                 or case["reason"]!="sweep_review" or case["category"]=="flood"):
@@ -498,7 +517,8 @@ class Sweeps:
         copies=[]
         for mid in row["copies"]:
             ref=group["history"].get(mid)
-            if (ref and ref["family"]==row["family"] and now-ref["stamp"]<=BEHAVIOR_AGE
+            if (ref and ref["family"]==row["family"]
+                    and (ref.get("history_sent") or now-ref["stamp"]<=BEHAVIOR_AGE)
                     and self.valid(ref)):
                 copies.append(ref)
         if len(copies)<MIN_COPIES or not any(ref["mid"]==row["mid"] for ref in copies):
@@ -536,6 +556,10 @@ class Sweeps:
         if expired:
             self.forget(cid, expired)
             self.missed(cid, group, "expired", len(expired))
+        self.finish_round(group)
+
+    @staticmethod
+    def finish_round(group):
         if not group["due"] and not group["busy"]:
             group["results"].clear()
             if group["state"] == "running":
@@ -603,8 +627,9 @@ class Sweeps:
                 posts.append(post)
             request_id = uuid.uuid4().hex
             while posts:
-                body = payload(profile, posts)
-                if self.repo.reserve(request_id, cid, profile, ollama.estimate(body), conf["daily_tokens"]):
+                body = payload(profile, posts, instructions=self.instructions)
+                if self.repo.reserve(request_id, cid, profile, ollama.estimate(body), conf["daily_tokens"],
+                                     percent=self.budget_percent):
                     break
                 # A large batch may not fit the remaining daily allowance.
                 posts = posts[:len(posts)//2]
@@ -626,7 +651,7 @@ class Sweeps:
                 continue
             self.bot.store.stat(cid, "guard_model")
             group.update(state="running", retry=0, busy={row["mid"] for row in items})
-            ai.flights[request_id] = dict(kind="sweep", profile=profile, future=future, items=items, keys=keys,
+            ai.flights[request_id] = dict(kind="sweep", owner=self, profile=profile, future=future, items=items, keys=keys,
                                           group=group, cid=cid, request_id=request_id, started=now,
                                           decision=conf["decision_mode"], cleanup=conf["sweep_cleanup"],
                                           behavior=conf["sweep_behavior"])
@@ -676,6 +701,9 @@ class Sweeps:
             if row["uid"] in admins or not self.valid(row):
                 self.forget(cid,[mid])
                 continue
+            if not row.get("history_sent"):
+                # One model pass owns a message when both queues became due together.
+                self.ai.history.forget(cid, [mid])
             group["checked"] += 1
             score, kind = group["results"][self.signature(row)]
             if kind=="flood":
@@ -700,8 +728,8 @@ class Sweeps:
             self.bot.store.audit(cid, mid, row["uid"], "AI 广告识别", "observed", "ai",
                                  rule_key=kind, match_kind="sweep")
             if not row["hint"] and conf["sweep_cleanup"] and self.can_remove(cid,conf):
-                if (row["cleanup"] and score/100 >= max(.98, unified.screening(conf)["threshold"])
-                        or self.confirmed_template(case, conf)):
+                if (not row.get("history_sent") and (row["cleanup"] and score/100 >= max(.98, unified.screening(conf)["threshold"])
+                        or self.confirmed_template(case, conf))):
                     self.remove(case,conf)
                 else:
                     self.ai.independent.consider(case,conf,protected=row["protected"],thread=row["thread"],
@@ -721,7 +749,8 @@ class Sweeps:
 
     def eligible(self, case):
         cid, uid, mid = case["chat_id"], case["user_id"], case["message_id"]
-        return (case["source"] == "sweep" and case["status"] == "needs_review"
+        return (case["source"] == "sweep" and (not case["history_sent"] or self.ai.history.current(case))
+                and case["status"] == "needs_review"
                 and case["stage"] == "none" and not case["strike"] and (case["text"] or case["reason"] in ("sweep_flood","sweep_copy"))
                 and 0 <= int(time.time()) - case["created_at"] <= 86400
                 and self.repo.db.execute("SELECT 1 FROM ai_seen WHERE chat_id=? AND message_id=? "

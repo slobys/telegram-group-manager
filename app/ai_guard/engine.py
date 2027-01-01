@@ -15,7 +15,7 @@ from ..i18n import msg as _ui
 from .config import AIConfig
 from .store import Repository, REPEAT_SETTINGS
 from .assistant import Assistant, FEATURES
-from . import dialogue, ollama
+from . import dialogue, ollama, history
 from . import rules, providers, images, sweeps, unified, independent
 
 LOG=logging.getLogger('groupguard.ai')
@@ -40,6 +40,7 @@ class Controller:
         self.controls=Queue(maxsize=64); self.closed=False; self.cooldown={}
         self.last_prune=0; self.server=None
         self.sweeps=sweeps.Sweeps(self)
+        self.history=history.History(self)
         self.independent=independent.Independent(self)
         self.verifier=providers.verify
         self.assistant=Assistant(self)
@@ -57,7 +58,8 @@ class Controller:
 
     @property
     def active(self):
-        return bool(self.flights or self.waiting or self.verdicts or self.sweeps.ready() or not self.controls.empty()
+        return bool(self.flights or self.waiting or self.verdicts or self.sweeps.ready() or self.history.ready()
+                    or not self.controls.empty()
                     or self.repo.db.execute("SELECT 1 FROM ai_cases WHERE stage IN ('delete_wait','mute_wait') LIMIT 1").fetchone())
 
     def _member(self,cid,uid):
@@ -203,6 +205,10 @@ class Controller:
             # A Telegram photo is not marked normal until image checks finish.
             # The sweep only receives its visible caption, never the file or OCR.
             self.sweeps.capture({**item,"sweep_signals":gate["signals"]}, message, config)
+        elif (config["history_enabled"] and gate["suspect"] and not gate["protected"]
+              and not gate["local_ad"] and not item.get("exact_memory")):
+            # Keep the original send time for edits, not an extra copy of the message.
+            item["history_date"] = message.get("date",item["received"])
         if (gate['normal'] or gate.get('full_only') and not config['semantic_enabled']) and not item.get('exact_memory'):
             if config['enabled']:
                 self.bot.store.stat(cid,'guard_passed')
@@ -455,7 +461,7 @@ class Controller:
         self.assistant.schedule()
         for key,flight in list(self.flights.items()):
             if flight['kind']=='sweep':
-                self.sweeps.finish(key,flight)
+                flight['owner'].finish(key,flight)
                 continue
             if flight['kind']=='assistant':
                 self.assistant.finish(flight)
@@ -472,7 +478,7 @@ class Controller:
             del self.flights[key]
             if flight.get("verify"):
                 # A single-slot local model may be holding up a manual sweep.
-                self.sweeps.next_tick=0
+                self.sweeps.next_tick=self.history.next_tick=0
             try:
                 result=future.result()
             except Exception as exc:
@@ -621,6 +627,7 @@ class Controller:
             self._step(row[0])
             if time.monotonic()>apply_deadline: break
         self.sweeps.schedule()
+        self.history.schedule()
         if time.monotonic()-self.last_prune>3600:
             self.repo.prune(); self.last_prune=time.monotonic()
 
@@ -652,6 +659,11 @@ class Controller:
                 self.unified.discard(item["cid"],item["mid"])
             if item["origins"] and verdict["label"] != "normal":
                 verdict={**verdict, "reason":"[" + "+".join(item["origins"]) + "] " + verdict["reason"]}
+        if (verdict["label"]=="normal" and source in ("ai","cache") and "history_date" in item
+                and self.history.available(item["cid"],config) and not gate["protected"]):
+            msg = dict(item["message"], date=item["history_date"])
+            row = self.sweeps.sample({**item,"sweep_signals":gate.get("signals",())},msg,config)
+            self.history.save(row,item,msg)
         if item.get("nickname_hint") and source in ("ai","cache","local"):
             self.independent.paired(item,verdict,source,config)
             return
@@ -691,7 +703,7 @@ class Controller:
             if item.get('capture'):
                 message,edited=item.pop('capture')
                 self.assistant.capture(item,message,config,edited)
-            return  # Cache normal outcomes, never persist normal chat text.
+            return  # No case record for a normal outcome.
         if (source in ("ai","cache") and verdict["label"]=="ad" and verdict["confidence"]<.85
                 and not gate["strong"] and not gate["local_ad"]):
             return
@@ -861,6 +873,8 @@ class Controller:
                 or self.repo.has(cid,'normal_fingerprint',case['fingerprint'])
                 or case['memory_id'] and not self.repo.db.execute(
                     'SELECT 1 FROM ai_memory WHERE chat_id=? AND id=? AND active=1',(cid,case['memory_id'])).fetchone()
+                or case["history_sent"] and (not self.history.current(case)
+                    or not self.history.available(cid,config) or self.bot.store.pending(cid,uid))
                 or not self.bot.access.allowed(cid) or case['status']=='corrected' or not config['enabled'] or config['observe_only']
                 or self.unified.settings(cid)['observe_only'] or config['revision']!=previous.get('revision')
                 or self.repo.has(cid,'user_white',uid) or not self.repo.current(cid,case['message_id'],case['version'])
@@ -918,6 +932,8 @@ class Controller:
                 self.bot.store.stat(cid,'deleted'); self.bot.store.stat(cid,'ai_ads')
                 if case['source']=='sweep':
                     self.bot.store.stat(cid,'sweep_deleted')
+                    if case["history_sent"]:
+                        self.bot.store.stat(cid,"history_deleted")
                 if previous.get("independent") and case["source"]!="memory":
                     self.bot.store.stat(cid,"guard_independent_deleted")
                 if unified.active(config):
@@ -1050,12 +1066,13 @@ class Controller:
             if changes.get('profile',current['profile'])!=current['profile']:
                 changes={**changes,"sweep_minutes":0,"sweep_cleanup":False}
             effective = {**current, **changes}
-            if set(changes) & {"sweep_count", "sweep_capacity"} and not self.bot.access.models(cid):
+            if set(changes) & {"sweep_count", "sweep_capacity", "history_enabled", "history_hours"} and not self.bot.access.models(cid):
                 raise ValueError("model_access_denied")
             if (type(changes.get("sweep_capacity")) is int and changes["sweep_capacity"] in sweeps.CAPACITIES
                     and effective["sweep_minutes"] and changes["sweep_capacity"] < self.sweeps.status(cid)[0]):
                 raise ValueError("sweep_capacity_busy")
-            if changes.get("sweep_minutes") or changes.get("sweep_cleanup") or changes.get("sweep_behavior"):
+            if (changes.get("sweep_minutes") or changes.get("sweep_cleanup") or changes.get("sweep_behavior")
+                    or changes.get("history_enabled")):
                 if not self.bot.access.models(cid): raise ValueError("model_access_denied")
                 if not ollama.local(self.config.profiles.get(effective["profile"])):
                     raise ValueError("local_model_required")
@@ -1076,6 +1093,7 @@ class Controller:
                 raise ValueError('missing_permissions')
             result=self.repo.configure(cid,changes,expected=data.get('revision'))
             self.sweeps.reconfigure(cid,current,result)
+            self.history.forget(cid)
             if result['profile']!=current['profile']:
                 self.assistant.activity.pop(cid,None)
                 self.assistant.probes.pop(cid,None)
@@ -1084,6 +1102,13 @@ class Controller:
             if (not result['enabled'] or not result['qa'] or result['profile']!=current['profile']
                     or any(current[key]!=result[key] for key in dialogue.SETTINGS)):
                 self.assistant.clear_dialogues(cid)
+        elif op=="history_run":
+            conf=self.repo.config(cid)
+            if conf["revision"]!=data.get("revision") or not self.bot.access.models(cid):
+                raise ValueError("stale_settings")
+            if self.history.can_remove(cid,conf) and conf["sweep_cleanup"] and not data.get("cleanup"):
+                raise ValueError("stale_settings")
+            result={"queued":self.history.request(cid,conf,cleanup=data.get("cleanup") is True)}
         elif op=="sweep_batch":
             conf=self.repo.config(cid)
             if not self.bot.access.models(cid) or conf["revision"]!=data["revision"]:
@@ -1131,6 +1156,10 @@ class Controller:
             result={'value':self.repo.list_change(cid,data['kind'],data['value'],actor,data.get('remove',False))}
             if data['kind']=='user_white':
                 self.assistant.clear_dialogues(cid,int(data['value']))
+                if not data.get("remove"):
+                    ids=[r[0] for r in self.repo.db.execute(
+                        "SELECT message_id FROM ai_history WHERE chat_id=? AND user_id=?", (cid,int(data["value"])))]
+                    self.history.invalidate(cid,ids)
         elif op=='memory': result=self.repo.memory(cid)
         elif op=='memory_remove':
             if not self.repo.db.execute('SELECT 1 FROM ai_memory WHERE chat_id=? AND id=?',(cid,int(data['id']))).fetchone(): raise ValueError('memory_not_found')
@@ -1203,6 +1232,7 @@ class Controller:
     def shutdown(self):
         self.closed=True
         self.sweeps.groups.clear()
+        self.history.groups.clear()
         if self.server:
             self.server.shutdown(); self.server.server_close()
         if self.executor: self.executor.shutdown(wait=False,cancel_futures=True)

@@ -16,7 +16,7 @@ from .dialogue import MODES, PRESETS, SETTINGS
 from .ollama import local as local_model, SECRET
 from .config import ROUTES
 from .store import MODERATION_MODES, REPEAT_SETTINGS, REPEAT_CHOICES, REPEAT_STEPS, validate_repeat_steps
-from . import independent, rules, sweeps, unified
+from . import history, independent, rules, sweeps, unified
 
 REVIEW_OPTIONS = {
     'second_review': ('争议内容 AI 复核', 'AI second review'),
@@ -29,6 +29,8 @@ SWEEP_LABELS = {"sweep_minutes": ("定时广告筛查（分钟）", "Scheduled r
                 "sweep_capacity": ("缓存容量", "Queue capacity"),
                 "sweep_behavior": ("广告与刷屏联查", "Ads and repeat spam"),
                 "sweep_cleanup": ("高置信补删", "High-confidence cleanup")}
+HISTORY_LABELS = {"history_enabled": ("历史消息缓存","Message history cache"),
+                  "history_hours": ("复查范围（小时）","Review window (hours)")}
 SWEEP_STATE = {"waiting": ("等待中", "Waiting"), "running": ("筛查中", "Reviewing"),
                "done": ("本轮完成", "Finished"), "offline": ("暂不可用，稍后重试", "Unavailable, retrying later"),
                "budget": ("额度不足，稍后重试", "Insufficient budget, retrying later")}
@@ -309,7 +311,53 @@ class GuardUI:
             if ready:
                 label=tr("立即筛查并补删","Review and clean up now") if auto else tr("立即筛查","Review now")
                 kb.append([b(label,route("sweep","now"))])
+            if models:
+                kb.append([b(tr("🗂 历史消息深度筛查","🗂 Deep history review"),route("view","history"))])
             kb.append([b(tr("📋 筛查记录","📋 Review findings"),route("view","findings"))])
+        elif tab=="history" and models:
+            enabled, hours = conf["history_enabled"], conf["history_hours"]
+            ready = ai.sweeps.available(cid,conf)
+            auto = conf["sweep_cleanup"] and ai.history.can_remove(cid,conf)
+            total, eligible = ai.history.counts(cid,hours)
+            pending, checked, hits, dropped, state, eta = ai.history.status(cid)
+            lines += [tr("🗂 历史消息深度筛查","🗂 Deep history review"),
+                      tr(f"近 24 小时缓存 {total}/{history.CAPACITY} 条 · 所选 {hours} 小时内候选 {eligible} 条",
+                         f"Cached in 24h {total}/{history.CAPACITY} · Candidates in {hours}h · {eligible}"),
+                      tr("只查开启后保留的文字和媒体说明，包括之前判为正常的消息。不能读取 Telegram 旧聊天。",
+                         "Review passed text and captions saved since enabling. No Telegram history download."),
+                      tr("本地 Ollama 每批最多 8 条，30 分钟内不重复深查。补删不计次、不禁言。",
+                         "Local Ollama · Up to 8 per batch. No repeat deep check for 30 min. No strikes or mutes.")]
+            if not ready:
+                lines.append(tr("先开启定时广告筛查，检查本地 Ollama、语义识别和额度。",
+                                "Enable scheduled review and check local Ollama, semantics and budget."))
+            if enabled:
+                lines.append(tr("高置信补删 · 广告二审通过才删，刷屏须有重复证据。",
+                                "Cleanup · Ads require a second vote. Floods require repeat evidence.") if auto else
+                             tr("仅记录。补删需开启高置信补删、自动处罚，关闭全局观察，选非保守模式。统一防护还需允许历史回删。",
+                                "Report only. Enable cleanup and enforcement, disable observation, choose a non-conservative mode and allow unified backfill."))
+                if state=="budget":
+                    lines.append(tr("深查批次最多用到群或模型日额度的 80%，余量留给实时审核和二审。",
+                                    "Deep batches stop at 80% of group or model budget to leave room for live checks and verification."))
+                if not conf["sweep_behavior"]:
+                    lines.append(tr("刷屏联查已关闭，可返回定时广告筛查开启。","Repeat spam checks are off. Enable under scheduled review."))
+                lines.append(tr(*SWEEP_STATE[state])+tr(f" · 待查 {pending} · 已查 {checked} · 疑点 {hits} · 过期 {dropped}",
+                                                       f" · Pending {pending} · Checked {checked} · Findings {hits} · Expired {dropped}"))
+                if state in ("offline","budget"):
+                    lines.append(tr(f"约 {eta} 分钟后重试",f"Retry in ~{eta} min"))
+            deletions = self.bot.store.stats(cid).get("history_deleted",0)
+            lines.append(tr(f"今日深查已补删 {deletions} 条",f"Removed by deep review today · {deletions}"))
+            if ready or enabled:
+                kb.append([b(("✅ " if enabled else "⭕ ")+tr(*HISTORY_LABELS["history_enabled"]),route("history","toggle"))])
+            if enabled:
+                picks = [b(("✅ " if h==hours else "")+tr(f"{h} 小时",f"{h}h"),route("history",h)) for h in history.HOURS]
+                if pending:
+                    kb.append([b(tr("停止后续筛查","Stop remaining checks"),route("history","stop"))])
+                elif ready:
+                    kb.extend([picks[:3],picks[3:]])
+                    label = tr("深度筛查并补删","Review and clean up") if auto else tr("开始深度筛查","Start deep review")
+                    kb.append([b(label,route("history","run"))])
+            kb += [[b(tr("📋 筛查记录","📋 Review findings"),route("view","findings"))],
+                   [b(tr("⬅️ 定时广告筛查","⬅️ Scheduled review"),route("view","sweep"))]]
         elif tab=='unified':
             if models: kb.append([decision_button])
             base=self.bot.store.settings(cid)
@@ -638,7 +686,8 @@ class GuardUI:
                            "missing_permissions":tr("权限不足或管理员保护","Missing permission or admin protected"),
                            "retrying":tr("等待重试","Retrying")}.get(case["status"],case["status"])
                     score=f" · {case['confidence']:.0%}" if case["confidence"] else ""
-                    lines.append(f"#{case['id']} · "+tr("定时筛查","Scheduled review")+f" · {why} · {state}{score}"+f"\nID {case['user_id']} · msg {case['message_id']}\n{case['text'][:180]}")
+                    origin = tr("历史深查","Deep review") if case["history_sent"] else tr("定时筛查","Scheduled review")
+                    lines.append(f"#{case['id']} · "+origin+f" · {why} · {state}{score}"+f"\nID {case['user_id']} · msg {case['message_id']}\n{case['text'][:180]}")
                     if case["status"]=="needs_review":
                         if case["attempts"] or case["previous"]!="{}":
                             lines.append(tr("删除失败，请检查权限和消息状态。","Deletion failed. Check permissions and message status."))
@@ -711,6 +760,8 @@ class GuardUI:
         guide=DOC.replace('ai-guard.html','ollama.html#多轮对话记忆') if tab in ('dialogue','dialogue_help') else DOC
         if tab in ("sweep","findings"):
             guide=DOC+"#定时广告筛查"
+        if tab=="history":
+            guide=DOC+"#历史消息深度筛查"
         if tab=="decision":
             guide=DOC+"#ai-独立判定"
         if tab=="repeat":
@@ -752,7 +803,7 @@ class GuardUI:
         while len(self.drafts)>200: self.drafts.popitem(last=False)
         tr=lambda cn,en:self.text(uid,cn,en)
         if op=='configure':
-            labels={**unified.OPTIONS,**SWEEP_LABELS,**OPTIONS,**DIALOGUE_LABELS,**REVIEW_OPTIONS,'review_score':('补充送审分数','Review score'),'digest_hour':('日报整点','Daily hour'),'watch':('额外审核词','Extra risk words'),
+            labels={**unified.OPTIONS,**SWEEP_LABELS,**HISTORY_LABELS,**OPTIONS,**DIALOGUE_LABELS,**REVIEW_OPTIONS,'review_score':('补充送审分数','Review score'),'digest_hour':('日报整点','Daily hour'),'watch':('额外审核词','Extra risk words'),
                     'enabled':('AI 群管总开关','Master switch'),'local_enabled':('本地组合与广告记忆','Local rules and memory'),
                     'semantic_enabled':('AI语义识别','AI semantics'),'images_enabled':('图片与二维码识别','Images and QR'),
                     'profile':('模型配置','Model profile'),'threshold':('自动处罚阈值','Action threshold'),
@@ -840,6 +891,16 @@ class GuardUI:
                         lines.append(tr("AI 群管仍开启，按原审核档位运行。","AI moderation stays on with the independent review preset."))
                         if effective["ad_mode"] == "full":
                             lines.append(tr("⚠️ 将恢复全量审核，普通文字也可能送审。","⚠️ Full review resumes, including ordinary text."))
+            changes=data["changes"]
+            if changes.get("history_enabled"):
+                lines.append(tr("请先告知群成员。脱敏文字和媒体说明在服务器 SQLite 中保留最多 24 小时，随数据库备份。仅本地 Ollama 复查，关闭即清空在线缓存。",
+                                "Notify members first. Masked text and captions stay in SQLite for up to 24h and may be backed up. Local Ollama only. Turning off clears the active cache."))
+            elif self.bot.ai.repo.config(cid)["history_enabled"] and (
+                    any(k in changes and not changes[k] for k in ("history_enabled","sweep_minutes","enabled","semantic_enabled","daily_tokens"))
+                    or "profile" in changes and changes["profile"] != self.bot.ai.repo.config(cid)["profile"]):
+                lines.append(tr("将停止历史深查并清空本群历史消息缓存。","Stops deep review and clears this group's history cache."))
+            if "history_hours" in changes:
+                lines.append(tr("只调整复查范围，缓存仍保留最多 24 小时。","Changes the review window only. Retention remains up to 24h."))
             if set(data["changes"]) & sweeps.LIMITS.keys():
                 settings={**self.bot.ai.repo.config(cid),**data["changes"]}
                 cap=settings["sweep_capacity"]
@@ -881,6 +942,12 @@ class GuardUI:
                            'Clear Q&A memory and pending answers for everyone in this group. Messages, ad memory and summaries stay unchanged.')
         elif op=='set_rules':
             description=tr('替换全群 /rules 和审核依据，每行一条。','Replace /rules and review criteria. One rule per line.')+'\n'+data['text']
+        elif op=="history_run":
+            hours=data["hours"]
+            description=tr(f"用本地 Ollama 分批复查近 {hours} 小时的缓存消息，消耗本群额度。确认时重新核对候选。",
+                           f"Review cached posts from the last {hours}h using local Ollama and this group's budget. Candidates are refreshed on confirmation.")
+            description+=tr(" 高置信广告和符合联查条件的刷屏会自动删除，不禁言、不计次。删除后无法恢复。",
+                            " Eligible ads and repeat spam will be permanently deleted. No strikes or mutes.") if data["cleanup"] else tr(" 仅记录，不删除。"," Report only. No deletion.")
         elif op=="sweep_batch":
             rows=[self.bot.ai.repo.case(cid,ref["id"]) for ref in data["selected"]]
             description=tr(f"确认补删以下 {len(rows)} 条广告？只删除列出的消息，不禁言。已编辑或受保护的消息会跳过。",
@@ -911,6 +978,10 @@ class GuardUI:
         if set(data.get("changes",{})) & SWEEP_LABELS.keys(): back="sweep"
         if "decision_mode" in data.get("changes",{}): back="decision"
         if set(data.get("changes",{})) & REPEAT_SETTINGS: back="repeat"
+        if set(data.get("changes",{})) & HISTORY_LABELS.keys(): back="history"
+        if op=="history_run":
+            text=tr("🔎 本次深查预览，10 分钟内有效。","🔎 Deep review. Confirm within 10 minutes.")+"\n"+description
+            back="history"
         if op in ("sweep_case","sweep_batch"):
             text=tr("🔎 本次操作预览，10 分钟内有效。","🔎 One-time action. Confirm within 10 minutes.")+"\n"+description
             back="findings"
@@ -929,7 +1000,7 @@ class GuardUI:
                 if (not draft or draft['cid']!=cid or draft.get('nonce')!=arg or draft['mid']!=mid or draft['expires']<time.monotonic()):
                     raise ValueError('stale_confirmation')
                 result=self.bot.ai.control(uid,cid,draft['op'],draft['data'],request_id=draft['nonce'])
-                queued=result["data"]["queued"] if draft["op"]=="sweep_batch" else 0
+                queued=result["data"]["queued"] if draft["op"] in ("sweep_batch","history_run") else 0
                 if draft["op"]=="feedback" and result["data"].get("unmute_error"):
                     self.bot.answer(qid,self.text(uid,"已纠正，解除禁言未确认，请核查成员状态。","Corrected. Check the member's mute status."),alert=True)
                 else:
@@ -944,6 +1015,7 @@ class GuardUI:
                 if set(changed) & REPEAT_SETTINGS: tab="repeat"
                 if set(changed) & REVIEW_KEYS: tab='adpolicy'
                 if set(changed) & SWEEP_LABELS.keys(): tab="sweep"
+                if set(changed) & HISTORY_LABELS.keys() or draft["op"]=="history_run": tab="history"
                 if draft["op"] in ("sweep_case","sweep_batch"): tab="findings"
                 if set(changed) & unified.KEYS: tab='unified'
                 if draft['op']=='dismiss_rule': tab='cases'
@@ -984,6 +1056,32 @@ class GuardUI:
                         return self.bot.answer(qid,self.text(uid,"已选用此设置","Already selected"))
                     self.bot.answer(qid)
                     return self.preview(uid,cid,"configure",{"changes":{"decision_mode":arg},"revision":conf["revision"]},mid)
+            if action=="history" or action=="view" and arg=="history":
+                if not self.bot.access.models(cid): raise ValueError("model_access_denied")
+                if action=="history":
+                    if not self.bot.is_admin(cid,uid): raise ValueError("not_group_admin")
+                    deep=self.bot.ai.history
+                    if arg=="stop":
+                        deep.forget(cid)
+                        self.bot.answer(qid,self.text(uid,"已停止后续筛查，已提交的处理继续执行","Stopped. Previously queued actions continue."))
+                        return self.show(uid,cid,"history",mid)
+                    if arg=="toggle":
+                        changes={"history_enabled":not conf["history_enabled"]}
+                    elif not deep.available(cid,conf):
+                        raise ValueError("sweep_inactive")
+                    elif deep.status(cid)[0]:
+                        raise ValueError("sweep_busy")
+                    elif arg=="run":
+                        hours=conf["history_hours"]
+                        if not deep.counts(cid,hours)[1]: raise ValueError("history_empty")
+                        data={"revision":conf["revision"],"hours":hours,"cleanup":conf["sweep_cleanup"] and deep.can_remove(cid,conf)}
+                        self.bot.answer(qid)
+                        return self.preview(uid,cid,"history_run",data,mid)
+                    elif arg in {str(h) for h in history.HOURS}:
+                        changes={"history_hours":int(arg)}
+                    else: raise ValueError("invalid_action")
+                    self.bot.answer(qid)
+                    return self.preview(uid,cid,"configure",{"changes":changes,"revision":conf["revision"]},mid)
             if action=="sweep":
                 if not self.bot.access.models(cid): raise ValueError("model_access_denied")
                 if arg=="now":
@@ -1081,7 +1179,7 @@ class GuardUI:
                 else: raise ValueError('invalid_action')
                 return self.bot.answer(qid,self.text(uid,'已排队，结果将私聊发送。','Queued. Results will arrive privately.'))
             if action=='view':
-                if arg not in ('home','decision','repeat','sweep','findings','unified','adpolicy','config','usage','cases','memory','lists','assistant','routes','rules','dialogue','dialogue_help'): raise ValueError('invalid_page')
+                if arg not in ('home','decision','repeat','sweep','history','findings','unified','adpolicy','config','usage','cases','memory','lists','assistant','routes','rules','dialogue','dialogue_help'): raise ValueError('invalid_page')
                 self.bot.answer(qid); return self.show(uid,cid,arg,mid)
             if action=='edit':
                 if arg=="repeat_steps":
@@ -1143,6 +1241,8 @@ class GuardUI:
     def error(self,uid,exc):
         code=safe_error(exc)
         messages={'sweep_empty':('没有新消息或可自动补删的记录，请查看筛查记录。','No new messages or eligible automatic deletions. Check findings.'),
+                  'history_empty':('没有可复查的缓存。近期深查过的消息 30 分钟内跳过。','No eligible posts. Deep checks have a 30-minute cooldown.'),
+                  'history_busy':('已有多个群深查中，请稍后重试。','Several groups are reviewing. Try later.'),
                   'sweep_capacity_busy':('待查条数超过新容量，请先筛查或选择更大容量。','Review the backlog first or choose a larger capacity.'),
                   'sweep_busy':('已排队或正在等待重试，请稍后刷新。','Queued or waiting to retry. Refresh later.'),
                   'sweep_inactive':('请检查定时筛查、AI 群管、语义识别、本地模型和额度。','Check scheduled review, AI, semantics, local model and budget.'),

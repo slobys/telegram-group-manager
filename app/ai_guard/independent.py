@@ -85,12 +85,12 @@ def decision(conf, case):
     if conf["decision_mode"] == "conservative":
         return "review"
     direct, check = cutoffs(conf)
-    # An unclassified pitch must be attributed to an explicit ad category on review.
+    # Reversing a previous pass requires a blind second opinion.
     if case["category"] == "other" and case["confidence"] >= check:
         return "checking"
     if case["category"] not in _CATEGORIES:
         return "review"
-    if case["confidence"] >= check and (earnings_teaser(case["text"])
+    if case["confidence"] >= check and (case["history_sent"] or earnings_teaser(case["text"])
             or conf.get("sweep_behavior") and conf.get("sweep_minutes")
             and case["reason"]!=rules.NICKNAME_CASE and borderline(case["text"])):
         return "checking"  # Never rely on just one reading of a short pitch.
@@ -130,6 +130,8 @@ class Independent:
                 and conf["enabled"] and not conf["observe_only"] and not self.bot.store.settings(cid)["observe_only"]
                 and self.bot.access.allowed(cid)
                 and (case["source"] == "memory" or conf["semantic_enabled"] and self.bot.access.models(cid))
+                and (not case["history_sent"] or self.ai.history.can_remove(cid,conf)
+                     and self.ai.history.current(case) and not self.bot.store.pending(cid,uid))
                 and (case["source"] != "sweep" or conf["sweep_cleanup"] and self.ai.sweeps.available(cid,conf))
                 and not self.bot.store.already_removed(cid,mid,uid)
                 and not self.repo.has(cid,"user_white",uid)
