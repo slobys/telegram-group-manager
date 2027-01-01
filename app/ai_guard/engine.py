@@ -13,7 +13,7 @@ from .. import ad_copy, posters, video_ads
 from ..flood_penalty import COPY_RULES
 from ..i18n import msg as _ui
 from .config import AIConfig
-from .store import Repository, REPEAT_SETTINGS
+from .store import HISTORY_SETTINGS, Repository, REPEAT_SETTINGS
 from .assistant import Assistant, FEATURES
 from . import dialogue, ollama, history
 from . import rules, providers, images, sweeps, unified, independent
@@ -934,6 +934,7 @@ class Controller:
                     self.bot.store.stat(cid,'sweep_deleted')
                     if case["history_sent"]:
                         self.bot.store.stat(cid,"history_deleted")
+                        self.bot.store.stat(cid,"history_flood_deleted" if case["category"]=="flood" else "history_ad_deleted")
                 if previous.get("independent") and case["source"]!="memory":
                     self.bot.store.stat(cid,"guard_independent_deleted")
                 if unified.active(config):
@@ -1066,13 +1067,13 @@ class Controller:
             if changes.get('profile',current['profile'])!=current['profile']:
                 changes={**changes,"sweep_minutes":0,"sweep_cleanup":False}
             effective = {**current, **changes}
-            if set(changes) & {"sweep_count", "sweep_capacity", "history_enabled", "history_hours"} and not self.bot.access.models(cid):
+            if set(changes) & (HISTORY_SETTINGS | {"sweep_count", "sweep_capacity"}) and not self.bot.access.models(cid):
                 raise ValueError("model_access_denied")
             if (type(changes.get("sweep_capacity")) is int and changes["sweep_capacity"] in sweeps.CAPACITIES
                     and effective["sweep_minutes"] and changes["sweep_capacity"] < self.sweeps.status(cid)[0]):
                 raise ValueError("sweep_capacity_busy")
             if (changes.get("sweep_minutes") or changes.get("sweep_cleanup") or changes.get("sweep_behavior")
-                    or changes.get("history_enabled")):
+                    or changes.get("history_enabled") or changes.get("history_auto_hours") or changes.get("history_auto_cleanup")):
                 if not self.bot.access.models(cid): raise ValueError("model_access_denied")
                 if not ollama.local(self.config.profiles.get(effective["profile"])):
                     raise ValueError("local_model_required")

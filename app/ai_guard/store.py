@@ -41,6 +41,7 @@ DEFAULTS = {
     "ad_mode": "enhanced", "review_score": 60, "risk_enabled": True, "second_review": True,
     "ad_edits": True, "flexible_rotation": True,
     "history_enabled": False, "history_hours": 24,
+    "history_auto_hours": 3, "history_incremental": True, "history_auto_cleanup": True,
     "sweep_minutes": 0, "sweep_count": 80, "sweep_capacity": 500, "sweep_cleanup": False, "sweep_behavior": True,
     "enabled": False, "observe_only": True, "local_enabled": True,
     "semantic_enabled": True, "images_enabled": False, "profile": "default",
@@ -51,6 +52,8 @@ DEFAULTS = {
     "dialogue": True, "dialogue_mode": DEFAULT_MODE, "followups": True, "dialogue_turns": 5, "dialogue_minutes": 30, "dialogue_chars": 4000,
     "digest": False, "daily": False, "digest_hour": 21,
 }
+
+HISTORY_SETTINGS = frozenset(k for k in DEFAULTS if k.startswith("history_"))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS unified_candidates(
@@ -74,8 +77,11 @@ CREATE TABLE IF NOT EXISTS ai_seen(chat_id INTEGER NOT NULL,message_id INTEGER N
 CREATE TABLE IF NOT EXISTS ai_history(
  chat_id INTEGER NOT NULL,message_id INTEGER NOT NULL,user_id INTEGER NOT NULL,thread INTEGER NOT NULL,
  sent INTEGER NOT NULL,version TEXT NOT NULL,fingerprint TEXT NOT NULL,text TEXT NOT NULL,
- hint TEXT NOT NULL,nickname_hint TEXT NOT NULL,family BLOB,checked INTEGER NOT NULL DEFAULT 0,
+ hint TEXT NOT NULL,nickname_hint TEXT NOT NULL,family BLOB,checked INTEGER NOT NULL DEFAULT 0,live_checked INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(chat_id,message_id));
+CREATE TABLE IF NOT EXISTS ai_history_schedule(
+ chat_id INTEGER PRIMARY KEY, next_at INTEGER NOT NULL, last_at INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS ai_history_due ON ai_history_schedule(next_at);
 CREATE INDEX IF NOT EXISTS ai_history_time ON ai_history(sent);
 CREATE INDEX IF NOT EXISTS ai_history_chat ON ai_history(chat_id,sent,message_id);
 CREATE TABLE IF NOT EXISTS ai_cases(id INTEGER PRIMARY KEY,chat_id INTEGER NOT NULL,message_id INTEGER NOT NULL,
@@ -114,6 +120,16 @@ class Repository:
     def __init__(self, store):
         self.store, self.db = store, store.db
         self.db.executescript(SCHEMA)
+        if "live_checked" not in {row[1] for row in self.db.execute("PRAGMA table_info(ai_history)")}:
+            self.db.execute("ALTER TABLE ai_history ADD COLUMN live_checked INTEGER NOT NULL DEFAULT 0")
+        # Previously opted-in groups start one interval after upgrade. Never
+        # reset an existing deadline on restart or enable collection implicitly.
+        self.db.execute(
+            "INSERT OR IGNORE INTO ai_history_schedule(chat_id,next_at) "
+            "SELECT chat_id, ? + 3600*COALESCE(json_extract(config,'$.history_auto_hours'),?) "
+            "FROM ai_settings WHERE json_extract(config,'$.history_enabled')=1 "
+            "AND COALESCE(json_extract(config,'$.history_auto_hours'),?)>0",
+            (int(time.time()), DEFAULTS["history_auto_hours"], DEFAULTS["history_auto_hours"]))
         for table in ('ai_cases','ai_memory'):
             existing={row[1] for row in self.db.execute('PRAGMA table_info('+table+')')}
             for column,definition in (('urls',"TEXT NOT NULL DEFAULT '[]'"),('image_id_hash',"TEXT NOT NULL DEFAULT ''")):
@@ -171,7 +187,8 @@ class Repository:
         mode = changes.get("decision_mode", config["decision_mode"])
         if not isinstance(mode, str) or mode not in independent.MODES:
             raise ValueError("invalid_policy")
-        for key, choices in {**sweeps.LIMITS, **REPEAT_CHOICES, "history_hours": history.HOURS}.items():
+        for key, choices in {**sweeps.LIMITS, **REPEAT_CHOICES, "history_hours": history.HOURS,
+                             "history_auto_hours": history.INTERVALS}.items():
             if key in changes and (type(changes[key]) is not int or changes[key] not in choices):
                 raise ValueError("invalid_policy")
         reset = any(config[k] != v for k,v in changes.items() if k in unified.KEYS | {"enabled","observe_only"}) and (
@@ -179,6 +196,7 @@ class Repository:
         restart_count = any(config[k]!=v for k,v in changes.items() if k in REPEAT_SETTINGS | {
             "enabled","observe_only","decision_mode","semantic_enabled","profile","unified_enabled","unified_ladder"})
         route_changed = changes.get("profile", config["profile"]) != config["profile"]
+        old_interval = config["history_auto_hours"] if config["history_enabled"] else 0
         config.update(changes)
         if route_changed or not all(config[k] for k in ("enabled","semantic_enabled","sweep_minutes","daily_tokens")):
             config["history_enabled"] = False
@@ -220,6 +238,14 @@ class Repository:
                 self.store.reset_unified_windows(cid)
             if not config["history_enabled"]:
                 self.db.execute("DELETE FROM ai_history WHERE chat_id=?", (cid,))
+            interval = config["history_auto_hours"] if config["history_enabled"] else 0
+            if not interval:
+                self.db.execute("DELETE FROM ai_history_schedule WHERE chat_id=?", (cid,))
+            elif interval != old_interval:
+                self.db.execute(
+                    "INSERT INTO ai_history_schedule(chat_id,next_at) VALUES(?,?) "
+                    "ON CONFLICT(chat_id) DO UPDATE SET next_at=excluded.next_at",
+                    (cid, int(time.time()) + interval*3600))
             version = config.pop('revision')+1
             self.db.execute("INSERT INTO ai_settings VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET revision=excluded.revision,config=excluded.config",
                             (cid, version, json.dumps(config, ensure_ascii=False)))

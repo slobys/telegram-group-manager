@@ -391,3 +391,270 @@ class HistoryTests(checks.AIGuardFixture):
         self.flush()
         self.assertFalse(self.batches)
         self.removed()
+
+    def at(self, timestamp):
+        with patch("time.time",return_value=timestamp):
+            self.flush()
+
+    def restart(self):
+        self.ai.shutdown()
+        self.ai = self.bot.ai = Controller(self.bot,self.ai.config,classifier=self.classify)
+        self.ai.verifier = self.verify
+        self.repo,self.deep,self.sweep = self.ai.repo,self.ai.history,self.ai.sweeps
+
+    def test_automatic_controls_are_scoped_confirmed_and_persistent(self):
+        self.assertIsNone(self.deep.timing(CID))
+        self.click("history:toggle")
+        self.assertIn("每 3 小时",self.actions("editMessageText")[-1]["text"])
+        self.assertIsNone(self.deep.timing(CID))
+        self.confirm()
+        settings = self.repo.config(CID)
+        self.assertTrue(settings["history_incremental"] and settings["history_auto_cleanup"])
+        self.assertEqual(settings["history_auto_hours"],3)
+        self.assertIsNone(self.deep.timing(-1002))
+        self.assertIn("每 3 小时 · 智能增量",render(self.repo.db,CID,self.store.tz))
+        for label in ("✅ 每 3 小时","✅ 智能增量","✅ 自动补删","下次"):
+            self.assertIn(label,str(self.actions("editMessageText")[-1]))
+        self.group(TEXT)
+        now=int(time.time())
+        for h in (1,2,6,12,24,3):
+            with patch("time.time",return_value=now):
+                self.click(f"history:every{h}")
+                self.confirm()
+                self.assertEqual(tuple(self.deep.timing(CID)),(0,now+h*3600))
+        for arg,key,value in (("full","history_incremental",False),("report","history_auto_cleanup",False),
+                              ("smart","history_incremental",True),("clean","history_auto_cleanup",True)):
+            self.click("history:"+arg)
+            self.assertNotEqual(self.repo.config(CID)[key],value)
+            self.confirm()
+            self.assertEqual(self.repo.config(CID)[key],value)
+            self.assertEqual(self.deep.timing(CID)[1],now+10800)
+        self.assertEqual(self.sweep.status(CID)[0],1)
+        for v in (True,-1,4,25,"3"):
+            with self.assertRaisesRegex(ValueError,"invalid_policy"):
+                self.changes(history_auto_hours=v)
+        self.click("history:every0")
+        self.confirm()
+        self.assertFalse(self.deep.timing(CID))
+        self.restart()
+        self.at(now+14400)
+        self.assertFalse(self.batches)
+        self.assertEqual(self.start(),1)
+        self.flush()
+        self.assertEqual(len(self.batches),1)
+
+    def test_upgrade_and_overdue_restart_recheck_once_without_manual_scope(self):
+        self.configure(history_enabled=True,history_hours=1)
+        self.group(TEXT)
+        self.click("sweep:now")
+        self.flush()
+        self.repo.db.execute("DROP TABLE ai_history_schedule")
+        self.repo.db.execute("ALTER TABLE ai_history DROP COLUMN live_checked")
+        self.repo.db.execute("UPDATE ai_settings SET config=json_remove(config,'$.history_auto_hours',"
+                             "'$.history_incremental','$.history_auto_cleanup') WHERE chat_id=?",(CID,))
+        now=int(time.time())
+        with patch("time.time",return_value=now):
+            self.restart()
+        due=now+10800
+        self.assertEqual(tuple(self.deep.timing(CID)),(0,due))
+        self.assertIsNone(self.deep.timing(-1002))
+        self.at(due-1)
+        self.assertEqual(len(self.batches),1)
+        late=due+18000
+        self.hits=[hit()]
+        with patch("time.time",return_value=late):
+            self.restart()
+            self.assertEqual(self.deep.timing(CID)[1],due)
+            self.flush()
+            self.removed(1)
+            self.assertEqual(len(self.batches),2)
+            self.assertEqual(len(self.verifications),1)
+            self.assertEqual(tuple(self.deep.timing(CID)),(late,late+10800))
+            self.restart()
+            self.flush()
+        self.at(late+10800)
+        self.assertEqual(self.deep.timing(CID)[1],late+21600)
+        self.assertEqual(len(self.batches),2)
+        self.removed(1)
+        self.assertFalse(self.repo.cases(CID)[0]["ai_counted_at"])
+
+    def test_incremental_ignores_stale_normal_and_full_can_reopen(self):
+        self.configure(history_enabled=True)
+        self.group(TEXT)
+        self.sweep.forget(CID)
+        due=self.deep.timing(CID)[1]
+        self.at(due-30)
+        self.assertFalse(self.batches)
+        self.at(due)
+        self.assertEqual(len(self.batches),1)
+        self.at(due+10800)
+        self.assertEqual(len(self.batches),1)
+        with patch("time.time",return_value=due+10801):
+            self.group(REPEAT,mid=2)
+            self.sweep.forget(CID)
+        self.at(due+21600)
+        self.assertEqual([p["text"] for p in self.batches[-1]],[REPEAT])
+        self.configure(history_incremental=False)
+        self.at(due+32400)
+        self.assertEqual([p["text"] for p in self.batches[-1]],[TEXT,REPEAT])
+        self.assertEqual(self.repo.db.execute(
+            "SELECT SUM(count) FROM stats WHERE name='history_skipped'").fetchone()[0],2)
+        self.removed()
+
+    def test_incremental_new_pitch_only_reopens_related_sender_topic(self):
+        self.configure(history_enabled=True,unified_enabled=False)
+        self.ai.classifier=lambda *args: (dict(checks.AD,label="normal",intent="none",category="other"),checks.USAGE)
+        due=self.deep.timing(CID)[1]
+        old,new="竹叶青新茶上市限时优惠","高山云雾绿茶限量特价"
+        for mid,(uid,topic,text) in enumerate(((2,1,old),(2,1,REPEAT),(3,1,old),(2,2,old)),1):
+            self.group(text,uid=uid,mid=mid,message_thread_id=topic)
+            self.flush()
+        self.sweep.forget(CID)
+        self.assertEqual(self.deep.counts(CID,24)[0],4)
+        self.at(due)
+        with patch("time.time",return_value=due+300):
+            self.group(new,mid=5,uid=2,message_thread_id=1)
+            self.flush()
+            self.sweep.forget(CID)
+        self.at(due+10800)
+        self.assertEqual(len(self.batches),2)
+        self.assertEqual([p["text"] for p in self.batches[-1]],[old,new])
+        self.assertEqual([r[0] for r in self.repo.db.execute(
+            "SELECT message_id FROM ai_history WHERE checked>? ORDER BY message_id",(due,))],[1,5])
+        self.removed()
+
+    def test_incremental_cross_round_flood_deletes_earlier_copies_with_local_evidence(self):
+        self.configure(history_enabled=True)
+        due=self.deep.timing(CID)[1]
+        for mid,(uid,topic,age) in enumerate(((2,1,10790),(2,1,800),(2,1,100),(2,2,90),(3,1,75)),1):
+            with patch("time.time",return_value=due-age):
+                self.group(REPEAT,mid=mid,uid=uid,message_thread_id=topic,date=due-age)
+        self.sweep.forget(CID)
+        self.at(due)
+        with patch("time.time",return_value=due+300):
+            self.group(REPEAT,mid=6,message_thread_id=1,date=due+300)
+        self.sweep.forget(CID)
+        self.hits=[hit(kind="flood")]
+        self.at(due+10800)
+        self.assertEqual(len(self.batches[-1]),1)
+        self.assertEqual(self.batches[-1][0]["copies"],3)
+        self.removed(2,3,6)
+        self.assertEqual(self.repo.db.execute(
+            "SELECT SUM(count) FROM stats WHERE name='history_flood_deleted'").fetchone()[0],3)
+        self.at(due+21600)
+        self.removed(2,3,6)
+
+    def test_automatic_report_only_and_replay_opt_out_never_upgrade(self):
+        self.configure(history_enabled=True,history_auto_cleanup=False)
+        self.group(TEXT)
+        self.sweep.forget(CID)
+        self.hits=[hit()]
+        due=self.deep.timing(CID)[1]
+        self.at(due)
+        self.assertEqual(self.repo.cases(CID)[0]["status"],"needs_review")
+        self.configure(history_auto_cleanup=True,history_incremental=False)
+        self.at(due+10800)
+        self.assertEqual(len(self.batches),1)
+        self.assertFalse(self.verifications)
+        self.removed()
+
+    def test_automatic_stop_backoff_and_overlap_with_manual(self):
+        self.configure(history_enabled=True,daily_tokens=1)
+        self.group(TEXT)
+        self.sweep.forget(CID)
+        due=self.deep.timing(CID)[1]
+        self.at(due)
+        self.assertEqual(self.deep.status(CID)[4],"budget")
+        self.assertEqual(self.deep.timing(CID)[1],due)
+        with patch("time.time",return_value=due+20):
+            self.click("history:stop")
+        self.assertEqual(tuple(self.deep.timing(CID)),(0,due+10820))
+        self.configure(daily_tokens=100000)
+        self.at(due+10000)
+        self.assertFalse(self.batches)
+        self.start()
+        self.at(due+10820)
+        self.assertEqual(len(self.batches),1)
+        self.at(due+10900)
+        self.assertEqual(len(self.batches),1)
+        self.assertGreater(self.deep.timing(CID)[1],due+10900)
+        self.configure(history_enabled=False)
+        self.assertIsNone(self.deep.timing(CID))
+        self.assertEqual(self.deep.counts(CID,24)[0],0)
+
+    def test_interrupted_full_pass_resumes_only_unchecked_batches(self):
+        self.configure(history_enabled=True,history_incremental=False)
+        for mid in range(1,12):
+            self.group(TEXT+str(mid),mid=mid)
+        self.sweep.forget(CID)
+        due=self.deep.timing(CID)[1]
+        def interrupted():
+            return ({"done":True,"message":{"content":json.dumps({"hits":[]})}}
+                    if len(self.batches)==1 else {"done":False})
+        self.response=interrupted
+        self.at(due)
+        self.assertEqual(self.deep.status(CID)[:2],(3,8))
+        self.assertEqual(self.deep.status(CID)[4],"offline")
+        self.assertEqual(tuple(self.deep.timing(CID)),(0,due))
+        self.response=None
+        with patch("time.time",return_value=due+2400):
+            self.restart()
+            self.flush()
+        self.assertEqual([len(b) for b in self.batches],[8,3,3])
+        self.assertEqual(self.batches[1],self.batches[2])
+        self.assertEqual(tuple(self.deep.timing(CID)),(due+2400,due+13200))
+        self.removed()
+
+    def test_automatic_preserves_observation_permissions_and_moderator_exemptions(self):
+        self.configure(history_enabled=True)
+        due=self.deep.timing(CID)[1]
+        self.group(TEXT)
+        self.group(REPEAT,mid=2,uid=3)
+        self.sweep.forget(CID)
+        self.repo.list_change(CID,"user_white",3,1)
+        self.hits=[hit()]
+        with patch.object(self.bot.access,"models",return_value=False):
+            self.at(due)
+        self.assertFalse(self.batches)
+        self.store.set(CID,"observe_only",True)
+        self.at(due+300)
+        self.assertEqual([p["text"] for p in self.batches[0]],[TEXT])
+        self.assertFalse(self.verifications)
+        self.assertEqual(self.repo.cases(CID)[0]["status"],"needs_review")
+        self.removed()
+
+    def test_due_groups_run_independently_and_time_change_reanchors_only_one(self):
+        now=int(time.time())
+        with patch("time.time",return_value=now):
+            self.configure(history_enabled=True)
+            self.repo.configure(-1002,dict(profile="home",sweep_minutes=30))
+            self.repo.configure(-1002,dict(history_enabled=True,history_auto_hours=1))
+            self.group(TEXT)
+            self.group(REPEAT,cid=-1002)
+        for cid in (CID,-1002):
+            self.sweep.forget(cid)
+        self.at(now+3600)
+        self.assertEqual([p["text"] for p in self.batches[-1]],[REPEAT])
+        self.assertEqual(tuple(self.deep.timing(CID)),(0,now+10800))
+        with patch("time.time",return_value=now+3700):
+            self.repo.configure(-1002,dict(history_auto_hours=12))
+        self.at(now+10800)
+        self.assertEqual([p["text"] for p in self.batches[-1]],[TEXT])
+        self.assertEqual(tuple(self.deep.timing(-1002)),(now+3600,now+3700+43200))
+        self.removed()
+
+    def test_automatic_live_queue_wins_and_old_pass_is_rechecked_next_round(self):
+        self.configure(history_enabled=True)
+        self.group(TEXT)
+        due=self.deep.timing(CID)[1]
+        self.sweep.groups[CID]["next"]=0
+        self.sweep.next_tick=0
+        self.at(due)
+        self.assertEqual(len(self.batches),1)
+        self.assertFalse(self.deep.status(CID)[0])
+        self.hits=[hit()]
+        self.at(due+10800)
+        self.assertEqual(len(self.batches),2)
+        self.removed(1)
+        self.assertEqual(self.repo.db.execute(
+            "SELECT SUM(count) FROM stats WHERE name='history_ad_deleted'").fetchone()[0],1)

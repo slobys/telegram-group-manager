@@ -30,7 +30,10 @@ SWEEP_LABELS = {"sweep_minutes": ("定时广告筛查（分钟）", "Scheduled r
                 "sweep_behavior": ("广告与刷屏联查", "Ads and repeat spam"),
                 "sweep_cleanup": ("高置信补删", "High-confidence cleanup")}
 HISTORY_LABELS = {"history_enabled": ("历史消息缓存","Message history cache"),
-                  "history_hours": ("复查范围（小时）","Review window (hours)")}
+                  "history_hours": ("手动范围（小时）","Manual window (hours)"),
+                  "history_auto_hours": ("自动深查周期","Automatic review interval"),
+                  "history_incremental": ("自动深查范围","Automatic review scope"),
+                  "history_auto_cleanup": ("自动深查处理","Automatic review action")}
 SWEEP_STATE = {"waiting": ("等待中", "Waiting"), "running": ("筛查中", "Reviewing"),
                "done": ("本轮完成", "Finished"), "offline": ("暂不可用，稍后重试", "Unavailable, retrying later"),
                "budget": ("额度不足，稍后重试", "Insufficient budget, retrying later")}
@@ -318,10 +321,12 @@ class GuardUI:
             enabled, hours = conf["history_enabled"], conf["history_hours"]
             ready = ai.sweeps.available(cid,conf)
             auto = conf["sweep_cleanup"] and ai.history.can_remove(cid,conf)
+            interval = conf["history_auto_hours"]
+            smart, clean = conf["history_incremental"], conf["history_auto_cleanup"]
             total, eligible = ai.history.counts(cid,hours)
             pending, checked, hits, dropped, state, eta = ai.history.status(cid)
             lines += [tr("🗂 历史消息深度筛查","🗂 Deep history review"),
-                      tr(f"近 24 小时缓存 {total}/{history.CAPACITY} 条 · 所选 {hours} 小时内候选 {eligible} 条",
+                      tr(f"近 24 小时缓存 {total}/{history.CAPACITY} 条 · 手动 {hours} 小时内候选 {eligible} 条",
                          f"Cached in 24h {total}/{history.CAPACITY} · Candidates in {hours}h · {eligible}"),
                       tr("只查开启后保留的文字和媒体说明，包括之前判为正常的消息。不能读取 Telegram 旧聊天。",
                          "Review passed text and captions saved since enabling. No Telegram history download."),
@@ -331,8 +336,24 @@ class GuardUI:
                 lines.append(tr("先开启定时广告筛查，检查本地 Ollama、语义识别和额度。",
                                 "Enable scheduled review and check local Ollama, semantics and budget."))
             if enabled:
-                lines.append(tr("高置信补删 · 广告二审通过才删，刷屏须有重复证据。",
-                                "Cleanup · Ads require a second vote. Floods require repeat evidence.") if auto else
+                if interval:
+                    times = ai.history.timing(cid)
+                    def display_time(stamp):
+                        return (datetime.fromtimestamp(stamp,self.bot.store.tz).strftime("%m-%d %H:%M")
+                                if stamp else tr("暂无","—"))
+                    running = ai.history.groups.get(cid,{}).get("interval")
+                    due = (tr("本轮进行中","In progress") if running else
+                           tr("到期等待中","Due, waiting") if times and times[1] <= time.time() else
+                           display_time(times[1] if times else 0))
+                    lines.append(tr(f"⏱ 自动深查 · 每 {interval} 小时",f"⏱ Automatic review · Every {interval}h")
+                                 + " · " + (tr("智能增量","Incremental") if smart else tr("全量复查","Full review"))
+                                 + " · " + (tr("自动补删","Cleanup") if auto and clean else tr("仅记录","Report only"))
+                                 + "\n" + tr("上次完成 ","Last finished ") + display_time(times[0] if times else 0)
+                                 + tr(" · 下次 "," · Next ") + due + f" ({self.bot.store.tz})")
+                else:
+                    lines.append(tr("⏸ 自动深查已关闭，仍可手动复查。","⏸ Automatic review is off. Manual review is available."))
+                lines.append(tr("手动补删可用。广告二审通过才删，刷屏须有重复证据。",
+                                "Manual cleanup available. Ads require a second vote. Floods require repeat evidence.") if auto else
                              tr("仅记录。补删需开启高置信补删、自动处罚，关闭全局观察，选非保守模式。统一防护还需允许历史回删。",
                                 "Report only. Enable cleanup and enforcement, disable observation, choose a non-conservative mode and allow unified backfill."))
                 if state=="budget":
@@ -344,8 +365,11 @@ class GuardUI:
                                                        f" · Pending {pending} · Checked {checked} · Findings {hits} · Expired {dropped}"))
                 if state in ("offline","budget"):
                     lines.append(tr(f"约 {eta} 分钟后重试",f"Retry in ~{eta} min"))
-            deletions = self.bot.store.stats(cid).get("history_deleted",0)
-            lines.append(tr(f"今日深查已补删 {deletions} 条",f"Removed by deep review today · {deletions}"))
+            stats = self.bot.store.stats(cid)
+            deletions, ads, floods, reviewed, skipped = (stats.get("history_"+k,0) for k in
+                                                         ("deleted","ad_deleted","flood_deleted","checked","skipped"))
+            lines.append(tr(f"今日深查已补删 {deletions} 条 · 广告 {ads} · 刷屏 {floods}\n已查 {reviewed} · 增量跳过 {skipped} 次",
+                            f"Removed by deep review today · {deletions} · Ads {ads} · Flood {floods}\nReviewed {reviewed} · Incremental skips {skipped}"))
             if ready or enabled:
                 kb.append([b(("✅ " if enabled else "⭕ ")+tr(*HISTORY_LABELS["history_enabled"]),route("history","toggle"))])
             if enabled:
@@ -353,6 +377,17 @@ class GuardUI:
                 if pending:
                     kb.append([b(tr("停止后续筛查","Stop remaining checks"),route("history","stop"))])
                 elif ready:
+                    def choice(arg, selected, zh, en):
+                        return b(("✅ " if selected else "")+tr(zh,en),route("history",arg))
+                    intervals = [choice(f"every{h}",h==interval,f"每 {h} 小时",f"Every {h}h")
+                                 for h in history.INTERVALS if h]
+                    kb.extend([intervals[:3],intervals[3:],
+                               [choice("every0",not interval,"关闭自动深查","Turn off automatic review")]])
+                    if interval:
+                        kb.extend([[choice("smart",smart,"智能增量","Incremental"),
+                                    choice("full",not smart,"全量复查","Full review")],
+                                   [choice("report",not clean,"仅记录","Report only"),
+                                    choice("clean",clean,"自动补删" if auto else "补删受限","Cleanup" if auto else "Cleanup blocked")]])
                     kb.extend([picks[:3],picks[3:]])
                     label = tr("深度筛查并补删","Review and clean up") if auto else tr("开始深度筛查","Start deep review")
                     kb.append([b(label,route("history","run"))])
@@ -836,6 +871,8 @@ class GuardUI:
                             lines.append(tr(f"{check:.0%} 起追加一次复核，两次均达标才删。",f"From {check:.0%} a second review must agree."))
                     lines.append(tr("适用于实时、定时和立即筛查。不会开启处罚或补删开关。","Live, scheduled and manual checks. Does not enable enforcement or cleanup."))
                     continue
+                if key in ("history_auto_hours","history_incremental","history_auto_cleanup"):
+                    continue
                 if key=="unified_mode":
                     preset=unified.PRESETS[value]
                     lines.append(tr("防护预设 · ","Protection preset · ")+tr(*preset[:2])+
@@ -899,8 +936,23 @@ class GuardUI:
                     any(k in changes and not changes[k] for k in ("history_enabled","sweep_minutes","enabled","semantic_enabled","daily_tokens"))
                     or "profile" in changes and changes["profile"] != self.bot.ai.repo.config(cid)["profile"]):
                 lines.append(tr("将停止历史深查并清空本群历史消息缓存。","Stops deep review and clears this group's history cache."))
+            if changes.get("history_enabled") or changes.keys() & {"history_auto_hours","history_incremental","history_auto_cleanup"}:
+                target = {**self.bot.ai.repo.config(cid),**changes}
+                interval = target["history_auto_hours"]
+                if interval:
+                    lines.append(tr(f"自动深查 · 每 {interval} 小时 · 最近 24 小时",f"Automatic review · Every {interval}h · Last 24h"))
+                    lines.append(tr("智能增量只查新增和有新线索的相关消息。","Incremental checks new and newly relevant posts.")
+                                 if target["history_incremental"] else
+                                 tr("全量复查会重审符合条件的缓存，模型用量较高。","Full review revisits eligible posts and uses more tokens."))
+                    if target["history_auto_cleanup"] and target["sweep_cleanup"] and self.bot.ai.history.can_remove(cid,target):
+                        lines.append(tr("将自动补删二审通过的广告和证据充分的刷屏。不可恢复，不禁言、不计次。",
+                                        "Deletes confirmed ads and verified floods. Irreversible. No mutes or strikes."))
+                    else:
+                        lines.append(tr("当前自动深查仅记录，不自动删帖。","Automatic review currently reports only."))
+                else:
+                    lines.append(tr("关闭自动深查，保留缓存与手动深查。","Automatic review off. Cache and manual review remain available."))
             if "history_hours" in changes:
-                lines.append(tr("只调整复查范围，缓存仍保留最多 24 小时。","Changes the review window only. Retention remains up to 24h."))
+                lines.append(tr("只调整手动复查范围，自动深查仍覆盖最近 24 小时。","Only the manual scope changes. Automatic review covers 24h."))
             if set(data["changes"]) & sweeps.LIMITS.keys():
                 settings={**self.bot.ai.repo.config(cid),**data["changes"]}
                 cap=settings["sweep_capacity"]
@@ -1062,7 +1114,7 @@ class GuardUI:
                     if not self.bot.is_admin(cid,uid): raise ValueError("not_group_admin")
                     deep=self.bot.ai.history
                     if arg=="stop":
-                        deep.forget(cid)
+                        deep.stop(cid)
                         self.bot.answer(qid,self.text(uid,"已停止后续筛查，已提交的处理继续执行","Stopped. Previously queued actions continue."))
                         return self.show(uid,cid,"history",mid)
                     if arg=="toggle":
@@ -1077,6 +1129,11 @@ class GuardUI:
                         data={"revision":conf["revision"],"hours":hours,"cleanup":conf["sweep_cleanup"] and deep.can_remove(cid,conf)}
                         self.bot.answer(qid)
                         return self.preview(uid,cid,"history_run",data,mid)
+                    elif arg in {f"every{h}" for h in history.INTERVALS}:
+                        changes={"history_auto_hours":int(arg[5:])}
+                    elif arg in ("smart","full","report","clean") and conf["history_auto_hours"]:
+                        changes=({"history_incremental":arg=="smart"} if arg in ("smart","full")
+                                 else {"history_auto_cleanup":arg=="clean"})
                     elif arg in {str(h) for h in history.HOURS}:
                         changes={"history_hours":int(arg)}
                     else: raise ValueError("invalid_action")

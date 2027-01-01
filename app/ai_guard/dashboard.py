@@ -60,7 +60,16 @@ def render(db,cid,tz):
                           ('qa','Ollama 问答'),('questions','主动答疑'),('review','群规复核'),('digest','总结采样'),('daily','自动日报')):
             body+=f'<p>{label}：{"开启" if config.get(key,False) else "关闭"}</p>'
         if config["history_enabled"]:
-            body+=f'<p>历史消息深度筛查 · 保留 24 小时 · 复查 {esc(config["history_hours"])} 小时 · 今日补删 {esc(stats.get("history_deleted",0))}</p>'
+            interval=config["history_auto_hours"]
+            schedule="关闭"
+            if interval:
+                cleanup=(config["history_auto_cleanup"] and config["sweep_cleanup"] and mode!="仅检测"
+                         and config["decision_mode"]!="conservative"
+                         and (not unified.active(config) or config["unified_history"]))
+                schedule=f'每 {esc(interval)} 小时 · '+("智能增量" if config["history_incremental"] else "全量复查")
+                schedule+=" · 自动补删" if cleanup else " · 仅记录"
+            body+=f'<p>历史消息深度筛查 · 保留 24 小时 · 手动 {esc(config["history_hours"])} 小时 · 自动深查 {schedule}</p>'
+            body+=f'<p>今日深查 {esc(stats.get("history_checked",0))} 条 · 补删广告 {esc(stats.get("history_ad_deleted",0))} · 刷屏 {esc(stats.get("history_flood_deleted",0))}</p>'
         trigger="关闭"
         if config["sweep_minutes"]:
             trigger=esc(config["sweep_minutes"])+" 分钟"

@@ -12,7 +12,7 @@ from ..moderation import compact
 from ..promotion import detect as promotion_detect
 from ..variants import simplify
 from . import independent, ollama, providers, rules, unified
-from .store import REPEAT_SETTINGS
+from .store import HISTORY_SETTINGS, REPEAT_SETTINGS
 
 INTERVALS = (0, 30, 60, 120, 180, 360)
 COUNTS = (0, 20, 40, 80, 120, 160)
@@ -158,7 +158,7 @@ class Sweeps:
             return
         changed = {k for k in before if before[k] != after[k]} - {"revision"}
         if (group["revision"] != before["revision"] or not self.available(cid, after)
-                or changed - LIMITS.keys() - {"history_enabled","history_hours"} - REPEAT_SETTINGS - {"decision_mode","sweep_cleanup","sweep_behavior"}):
+                or changed - LIMITS.keys() - HISTORY_SETTINGS - REPEAT_SETTINGS - {"decision_mode","sweep_cleanup","sweep_behavior"}):
             self.forget(cid)
             return
         # Changes to timing or decision policy must not discard unscreened messages.
@@ -694,6 +694,7 @@ class Sweeps:
 
     def apply_batch(self, cid, group, conf, admins, items, sent):
         checked, hits = group["checked"], group["hits"]
+        live_checked = []
         for row in items:
             mid = row["mid"]
             if group["rows"].get(mid) is not row:
@@ -704,6 +705,8 @@ class Sweeps:
             if not row.get("history_sent"):
                 # One model pass owns a message when both queues became due together.
                 self.ai.history.forget(cid, [mid])
+                if conf["history_enabled"]:
+                    live_checked.append((int(time.time()),cid,mid,row["version"]))
             group["checked"] += 1
             score, kind = group["results"][self.signature(row)]
             if kind=="flood":
@@ -734,6 +737,13 @@ class Sweeps:
                 else:
                     self.ai.independent.consider(case,conf,protected=row["protected"],thread=row["thread"],
                                                  sent=row.get("repeat_sent"))
+        if live_checked:
+            # An ordinary pass only postpones an automatic second look. It
+            # must not consume the deep-review marker or block manual review.
+            with self.repo.transaction():
+                self.repo.db.executemany(
+                    "UPDATE ai_history SET live_checked=? WHERE chat_id=? AND message_id=? AND version=?",
+                    live_checked)
         count = group["checked"] - checked
         if count:
             self.bot.store.stat(cid, "sweep_checked", count)
