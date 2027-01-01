@@ -7,7 +7,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 
 from ..moderation import normalize, compact, extract_domains, obfuscated_domains, _MENTION, _entities, _LINK
-from ..promotion import detect as promotion_detect, implicit_offer, quoted_or_code
+from ..promotion import detect as promotion_detect, implicit_offer, quoted_or_code, _PHONE_MODEL, _DISCOUNT
 from ..variants import aliases, simplify, join_short_gaps
 
 _CTA = re.compile(r"私聊|私信|加我|加群|进群|入群|扫码|联系(?:我|客服)|立即(?:购买|下单)|领取|欢迎订阅|加入.{0,8}群|\b(?:dm me|pm me|buy now|join us|contact me)\b", re.I)
@@ -36,6 +36,39 @@ _DEST = re.compile(r'@[a-z0-9_]{4,32}|(?:https?://|t\.me/)[^\s，。]+', re.I)
 _NAME_DESCRIPTOR = re.compile(r"(?:软萌|清纯)(?:甜心|甜妹)")
 _AVAILABILITY = re.compile(r"(?:当前|现在|今天|今晚)(?:有空|空闲|可约)")
 NICKNAME_CASE = "nickname_availability"
+# A finite descriptor, never arbitrary profile text. Require a seller identity
+# AND a matching standalone offer. Neither may supply words for the other.
+_PHONE_NAME = re.compile(
+    rf"(?:正品|全新|免税|原装|国行)(?:(?:苹果|水果|iphone|华为|三星|小米)(?:{_PHONE_MODEL})?手机|(?:苹果|水果|iphone){_PHONE_MODEL})(?:全系|批发|专卖|直销)"
+)
+_PHONE_LINE = re.compile(
+    rf"(?:免税(?:苹果|水果|iphone)?{_PHONE_MODEL}[一二三四五六七八九1-9][折哲]|"
+    rf"(?:苹果|水果|iphone)?折叠屏(?:只要|仅需|低至){_DISCOUNT}|"
+    rf"(?:苹果|水果|iphone)?{_PHONE_MODEL}(?:只要|仅需|低至)(?:[1-9][0-9]?k|[1-9][0-9]{{2,4}}元)|"
+    r"(?:诚寻|寻|诚招)(?:手机店|手机商家)(?:合作|代理))"
+)
+_ADULT_NAME = re.compile(r"(?:裸聊|裸陪)(?:只要|仅需)?[0-9]{1,5}(?:元|块)?(?![0-9])")
+_COURSE_LINE = re.compile(r"(?:楚楚动人|甜美|清纯|在线|直播|喷)?(?:1[对v]1|一对一)网课(?:仅需|只要)?[0-9]{1,6}(?:元|块)")
+PAIRED_OFFERS = {"手机全系销售": (_PHONE_LINE, _PHONE_NAME), "裸聊报价": (_COURSE_LINE, _ADULT_NAME)}
+
+
+def offer_body(text):
+    if not 5 <= len(text) <= 48 or re.search(r"""[\r\n/<>?❓❔⁉"'‘’“”「」『』《》⚠🚫\x60]""", normalize(text)):
+        return ""
+    return compact(simplify(text))
+
+
+def offer_candidates(text):
+    if not 5 <= len(text) <= 48 or not re.search(r"[税稅价價折寻尋招要需至课課]",text):
+        return ()
+    body=offer_body(text)
+    return tuple((hint,name) for hint,(line,name) in PAIRED_OFFERS.items() if line.fullmatch(body))
+
+
+def valid_pair(text, hint):
+    if hint in PAIRED_OFFERS:
+        return bool(PAIRED_OFFERS[hint][0].fullmatch(offer_body(text)))
+    return bool(availability(text) and _NAME_DESCRIPTOR.fullmatch(hint))
 
 
 def availability(text):
@@ -44,7 +77,12 @@ def availability(text):
 
 
 def nickname_hint(message):
-    if (not availability(message.get("text") or "") or quoted_or_code(message)
+    text=message.get("text") or ""
+    available=availability(text)
+    pairs=() if available else offer_candidates(text)
+    if not available and not pairs:
+        return ""
+    if (quoted_or_code(message)
             or any(message.get(k) for k in ("forward_origin","forward_from","forward_from_chat","forward_date",
                 "via_bot","is_automatic_forward","sender_chat","media_group_id","reply_markup","photo","video","document"))
             or any(e.get("type") in ("bot_command","text_link","text_mention","url","mention")
@@ -54,10 +92,12 @@ def nickname_hint(message):
     if not sender.get("id") or sender.get("is_bot"):
         return ""
     name=compact(simplify("".join(str(sender.get(k) or "")[:80] for k in ("first_name","last_name"))))
-    if _REPORT.search(name) or _WARNING.search(name) or re.search(r"警示|提醒|不是|请勿|勿扰|防骗",name):
+    if _REPORT.search(name) or _WARNING.search(name) or re.search(r"警示|提醒|不是|请勿|勿扰|防骗|别买|小心|曝光|举报|禁止|抵制|拒绝|打假|诈骗|骗子",name):
         return ""
-    match=_NAME_DESCRIPTOR.search(name)
-    return match[0] if match else ""
+    if available:
+        match=_NAME_DESCRIPTOR.search(name)
+        return match[0] if match else ""
+    return next((hint for hint,pattern in pairs if pattern.search(name)),"")
 
 
 def burst_key(text):
@@ -227,6 +267,8 @@ def signals(item, config, black=(), white=()):
     if benefit: labels.append('benefit')
     if pitch: labels.append('offer')
     if known: labels.append('combination')
+    if combination == "phone_sale":
+        labels.extend(("phone_sale","commercial"))
     if combination == "invoice_service":
         labels.extend(("invoice_service", "commercial"))
         # invoice_pitch already rejects wrapped quotations, replies and questions.
@@ -264,6 +306,10 @@ def signals(item, config, black=(), white=()):
         suspect=suspect or (expanded or risk) and score>=config.get('review_score',60)
     if item.get("nickname_hint") and not ambiguous:
         labels.append(NICKNAME_CASE)
+        if item["nickname_hint"] in PAIRED_OFFERS and config["local_enabled"] and config["decision_mode"]!="conservative":
+            # Keep names out of general strike, history and fuzzy matching paths.
+            labels.append("paired_offer")
+            local_ad=True
         score=max(score,75)
         suspect=suspect or mode=="full" or (mode in ("balanced","enhanced") and score>=config.get("review_score",60))
     # Route the offer, but do not grant local deletion, a strike, or a

@@ -14,7 +14,8 @@ HINT = _ui('需要开启智能反垃圾。默认关闭，先观察；不读取�
 EFFECT = _ui('全局观察优先。自动清理可计入累计违规禁言，其他规则独立生效。')
 RULES = {"energy_rental": _ui('能量租赁推广'), "gambling_profit": _ui('博彩包赢招揽'),
          "video_earnings": _ui('刷视频赚钱引流'), "piecework": _ui('按件计酬招揽'),
-         "income_recruitment": _ui('高薪招募引流'), "invoice_service": _ui('代开发票推广')}
+         "income_recruitment": _ui('高薪招募引流'), "invoice_service": _ui('代开发票推广'),
+         "phone_sale": _ui('明确推广') + " · 📱"}
 
 _CHAIN = re.compile(r"(?<![a-z])(?:trx|tron|usdt)(?![a-z])|波场")
 _PRICE = re.compile(r"\d{1,8}(?:\.\d{1,8})?\s*(?:trx|usdt)(?![a-z])")
@@ -88,7 +89,7 @@ def video_pitch(message):
 _JOB_HOOK = r"(?:(?:不想|不用|无需)(?:再|靠|再靠)?(?:上班|打工)(?:[挣赚]钱)?|想(?:在家)?[挣赚](?:点)?(?:钱|外快|零花钱?))(?:的|的朋友)?"
 _JOB_INVITE = r"(?:来(?:做|干|试试)?|跟我(?:做|干)?|招聘|招募|招人(?:做)?|急招)"
 _PARKING = r"(?:违停|违章停车|违规停车|乱停车)"
-_JOB_TASK = rf"(?:随手)?拍(?:摄)?(?:车辆)?(?:{_PARKING}|违章|挪车(?:电话|号码|手机号))"
+_JOB_TASK = rf"(?:随手)?拍(?:摄)?(?:路边|路旁|街边)?(?:车辆)?(?:{_PARKING}(?:车辆)?|违章|挪车(?:电话|号码|手机号))"
 _JOB_PAY = r"(?:[1-9][0-9]{1,4}|[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九两][百千][一二三四五六七八九十零百]{0,4})"
 _JOB_UNIT = r"(?:张|单|条)"
 _JOB_RATE = (
@@ -116,7 +117,13 @@ _TASK_FIRST = re.compile(
 )
 _ASK_TASK = re.compile(
     rf"(?:有(?:没有)?(?:人)?想|有谁想|谁想)(?:做)?{_JOB_TASK}(?:的)?(?:吗|嘛|么)?"
-    rf"(?:待遇|报酬|佣金|奖励)?{_JOB_RATE}(?:日结)?"
+    rf"(?:工资|薪资|待遇|报酬|佣金|奖励)?{_JOB_RATE}(?:日结)?"
+)
+# A trailing question is actionable only when the question itself recruits
+# workers, following both a specific job and a per-item price.
+_RATE_INVITE = re.compile(
+    rf"{_JOB_TASK}(?:工资|薪资|报酬|待遇|佣金)?{_JOB_RATE}"
+    r"(?:有(?:没有)?人(?:想|愿意)?|有谁(?:想|愿意)?)(?:做|接单|接活|干)(?:的)?(?:吗|嘛|么)"
 )
 _BIG_PAY = r"(?:[1-9][0-9]?|[一二三四五六七八九十两]{1,3})(?:万|w)(?:多|元|块)?"
 _PROFILE = r"(?:详情)?(?:看|点开?|查看|戳)(?:我|我的|个人)?(?:简[介届屇芥借诫]|主页|签名|资料|头像)"
@@ -139,13 +146,43 @@ _PHOTO_RATE = re.compile(
 )
 _FINANCIAL = str.maketrans("壹贰叁肆伍陆柒捌玖拾佰仟", "一二三四五六七八九十百千")
 _DIRECTORY = re.compile(r"(?:全球|全国|同城|本地)包养(?:信息|资源)(?:汇总|大全|合集)")
-_TUITION = re.compile(r"(?:喷|在线|直播)?(?:1[对v]1|一对一)(?:网课|在线课程)(?:仅需|只要)?[0-9]{1,7}(?:元|块)")
+_TUITION = re.compile(r"(?:喷|在线|直播|楚楚动人)?(?:1[对v]1|一对一)(?:网课|在线课程)(?:仅需|只要)?[0-9]{1,7}(?:元|块)")
+
+
+# Recognize the complete sales request, not an isolated model, price or discount.
+_PHONE_MODEL = r"(?:1[0-9]|2[0-9])(?:promax|pro|plus|pm|max|air)?"
+_DISCOUNT = r"(?:半价|[一二三四五六七八九1-9]折)"
+_PHONE_PRODUCT = rf"(?:(?:苹果|iphone|华为|小米|三星|荣耀)(?:手机|{_PHONE_MODEL}|折叠屏)(?:折叠屏)?|折叠屏)"
+_PHONE_SALE = re.compile(
+    rf"(?:{_DISCOUNT}(?:出|出售|卖){_PHONE_PRODUCT}|{_PHONE_PRODUCT}{_DISCOUNT}(?:出|出售)|"
+    rf"买(?:手机|{_PHONE_PRODUCT})(?:可以|可)?(?:找我|联系我|私聊我)(?:{_PHONE_MODEL})?{_DISCOUNT})"
+)
+# Only a review hint. A short message about money can be a joke or ordinary chat.
+_EARN_TEASER = re.compile(r"(?:发财|赚钱|挣钱)(?:还得|就得|就要|还是得)靠(?:这个|它|这招|这个方法)")
+
+
+def phone_sale(message):
+    raw = message.get("text") or message.get("caption") or ""
+    if not 5 <= len(raw) <= 80 or not any(k in raw for k in ("折","价","價")):
+        return False
+    if quoted_or_code(message) or any(message.get(k) for k in (
+            "forward_origin","forward_from","forward_from_chat","forward_date","via_bot",
+            "is_automatic_forward","sender_chat","media_group_id","reply_markup")):
+        return False
+    text = simplify(raw)
+    return (not _QUOTED.search(text) and not re.search(r"[\r\n⚠🚫《》]", text)
+            and bool(_PHONE_SALE.fullmatch(compact(text))))
+
+
+def earnings_teaser(text):
+    return (6 <= len(text) <= 36 and not _QUOTED.search(text)
+            and not re.search(r"[\r\n⚠🚫《》]", text) and bool(_EARN_TEASER.fullmatch(compact(simplify(text)))))
 
 
 def implicit_offer(message):
     """Recognize a whole short post, never a nickname, button or quoted fragment."""
     raw = message.get("text") or message.get("caption") or ""
-    if not 7 <= len(raw) <= 96 or not any(k in raw for k in ("拍", "养", "養", "课", "課")):
+    if not 6 <= len(raw) <= 96 or not any(k in raw for k in ("拍", "养", "養", "课", "課", "靠")):
         return False
     if quoted_or_code(message) or message.get("forward_origin") or message.get("reply_markup"):
         return False
@@ -156,7 +193,7 @@ def implicit_offer(message):
     # Never rewrite the visible price or collapse distinctions in cache keys.
     if body.startswith(("拍","随手拍")):
         return bool(_PHOTO_RATE.fullmatch(body.translate(_FINANCIAL)))
-    return bool(_DIRECTORY.fullmatch(body) or _TUITION.fullmatch(body))
+    return bool(_DIRECTORY.fullmatch(body) or _TUITION.fullmatch(body) or earnings_teaser(text))
 
 
 def recruitment(message):
@@ -169,9 +206,14 @@ def recruitment(message):
             "is_automatic_forward", "sender_chat")):
         return None
     text = simplify(raw)
+    if re.search(r"[⚠🚫《》]", text):
+        return None
+    if (not _QUOTED.search(text.removesuffix("?")) and not re.search(r"[\r\n]", raw)
+            and _RATE_INVITE.fullmatch(compact(text).translate(_FINANCIAL))):
+        return "piecework"
     internal_question = "?" in text
     text = _QUESTION_BREAK.sub("", text, count=1)
-    if _QUOTED.search(text) or "⚠" in text:
+    if _QUOTED.search(text):
         return None
     parts = text.rsplit(None, 1)
     if len(parts) == 2 and (_LINK.fullmatch(parts[1]) or _MENTION.fullmatch(parts[1])):
@@ -183,7 +225,7 @@ def recruitment(message):
         body = compact(candidate)
         if _INCOME.fullmatch(body):
             return "income_recruitment"
-        if _ASK_TASK.fullmatch(body):
+        if _ASK_TASK.fullmatch(body.translate(_FINANCIAL)):
             return "piecework"
         if not internal_question:
             if _PIECEWORK.fullmatch(body) or _TASK_FIRST.fullmatch(body):
@@ -244,6 +286,8 @@ def detect(message, *, has_contact=False, include_review=False):
     """
     if quoted_or_code(message):
         return None
+    if phone_sale(message):
+        return "phone_sale"
     if invoice_pitch(message):
         return "invoice_service"
     if video_pitch(message):

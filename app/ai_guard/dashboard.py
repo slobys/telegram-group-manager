@@ -31,6 +31,8 @@ def render(db,cid,tz):
                 duration="阶梯 "+" → ".join("永久禁言" if n==0 else f"{n//1440} 天" if n%1440==0 else f"{n} 分钟"
                                             for n in config["ai_repeat_steps"])
             repeat=f"{config['ai_repeat_hours']} 小时 / {config['ai_repeat_count']} 条 / {duration}"
+            if config["ai_repeat_ladder"] and config["ai_repeat_single"]:
+                repeat="首轮 "+repeat+" · 解禁后再犯 1 条即升档"
             if not independent.repeat_active(config) or mode=="仅检测":
                 repeat="暂停 · "+repeat
         body+='<div class="grid">'
@@ -63,6 +65,8 @@ def render(db,cid,tz):
             if config["sweep_count"]:
                 trigger+=" 或 "+esc(config["sweep_count"])+" 条"
             trigger+=" · 缓存 "+esc(config["sweep_capacity"])+" 条"
+            if config["sweep_behavior"]:
+                trigger+=" · 广告与刷屏联查"
         missed=stats.get("sweep_overflow",0)+stats.get("sweep_expired",0)
         body+=f'<p>定时广告筛查：{trigger} · 今日已查 {esc(stats.get("sweep_checked",0))} · 超限或过期遗漏 {esc(missed)}</p>'
         body+='<p>回复格式：'+('自动排版' if config.get('rich_replies',True) else '纯文本')+'</p>'

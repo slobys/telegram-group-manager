@@ -21,7 +21,7 @@ REPEAT_CHOICES = {
     "ai_repeat_minutes": (30, 60, 360, 1440, 10080),
 }
 REPEAT_STEPS = (1440, 10080, 0)
-REPEAT_SETTINGS = frozenset({"ai_repeat_mute", "ai_repeat_ladder", "ai_repeat_steps", *REPEAT_CHOICES})
+REPEAT_SETTINGS = frozenset({"ai_repeat_mute", "ai_repeat_ladder", "ai_repeat_single", "ai_repeat_steps", *REPEAT_CHOICES})
 
 
 def validate_repeat_steps(steps):
@@ -36,11 +36,11 @@ DEFAULTS = {
     "unified_enabled": False, "unified_mode": "enhanced", "unified_review": True,
     "unified_history": True, "unified_ladder": True, "unified_windows": True,
     "decision_mode": "enhanced",
-    "ai_repeat_ladder": False, "ai_repeat_steps": list(REPEAT_STEPS),
+    "ai_repeat_ladder": False, "ai_repeat_single": False, "ai_repeat_steps": list(REPEAT_STEPS),
     "ai_repeat_mute": False, "ai_repeat_count": 3, "ai_repeat_hours": 24, "ai_repeat_minutes": 1440,
     "ad_mode": "enhanced", "review_score": 60, "risk_enabled": True, "second_review": True,
     "ad_edits": True, "flexible_rotation": True,
-    "sweep_minutes": 0, "sweep_count": 80, "sweep_capacity": 500, "sweep_cleanup": False,
+    "sweep_minutes": 0, "sweep_count": 80, "sweep_capacity": 500, "sweep_cleanup": False, "sweep_behavior": True,
     "enabled": False, "observe_only": True, "local_enabled": True,
     "semantic_enabled": True, "images_enabled": False, "profile": "default",
     "daily_tokens": 20000, "threshold": 0.95,
@@ -237,16 +237,23 @@ class Repository:
             (cid, uid)).fetchall()
         return len(rows)+1, steps[len(rows)]
 
-    def repeat_evidence(self, cid, uid, config):
-        # One row per logical (chat, message). Exclude corrected copies on every retry.
+    def repeat_rule(self, cid, uid, config):
+        level, minutes = self.repeat_penalty(cid, uid, config)
+        required = 1 if level > 1 and config["ai_repeat_single"] else config["ai_repeat_count"]
+        return level, minutes, required
+
+    def repeat_evidence(self, cid, uid, config, *, single_id=None):
+        # For a single-post escalation only the triggering post can be evidence.
+        # Never substitute an older post after an unsuccessful restriction.
         now = int(time.time())
         return [r[0] for r in self.db.execute(
             "SELECT c.id FROM ai_cases c WHERE c.chat_id=? AND c.user_id=? AND c.ai_counted_at>0 "
+            "AND (? IS NULL OR c.id=?) "
             "AND c.ai_counted_at BETWEEN ? AND ? AND c.status NOT IN ('corrected','cancelled') "
             "AND NOT EXISTS (SELECT 1 FROM ai_lists l WHERE l.chat_id=c.chat_id "
             "AND l.kind='normal_fingerprint' AND l.value IN (c.fingerprint,c.version)) "
             "ORDER BY c.ai_counted_at DESC,c.id DESC LIMIT ?",
-            (cid,uid,now-config["ai_repeat_hours"]*3600,now,config["ai_repeat_count"]))]
+            (cid,uid,single_id,single_id,now-config["ai_repeat_hours"]*3600,now,config["ai_repeat_count"]))]
 
     def listed(self, cid, kind):
         return [r[0] for r in self.db.execute("SELECT value FROM ai_lists WHERE chat_id=? AND kind=? ORDER BY value LIMIT 1000", (cid,kind))]
@@ -440,7 +447,7 @@ class Repository:
         elif case["source"]=="sweep":
             from .sweeps import Sweeps
             if (case["stage"]!="none" and not (case["stage"]=="mute_wait" and label=="normal")
-                    or case["reason"]!="sweep_review"
+                    or case["reason"]!="sweep_review" and not (case["reason"] in ("sweep_flood","sweep_copy") and label=="normal")
                     or label=="ad" and not Sweeps.can_memorize(case)):
                 raise ValueError("invalid_feedback")
         with self.transaction():

@@ -27,6 +27,7 @@ REVIEW_OPTIONS = {
 SWEEP_LABELS = {"sweep_minutes": ("定时广告筛查（分钟）", "Scheduled review (minutes)"),
                 "sweep_count": ("触发条数", "Message trigger"),
                 "sweep_capacity": ("缓存容量", "Queue capacity"),
+                "sweep_behavior": ("广告与刷屏联查", "Ads and repeat spam"),
                 "sweep_cleanup": ("高置信补删", "High-confidence cleanup")}
 SWEEP_STATE = {"waiting": ("等待中", "Waiting"), "running": ("筛查中", "Reviewing"),
                "done": ("本轮完成", "Finished"), "offline": ("暂不可用，稍后重试", "Unavailable, retrying later"),
@@ -199,16 +200,23 @@ class GuardUI:
             kb.append([b(tr("关闭累计禁言","Disable repeat mute") if conf["ai_repeat_mute"] else
                          tr("开启累计禁言","Enable repeat mute"),route("repeat","toggle"))])
             ladder=conf["ai_repeat_ladder"]
+            single=ladder and conf["ai_repeat_single"]
             kb.append([b(("✅ " if not ladder else "")+tr("固定时长","Fixed duration"),route("repeat","fixed")),
                        b(("✅ " if ladder else "")+tr("阶梯处罚","Escalating mutes"),route("repeat","ladder"))])
             if ladder:
-                lines.append(tr("每轮重新达到条数才升级。仅成功禁言计一轮，第三轮起沿用最后一档。手动解禁保留轮次，误判纠正撤销该轮。",
-                                "Each round needs a fresh set of ads. Only successful mutes count. The last tier repeats. Unmuting keeps a round, correcting it removes it."))
+                kb.append([b(("✅ " if not single else "")+tr("每轮累计","Count each round"),route("repeat","each")),
+                           b(("✅ " if single else "")+tr("再犯 1 条","1 ad after unmute"),route("repeat","single"))])
+                lines.append(tr("「每轮累计」每次都要达到设定条数。「再犯 1 条」只在首次累计，解禁后每次再发 1 条广告就升档，最高为第三档。",
+                                "Choose whether to count a full set of ads each round or just one new ad after the first mute. Tier 3 is the maximum."))
+                lines.append(tr("仅成功禁言计一轮。手动解禁保留轮次，误判纠正撤销该轮。",
+                                "Only successful ladder mutes count. Unmuting keeps a round, correcting it removes it."))
             for key,options in REPEAT_CHOICES.items():
                 if ladder and key=="ai_repeat_minutes":
                     continue
                 def label(n):
-                    if key=="ai_repeat_count": return tr(f"{n} 次",f"{n} posts")
+                    if key=="ai_repeat_count":
+                        if single: return tr(f"首轮 {n} 条",f"First · {n} posts")
+                        return tr(f"{n} 次",f"{n} posts")
                     if key=="ai_repeat_hours": return tr(f"{n} 小时内",f"In {n}h")
                     if n==10080: return tr("禁 7 天","Mute 7d")
                     return tr(f"禁 {n} 分",f"Mute {n}m") if n<60 else tr(f"禁 {n//60} 小时",f"Mute {n//60}h")
@@ -242,6 +250,9 @@ class GuardUI:
             if ready and conf["ad_mode"]=="full" and not unified.active(conf):
                 lines.append(tr("全量审核已送审普通文字。建议改用智能增强搭配定时筛查。",
                                 "Full review already sends ordinary text. Use Enhanced with scheduled review instead."))
+            if minutes and conf["sweep_behavior"]:
+                lines.append(tr("联查中 · 短广告二审。3 小时内同人同话题重复 3 条，AI 确认刷屏后可一起补删。",
+                                "Review short pitches twice. AI-confirmed spam from 3 copies by one sender in a topic within 3h can be removed together."))
             if minutes:
                 trigger=tr(f"{minutes} 分钟",f"{minutes} min")
                 if count:
@@ -293,6 +304,7 @@ class GuardUI:
                 kb.extend([triggers[:3],triggers[3:]])
                 kb.append([b(("✅ " if n==capacity else "")+tr(f"缓存 {n}",f"Cap {n}"),
                              route("sweep",f"cap{n}")) for n in sweeps.CAPACITIES])
+                kb.append([b(("✅ " if conf["sweep_behavior"] else "⭕ ")+tr("广告与刷屏联查","Ads and repeat spam"),route("sweep","behavior"))])
                 kb.append([b(("✅ " if conf["sweep_cleanup"] else "⭕ ")+tr("高置信补删","High-confidence cleanup"),route("sweep","cleanup"))])
             if ready:
                 label=tr("立即筛查并补删","Review and clean up now") if auto else tr("立即筛查","Review now")
@@ -573,6 +585,8 @@ class GuardUI:
                     level=previous.get("repeat_level")
                     if level:
                         state+=tr(f" · 第 {level} 档",f" · Tier {level}")
+                        if level>1 and len(previous["repeat_ids"])==1:
+                            state+=tr(" · 再犯 1 条"," · 1 ad after unmute")
                         if previous.get("repeat_muted") and not case["ai_repeat_level"]:
                             state+=tr(" · 本轮已撤销"," · Round revoked")
                         elif previous["repeat_minutes"]:
@@ -588,10 +602,10 @@ class GuardUI:
                         kb.append(controls)
                     continue
                 if case["ai_counted_at"]:
-                    count=len(ai.repo.repeat_evidence(cid,case["user_id"],conf))
-                    progress=tr("当前累计 ","Current count ")+f"{count}/{conf['ai_repeat_count']}"
-                    if conf["ai_repeat_ladder"] and count:
-                        tier,minutes=ai.repo.repeat_penalty(cid,case["user_id"],conf)
+                    tier,minutes,required=ai.repo.repeat_rule(cid,case["user_id"],conf)
+                    count=min(required,len(ai.repo.repeat_evidence(cid,case["user_id"],conf)))
+                    progress=tr("当前累计 ","Current count ")+f"{count}/{required}"
+                    if tier and count:
                         progress+=tr(f" · 达标后第 {tier} 档 ",f" · Next tier {tier} ")+self.repeat_duration(uid,minutes)
                     lines.append(f"#{case['id']} · "+progress)
                 if case["reason"]==rules.NICKNAME_CASE:
@@ -601,19 +615,24 @@ class GuardUI:
                            "missing_permissions":tr("权限不足或管理员保护","Permission or admin protection"),
                            "needs_review":tr("自动二审中","Verifying") if check=="checking" else tr("未删除","Not deleted")}
                     title=tr("昵称与短句联合判断","Name and short text")
-                    lines.append(f"#{case['id']} · {title} · {case['confidence']:.0%} · {state.get(case['status'],case['status'])}"
+                    score=tr("本地匹配","Local match") if case["source"]=="local" else f"{case['confidence']:.0%}"
+                    lines.append(f"#{case['id']} · {title} · {score} · {state.get(case['status'],case['status'])}"
                                  +(" · "+detail if detail else "")+f"\nID {case['user_id']} · msg {case['message_id']}\n{case['text'][:72]}")
                     if case["status"] not in ("corrected","cancelled"):
                         kb.append([b(tr("误判正常","Mark normal")+f" #{case['id']}",route("normal",case['id']))])
                     continue
                 if case["source"]=="sweep":
-                    why={"bait":tr("昵称与短句组合","Name and short text"),
+                    why={"sweep_copy":tr("同一账号先前发布的重复广告","Earlier copy of a confirmed ad"),
+                         "sweep_flood":tr("AI 识别重复刷屏","AI-detected repeated spam"),
+                         "bait":tr("昵称与短句组合","Name and short text"),
                          "project":tr("疑似主页引流","Possible profile redirect")}.get(case["reason"],
                          tr("模型提示","Model finding"))
+                    if not case["text"] and case["reason"] in ("sweep_copy","sweep_flood"):
+                        why+=tr(" · 仅留指纹"," · Fingerprint only")
                     template=ai.sweeps.confirmed_template(case,conf)
                     if template:
                         why=tr("代开发票推广","Invoice service promotion") if template=="invoice_service" else tr("明确广告模板","Verified ad template")
-                    if detail: why=detail
+                    if detail and case["text"]: why=detail
                     state={"confirmed":tr("已确认并记忆","Remembered"), "needs_review":tr("待复核","Needs review"),"corrected":tr("已忽略","Ignored"),
                            "pending":tr("已排队","Queued"), "deleted":tr("已删除","Deleted"),"cancelled":tr("已失效","Expired"),
                            "missing_permissions":tr("权限不足或管理员保护","Missing permission or admin protected"),
@@ -629,7 +648,8 @@ class GuardUI:
                         if ai.sweeps.can_remove(cid,conf) and ai.sweeps.eligible(case):
                             controls.insert(0,b(tr("仅删此条","Delete only")+f" #{case['id']}",route("removehit",case["id"])))
                         kb.append(controls)
-                    if case["reason"]=="sweep_review" and case["status"] in ("needs_review","deleted","confirmed") and case["stage"]=="none":
+                    if (case["reason"] in ("sweep_review","sweep_flood","sweep_copy")
+                            and case["status"] in ("needs_review","deleted","confirmed") and case["stage"]=="none"):
                         feedback=[b(tr("误判正常","Mark normal")+f" #{case['id']}",route("normal",case["id"]))]
                         if ai.sweeps.can_memorize(case):
                             feedback.insert(0,b(tr("确认并记忆","Remember ad")+f" #{case['id']}",route("ad",case["id"])))
@@ -648,6 +668,8 @@ class GuardUI:
                     reason=case['reason'][:160]
                     if case["source"]=="local" and reason.endswith("invoice_service"):
                         reason=tr("代开发票推广","Invoice service promotion")
+                    if case["source"]=="local" and reason.endswith("phone_sale"):
+                        reason=tr("手机折扣招揽","Phone sale pitch")
                     if case["source"]=="local" and reason.endswith("piecework_recruitment"):
                         reason=tr("按件计酬招揽","Paid task recruitment")
                     if case["source"]=="local" and reason.endswith("income_recruitment"):
@@ -718,6 +740,9 @@ class GuardUI:
         hours,count=conf["ai_repeat_hours"],conf["ai_repeat_count"]
         if conf["ai_repeat_ladder"]:
             levels=" → ".join(self.repeat_duration(uid,n) for n in conf["ai_repeat_steps"])
+            if conf["ai_repeat_single"]:
+                return self.text(uid,f"首轮 {hours} 小时内累计 {count} 条，解禁后再发 1 条广告即升档\n阶梯处罚 · ",
+                                 f"First round · {count} ads in {hours}h. One new ad after each unmute\nEscalating mutes · ")+levels
             return self.text(uid,f"每轮 {hours} 小时内累计 {count} 条\n阶梯处罚 · ",f"Each round · {count} posts in {hours}h\nEscalating mutes · ")+levels
         return self.text(uid,f"{hours} 小时内累计 {count} 条 → 禁言 ",f"{count} posts in {hours}h → mute for ")+self.repeat_duration(uid,conf["ai_repeat_minutes"])
 
@@ -741,6 +766,9 @@ class GuardUI:
                     lines.append(self.repeat_summary(uid,target))
                     if target["ai_repeat_ladder"] and (target["ai_repeat_mute"] or key!="ai_repeat_mute"):
                         lines.append(tr("固定时长的禁言不升档。已成功执行的阶梯轮次会保留。","Fixed mutes are excluded. Previous successful ladder rounds are kept."))
+                        if target["ai_repeat_single"]:
+                            lines.append(tr("已有有效阶梯记录的成员，解禁后新发 1 条广告就会触发下一档。",
+                                            "Members with a prior valid ladder mute need only one new ad after release to trigger the next tier."))
                         if not target["ai_repeat_steps"][-1]:
                             lines.append(tr("⚠️ 第三轮及以后永久禁言，需管理员手动解除。","⚠️ From round three, a moderator must lift the indefinite mute."))
                     lines.append(tr("本群广告条数重新累计，阶梯轮次和已生效的禁言不变。仅统计新消息的 AI 独立自动删帖。",
@@ -823,6 +851,10 @@ class GuardUI:
                                     f"Inform members first. Local Ollama reviews text and captions. Up to {cap} in memory for 7h. Turning off clears pending samples."))
                 else:
                     lines.append(tr("关闭后清空待查内容，同时停用高置信补删。","Disabling clears pending messages and disables cleanup."))
+            if data["changes"].get("sweep_behavior") or (data["changes"].get("sweep_minutes")
+                    and data["changes"].get("sweep_behavior",self.bot.ai.repo.config(cid)["sweep_behavior"])):
+                lines.append(tr("联查会复核短广告和招揽问句。3 小时内同人同话题重复至少 3 条，AI 高置信确认刷屏后可补删最多 20 条，不禁言。仅检测时不删除。",
+                                "Checks short pitches and invitations. At least 3 repeated posts by one author in one topic within 3h and high AI confidence allow deleting up to 20 copies. No mute. Detect-only never deletes."))
             if data["changes"].get("sweep_cleanup"):
                 lines.append(tr("仅在自动处罚模式补删。按 AI 独立判定和本地证据处理。立即筛查还会重新检查近 24 小时疑点。二审会使用额度。新消息按累计禁言设置执行，历史补删不计次。",
                                 "Enforcement only. Applies AI decisions and local checks. Review now rechecks the last 24h. Verification uses tokens. Only new posts may count toward repeat mutes."))
@@ -928,6 +960,9 @@ class GuardUI:
                         key,value="ai_repeat_mute",not conf["ai_repeat_mute"]
                     elif arg in ("fixed","ladder"):
                         key,value="ai_repeat_ladder",arg=="ladder"
+                    elif arg in ("each","single"):
+                        if not conf["ai_repeat_ladder"]: raise ValueError("stale_settings")
+                        key,value="ai_repeat_single",arg=="single"
                     elif arg=="defaults" and conf["ai_repeat_ladder"]:
                         key,value="ai_repeat_steps",list(REPEAT_STEPS)
                     else:
@@ -965,6 +1000,8 @@ class GuardUI:
                     return self.preview(uid,cid,"sweep_batch",{"selected":selected,"revision":conf["revision"]},mid)
                 if arg=="preset":
                     changes={"sweep_minutes":30,"sweep_count":80,"sweep_capacity":500}
+                elif conf["sweep_minutes"] and arg=="behavior":
+                    changes={"sweep_behavior":not conf["sweep_behavior"]}
                 elif arg=="cleanup":
                     changes={"sweep_cleanup":not conf["sweep_cleanup"]}
                 elif conf["sweep_minutes"] and arg in {f"count{n}" for n in sweeps.COUNTS}:
@@ -1151,6 +1188,8 @@ class GuardUI:
                 if local['protected']: status=self.text(uid,'已保护，仅供复核','Protected from automatic action')
                 if "invoice_service" in local["signals"]:
                     status+=" · "+self.text(uid,"代开发票推广","Invoice service promotion")
+                if "phone_sale" in local["signals"]:
+                    status+=" · "+self.text(uid,"手机折扣招揽","Phone sale pitch")
                 if "piecework" in local["signals"]:
                     status+=" · "+self.text(uid,"按件计酬招揽","Paid task recruitment")
                 if "income_recruitment" in local["signals"]:
@@ -1161,6 +1200,8 @@ class GuardUI:
                             "link":("链接","link"), "promotion":("广告组合","promotion")}
                     status+="\n"+self.text(uid,"合并证据 · ","Evidence · ")+", ".join(
                         self.text(uid,*labels[k]) for k in local["evidence"])
+                if rules.offer_candidates(text):
+                    status+="\n"+self.text(uid,"此处只测正文。群内还会核对发送者昵称与促销短句的组合。","Text-only test. In groups, seller-name patterns are also checked against short offers.")
                 status+='\n'+self.text(uid,'本地送审分数 ','Local review score ')+str(local['score'])+'/100'
                 self.bot.send(uid,status+'\n'+self.text(uid,'本次未调用AI，也未执行处罚。','No AI call or punishment was performed.')); return True
             if form in ('user_white','domain_white','domain_black'):

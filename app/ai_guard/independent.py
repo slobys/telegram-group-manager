@@ -5,11 +5,14 @@ import re
 import time
 
 from ..moderation import compact, normalize, _LINK, _MENTION
+from ..promotion import earnings_teaser
 from . import ollama, providers, rules, unified
 
 MODES = {"conservative": ("保守", "Conservative"), "enhanced": ("智能增强", "Enhanced"),
          "strict": ("严格", "Strict")}
 STATES = {
+    "flood": ("AI 确认重复刷屏，仅删相关消息", "AI-confirmed repeated spam, delete only"),
+    "local_pair": ("本地组合，仅删当条", "Local match, delete only"),
     "review": ("待人工复核", "Manual review"), "risk": ("近期有确认违规，优先复核", "Prior offence, review first"),
     "protected": ("内容保护", "Protected context"), "direct": ("AI 独立判定", "AI decision"),
     "checking": ("二次审核中", "Verifying"), "verified": ("二次审核通过", "Verified"),
@@ -36,14 +39,38 @@ def cutoffs(conf):
     return max(floor, direct), max(floor, check)
 
 
+_CASUAL = re.compile(
+    r"""[<>《》⚠🚫"'\x60]|^[/@]|请|求|哪里|多少|能不能|是不是|可以吗|有谁知道|有没有人知道|是真的吗|"""
+    r"谢谢|你好|辛苦|收到|恭喜|晚安|早安|哈哈|加油|打卡|签到|祝福|生日快乐|新年好|节日好|欢迎|帮忙|"
+    r"能买吗|值得买|[\r\n]|\b(?:hello|thanks|congrats|welcome|happy|morning)\b", re.I)
+
+
+def borderline(text):
+    """A complete short post or rhetorical question, eligible for a blind second opinion only."""
+    text=normalize(text)
+    if not 4 <= len(text) <= 240:
+        return False
+    body=text.removesuffix("?").strip()
+    letters=len(re.findall(r"[^\W\d_]",body))
+    size=len(compact(body))
+    if (size<4 or letters<2 or not (text.endswith("?") or size<8 or letters<5)
+            or rules.availability(body) or _CASUAL.search(body)
+            or _LINK.search(body) or _MENTION.search(body) or rules._TECH.search(body)
+            or rules.protected_context({},body) or rules._QUESTION.search(body) or rules._WARNING.search(body)
+            or _CONTEXT.search(body) or _INSTRUCTION.search(body) or ollama.SECRET.search(body)
+            or "[" in body or "…" in body):
+        return False
+    return True
+
+
 def safe(text, *, nickname_hint=""):
     """Veto ambiguous, incomplete or context-dependent excerpts before any independent action."""
     if nickname_hint:
-        return bool(rules.availability(text) and rules._NAME_DESCRIPTOR.fullmatch(nickname_hint))
+        return rules.valid_pair(text,nickname_hint)
     text = normalize(text)
     prose = re.sub(r"\[(?:link:[^\]]+|phone|private|identifier)\]|@contact", " ", text)
     prose = _LINK.sub(" ", _MENTION.sub(" ", prose))
-    if (len(compact(prose)) < 8 or len(re.findall(r"[^\W\d_]", prose)) < 5
+    if ((len(compact(prose)) < 8 and not earnings_teaser(text)) or len(re.findall(r"[^\W\d_]", prose)) < 5
             or text.startswith(("/", ">", chr(96))) or " ... " in text or " … " in text
             or rules.protected_context({}, prose) or rules._QUESTION.search(prose)
             or rules._WARNING.search(prose) or _CONTEXT.search(prose) or _INSTRUCTION.search(text)
@@ -63,6 +90,10 @@ def decision(conf, case):
         return "checking"
     if case["category"] not in _CATEGORIES:
         return "review"
+    if case["confidence"] >= check and (earnings_teaser(case["text"])
+            or conf.get("sweep_behavior") and conf.get("sweep_minutes")
+            and case["reason"]!=rules.NICKNAME_CASE and borderline(case["text"])):
+        return "checking"  # Never rely on just one reading of a short pitch.
     if case["confidence"] >= direct:
         return "direct"
     if case["confidence"] >= check:
@@ -109,10 +140,13 @@ class Independent:
 
     def paired(self, item, verdict, source, conf):
         """Act only on a live, complete pair. Never learn the bare short text."""
-        if (verdict["label"]!="ad" or not item.get("nickname_hint") or item.get("protected")
+        hint=item.get("nickname_hint")
+        if (verdict["label"]!="ad" or not hint or item.get("protected")
                 or item.get("gate",{}).get("protected") or item.get("forwarded")
-                or not safe(item["text"],nickname_hint=item["nickname_hint"])
-                or verdict["confidence"]<.85):
+                or not safe(item["text"],nickname_hint=hint) or verdict["confidence"]<.85):
+            return False
+        if source=="local" and (not conf["local_enabled"] or conf["decision_mode"]=="conservative"
+                                or hint not in rules.PAIRED_OFFERS):
             return False
         case=self.repo.record(item,{**verdict,"reason":rules.NICKNAME_CASE},source,"observed")
         if (case["version"]!=item["version"] or case["reason"]!=rules.NICKNAME_CASE
@@ -120,9 +154,11 @@ class Independent:
             return False
         self.bot.store.audit(item["cid"],item["mid"],item["uid"],"AI 广告识别","observed","ai",
                              rule_key=case["category"],match_kind=source)
-        if not item.get("observing") and decision(conf,case) in ("direct","checking"):
-            self.consider(case,conf,thread=item["thread"],nickname_hint=item["nickname_hint"],
-                          sent=item.get("repeat_sent"))
+        if not conf["observe_only"] and not item.get("observing"):
+            if source=="local":
+                self.remove(case,conf,"local_pair")
+            elif decision(conf,case) in ("direct","checking"):
+                self.consider(case,conf,thread=item["thread"],nickname_hint=hint,sent=item.get("repeat_sent"))
         return True
 
     def consider(self, case, conf, *, protected=False, thread=0, nickname_hint="", sent=None):
@@ -132,7 +168,9 @@ class Independent:
         if not self.eligible(case,conf) or case["ai_check"] in ("checking","disagree"):
             return False
         action = decision(conf,case)
-        if protected or not safe(case["text"],nickname_hint=nickname_hint):
+        extra = (conf["sweep_behavior"] and conf["sweep_minutes"] and not nickname_hint and case["source"]!="memory"
+                 and action=="checking" and borderline(case["text"]))
+        if protected or not (extra or safe(case["text"],nickname_hint=nickname_hint)):
             action = "protected"
         if case["source"] == "memory" and action != "protected":
             action = "memory"
@@ -160,7 +198,7 @@ class Independent:
         return self.ai._queue_model(item,profile,key,verify=True)
 
     def remove(self, case, conf, action, score=None, *, sent=None):
-        previous = dict(delete_only=True, independent=True, revision=conf["revision"],
+        previous = dict(delete_only=True, independent=action!="local_pair", revision=conf["revision"],
                         bot_owned=False,queued_at=int(time.time()))
         # Only newly received posts carry an event timestamp. Historical rechecks,
         # administrator actions and ad memory never become retroactive offences.

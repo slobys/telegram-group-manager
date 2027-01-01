@@ -187,6 +187,17 @@ class Controller:
                 if message.get('reply_to_message'):
                     item['capture'][0]['reply_to_message']={k:v for k,v in message['reply_to_message'].items()
                         if k in ('from','chat','message_id','message_thread_id','is_topic_message','forward_origin','sender_chat')}
+        # An isolated question mark is an unreliable veto: sellers often
+        # phrase their offer as a question. Preserve every other context veto.
+        if (gate["protected"] and config["sweep_behavior"] and config["sweep_minutes"]
+                and self.sweeps.available(cid,config)
+                and not item.get("photo_id") and not item["forwarded"] and not item["has_contact"]
+                and not message.get("reply_markup") and not message.get("media_group_id")
+                and not rules.quoted_or_code(message) and item["local_text"].rstrip().endswith(("?","？"))
+                and independent.borderline(item["local_text"]) and not item.get("exact_memory")):
+            live=config["ad_mode"]=="full"
+            gate=dict(gate,protected=False,local_ad=False,strong=False,normal=not live,
+                      review=False,suspect=live,full_only=live)
         if (config["enabled"] and config["sweep_minutes"] and not item.get("exact_memory")
                 and not gate["suspect"] and not gate["local_ad"] and not gate["protected"]):
             # A Telegram photo is not marked normal until image checks finish.
@@ -307,6 +318,10 @@ class Controller:
             if memory_id: item={**item,'memory_id':memory_id}
             verdict={'label':'ad','confidence':1.,'category':'commercial','intent':'sell',
                      'reason':'administrator_confirmed_memory' if memory_id else 'multiple_local_promotion_signals'}
+            if not memory_id and "paired_offer" in gate["signals"]:
+                verdict.update(category="adult" if item["nickname_hint"]=="裸聊报价" else "sales")
+            if not memory_id and "phone_sale" in gate["signals"]:
+                verdict.update(reason="phone_sale")
             if not memory_id and "invoice_service" in gate["signals"]:
                 verdict.update(reason="invoice_service")
             if not memory_id and "piecework" in gate["signals"]:
@@ -637,7 +652,7 @@ class Controller:
                 self.unified.discard(item["cid"],item["mid"])
             if item["origins"] and verdict["label"] != "normal":
                 verdict={**verdict, "reason":"[" + "+".join(item["origins"]) + "] " + verdict["reason"]}
-        if item.get("nickname_hint") and source in ("ai","cache"):
+        if item.get("nickname_hint") and source in ("ai","cache","local"):
             self.independent.paired(item,verdict,source,config)
             return
         if gate.get('full_only') and verdict['label']=='uncertain':
@@ -713,8 +728,6 @@ class Controller:
                 self.repo.update_case(case['id'],status='missing_permissions'); return
             if not delete_only and (not self.bot.is_supergroup(item['cid']) or
                                     not self.bot.bot_can(item['cid'],'can_restrict_members')):
-                if not unified.active(config):
-                    self.repo.update_case(case['id'],status='missing_permissions'); return
                 # A confirmed ad can still be cleared without authority to mute.
                 delete_only=True
                 self.bot.store.stat(item['cid'],'guard_delete_only_fallback')
@@ -799,12 +812,19 @@ class Controller:
                 "(stage IN ('mute_wait','muting') OR (stage='delete_wait' AND strike>0)) LIMIT 1",
                 (cid,uid)).fetchone():
             return
+        level,minutes,required=self.repo.repeat_rule(cid,uid,config)
+        # A delayed scan or edit must not upgrade a post from before natural expiry.
+        # Explicit early lifts have their own reset boundary and retire bot ownership.
+        if required==1 and self.repo.db.execute(
+                "SELECT 1 FROM ai_cases WHERE chat_id=? AND user_id=? AND ai_repeat_level>0 "
+                "AND until_at>? AND until_at<=? AND json_extract(previous,'$.bot_owned')=1 LIMIT 1",
+                (cid,uid,sent,now)).fetchone():
+            return
         self.repo.update_case(case["id"],ai_counted_at=sent)
-        evidence=self.repo.repeat_evidence(cid,uid,config)
-        if len(evidence)<config["ai_repeat_count"] or case["id"] not in evidence:
+        evidence=self.repo.repeat_evidence(cid,uid,config,single_id=case["id"] if required==1 else None)
+        if len(evidence)<required or case["id"] not in evidence:
             return
         # Pin exactly the qualifying IDs. Do not reserve an ordinal on the regular ladder.
-        level,minutes=self.repo.repeat_penalty(cid,uid,config)
         previous.update(repeat_ids=evidence,delete_only=False,member={"status":"member"},queued_at=now,
                         repeat_level=level,repeat_minutes=minutes)
         self.repo.update_case(case["id"],stage="mute_wait",until_at=now+minutes*60 if minutes else 0,
@@ -828,6 +848,13 @@ class Controller:
         previous=json.loads(case['previous'])
         if case['stage'] not in ('delete_wait','mute_wait'):
             return
+        if previous.get("sweep_origin"):
+            origin=self.repo.case(cid,previous["sweep_origin"])
+            if (not origin or origin["status"] in ("corrected","cancelled") or origin["user_id"]!=uid
+                    or not self.bot.store.already_removed(cid,origin["message_id"],uid)
+                    or self.repo.has(cid,"normal_fingerprint",origin["version"])):
+                self.repo.update_case(case_id,stage="none",status="cancelled",strike=0)
+                return
         if (not self.unified.valid_origin(case,previous)
                 or case['stage']=='delete_wait' and self.bot.store.already_removed(cid,case['message_id'],uid)
                 or self.repo.has(cid,'normal_fingerprint',case['version'])
@@ -847,19 +874,33 @@ class Controller:
             self.repo.update_case(case_id,stage='none',strike=0,status='cancelled' if case['status']!='corrected' else 'corrected'); return
         stage=case['stage']
         repeat=previous.get("repeat_ids")
-        if repeat and (not independent.repeat_active(config)
-                       or set(repeat)!=set(self.repo.repeat_evidence(cid,uid,config))):
-            self.repo.update_case(case_id,stage="none",status="deleted")
-            return
+        if repeat:
+            # Revoking the first mute during a retry restores the full first-round
+            # threshold, even when the single pending post is still valid.
+            level,minutes,required=self.repo.repeat_rule(cid,uid,config)
+            if (not independent.repeat_active(config) or len(repeat)!=required
+                    or set(repeat)!=set(self.repo.repeat_evidence(
+                        cid,uid,config,single_id=case_id if required==1 else None))):
+                for key in ("repeat_ids","repeat_level","repeat_minutes"):
+                    previous.pop(key,None)
+                previous["delete_only"]=True
+                self.repo.update_case(case_id,stage="none",status="deleted",until_at=0,previous=json.dumps(previous))
+                return
         try:
             person=checked if checked is not None else self._member(cid,uid)
             if repeat and (not person or person.get("status")!="member" or not self.bot.is_supergroup(cid)):
                 self.repo.update_case(case_id,stage="none",status="existing_restriction" if person else "admin_or_left")
                 self.repo.reset_repeat(cid,uid,after_mute=True)
                 return
-            if checked is None and (not person or not self.bot.bot_can(cid,'can_delete_messages') or (
-                    not previous.get("delete_only") and not self.bot.bot_can(cid,'can_restrict_members'))):
-                self.repo.update_case(case_id,stage='none',strike=0,status='missing_permissions'); return
+            if checked is None:
+                if not person or not self.bot.bot_can(cid,'can_delete_messages'):
+                    self.repo.update_case(case_id,stage='none',strike=0,status='missing_permissions'); return
+                if not previous.get("delete_only") and not self.bot.bot_can(cid,'can_restrict_members'):
+                    if stage!="delete_wait":
+                        self.repo.update_case(case_id,stage='none',strike=0,status='missing_permissions'); return
+                    previous["delete_only"]=True
+                    self.repo.update_case(case_id,strike=0,until_at=0,previous=json.dumps(previous))
+                    self.bot.store.stat(cid,'guard_delete_only_fallback')
             if stage=='delete_wait':
                 self.repo.update_case(case_id,stage='deleting')
                 result=self.bot.api.call('deleteMessage',chat_id=cid,message_id=case['message_id'])
@@ -870,6 +911,8 @@ class Controller:
                 self.repo.update_case(case_id,stage='none' if delete_only else 'mute_wait',status='deleted',
                                       strike=ordinal,until_at=int(time.time())+minutes*60 if minutes else 0,
                                       attempts=0,next_at=0)
+                if case["source"]=="sweep":
+                    self.sweeps.backfill_ad(case,config)
                 self.bot.mark_removed(cid, [case['message_id']], by_ai=True)
                 self.bot.store.audit(cid,case['message_id'],uid,REASON,'deleted','ai',rule_key=case['category'],match_kind=case['source'])
                 self.bot.store.stat(cid,'deleted'); self.bot.store.stat(cid,'ai_ads')
@@ -880,7 +923,7 @@ class Controller:
                 if unified.active(config):
                     if case['source']=='backfill':
                         self.bot.store.stat(cid,'guard_backfill_ok')
-                    elif case['source']!='sweep' and not previous.get('independent'):
+                    elif case['source']!='sweep' and not previous.get('independent') and case["ai_check"]!="local_pair":
                         self.unified.backfill(case,config)
                     self.unified.discard(cid,case['message_id'])
                 if delete_only:
@@ -895,7 +938,6 @@ class Controller:
                 if repeat:
                     # A prior round can be corrected while a Telegram retry is pending.
                     # Never escalate a queued restriction, especially into a permanent one.
-                    level,minutes=self.repo.repeat_penalty(cid,uid,config)
                     if level>previous.get("repeat_level",0):
                         self.repo.update_case(case_id,stage="none",status="needs_review")
                         return
@@ -1013,7 +1055,7 @@ class Controller:
             if (type(changes.get("sweep_capacity")) is int and changes["sweep_capacity"] in sweeps.CAPACITIES
                     and effective["sweep_minutes"] and changes["sweep_capacity"] < self.sweeps.status(cid)[0]):
                 raise ValueError("sweep_capacity_busy")
-            if changes.get("sweep_minutes") or changes.get("sweep_cleanup"):
+            if changes.get("sweep_minutes") or changes.get("sweep_cleanup") or changes.get("sweep_behavior"):
                 if not self.bot.access.models(cid): raise ValueError("model_access_denied")
                 if not ollama.local(self.config.profiles.get(effective["profile"])):
                     raise ValueError("local_model_required")
@@ -1025,8 +1067,9 @@ class Controller:
                 unified.active(effective) and not effective["observe_only"] and
                 (not unified.active(current) or changes.get("unified_ladder") is True))
             restrict = not unified.active(effective) or effective["unified_ladder"]
-            if changes.get("ai_repeat_mute") is True or (effective["ai_repeat_mute"] and
-                    effective["ai_repeat_ladder"] and set(changes) & {"ai_repeat_ladder","ai_repeat_steps"}):
+            ladder_change = changes.get("ai_repeat_single") is True or set(changes) & {"ai_repeat_ladder","ai_repeat_steps"}
+            if changes.get("ai_repeat_mute") is True or (
+                    effective["ai_repeat_mute"] and effective["ai_repeat_ladder"] and ladder_change):
                 check_action=restrict=True
             if check_action and (not self.bot.bot_can(cid,'can_delete_messages') or
                     restrict and (not self.bot.is_supergroup(cid) or not self.bot.bot_can(cid,'can_restrict_members'))):

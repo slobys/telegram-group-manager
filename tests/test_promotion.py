@@ -81,6 +81,23 @@ class PromotionRulesTests(unittest.TestCase):
             self.assertIsNot(similar_ads.first_signals(msg),True)
 
 
+    def test_sales_and_piece_rates_require_complete_unquoted_offers(self):
+        job="拍路边违停车辆🚗，壹佰一张有人做吗？"
+        sale="五。折。出。苹.果。折.叠。屏"
+        for text,rule in ((job,"piecework"),("有想拍挪车🚗电话的吗？工资一百一张","piecework"),
+                          (sale,"phone_sale"),("買手機可以找我 1 8 pm 七。折","phone_sale")):
+            self.assertEqual(detect({"text":text}),rule)
+            self.assertEqual(detect({"caption":text}),rule)
+            for extra in ({"forward_origin":{"type":"user"}},{"reply_to_message":{"message_id":1}},
+                          {"entities":[{"type":"code","offset":0,"length":len(text)}]}):
+                self.assertIsNone(detect({"text":text,**extra}),extra)
+            for variant in ("举报"+text,"“"+text+"”","⚠"+text,"《"+text+"》",text+"靠谱吗？"):
+                self.assertIsNone(detect({"text":variant}),variant)
+        for text in ("半价出苹果","五折出小米","18pro只要6k","寻手机店合作",
+                     "拍路边违停车辆一百一张","拍路边违停车辆有人做吗？","折叠屏只要半价？",
+                     "我看见有人发五折出苹果折叠屏","发财还得靠这个"):
+            self.assertIsNone(detect({"text":text}),text)
+
     def test_job_pitch_order_and_question_boundaries(self):
         for text in (LATE_PITCH, ASK_PITCH, "有想拍挪車電話的嗎？待遇100/張",
                      "拍·违停，一张100元，手机清晰的来！", "有没有想拍违停的？每张给八十元"):
