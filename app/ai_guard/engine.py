@@ -790,14 +790,15 @@ class Controller:
         """Merge an active group mute, or a pending restriction within a topic burst."""
         window=self.unified.settings(item['cid'])['repeat_window']
         # A delayed delivery or edit can arrive long after the burst window.
-        # Never count it as a new offence during our own still-confirmed mute.
+        # Both standalone and unified checks must honor our own confirmed
+        # restriction even when the next post uses another format or template.
         if person.get("status")=="restricted" and person.get("can_send_messages") is False:
             until=int(person.get("until_date") or 0)
             if (not until or until>int(time.time())) and self.repo.db.execute(
                     "SELECT 1 FROM ai_cases WHERE chat_id=? AND user_id=? AND "
-                    "((? AND strike>0 AND status='muted') OR json_extract(previous,'$.repeat_muted')=1) "
+                    "((strike>0 AND status='muted') OR json_extract(previous,'$.repeat_muted')=1) "
                     "AND until_at=? AND json_extract(previous,'$.bot_owned')=1 LIMIT 1",
-                    (item['cid'],item['uid'],unified.active(config),until)).fetchone():
+                    (item['cid'],item['uid'],until)).fetchone():
                 return True
         rows=self.repo.db.execute(
             "SELECT previous,stage,until_at,fingerprint FROM ai_cases WHERE chat_id=? AND user_id=? "

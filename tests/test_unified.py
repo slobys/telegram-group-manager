@@ -135,6 +135,28 @@ class UnifiedTests(ai.AIGuardFixture):
         for value in (*card.values(),"private-sentinel","某某国际客服","朋友小林"):
             self.assertNotIn(str(value),dump)
 
+    def test_standalone_guard_merges_rotating_cards_until_actual_unmute(self):
+        self.changes(unified_enabled=False)
+        first={"first_name":"精仿💵包过验钞机（可面交）","phone_number":"+10000000000"}
+        other={"first_name":"某客服（注册送38U彩金）","phone_number":"+10000000001"}
+        self.group("",mid=1,uid=11,contact=first)
+        self.drain()
+        self.repo.db.execute("UPDATE ai_cases SET created_at=created_at-3600 WHERE chat_id=?",(CID,))
+        self.group("",mid=2,uid=11,contact=other)
+        self.drain()
+        self.group("洗米丨天10000",mid=3,uid=11)
+        self.drain()
+        self.assertEqual(self.deleted(),[1,2,3])
+        self.assertEqual(self.muted(),[11])
+        self.assertEqual([c["strike"] for c in self.repo.cases(CID)],[0,0,1])
+        self.api.members[11]={"status":"member"}
+        self.group("",mid=4,uid=11,contact=other)
+        self.drain()
+        self.assertEqual(self.deleted(),[1,2,3,4])
+        self.assertEqual(self.muted(),[11,11])
+        self.assertEqual(self.repo.cases(CID)[0]["strike"],2)
+        self.assertFalse(self.calls)
+
     def test_contact_controls_preview_and_stale_edits(self):
         card={"first_name":"某某国际客服（注册送38u彩金）","phone_number":"+10000000000"}
         for mid,(payload,result) in enumerate((({"contact":card},"名片广告 · 博彩彩金"),
