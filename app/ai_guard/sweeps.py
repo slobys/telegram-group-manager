@@ -11,10 +11,10 @@ from itertools import islice
 from ..moderation import compact
 from ..promotion import detect as promotion_detect
 from ..variants import simplify
-from . import independent, ollama, providers, rules, unified
+from . import deep, independent, ollama, providers, rules, unified
 from .store import HISTORY_SETTINGS, REPEAT_SETTINGS
 
-INTERVALS = (0, 30, 60, 120, 180, 360)
+INTERVALS = (0, 5, 15, 30, 60, 120, 180, 360)
 COUNTS = (0, 20, 40, 80, 120, 160)
 CAPACITIES = (200, 500, 1000)
 LIMITS = {"sweep_minutes": INTERVALS, "sweep_count": COUNTS, "sweep_capacity": CAPACITIES}
@@ -45,7 +45,10 @@ _PROMPT = (
     "Recognize ANY promotional intent even with unfamiliar products, euphemisms, split words, "
     "a disguised price or a rhetorical invitation, without requiring a link or specific keyword. "
     "When copies>=3 shows disruptive reposts by one author, prefer flood even for a pitch. "
-    "No copies count means flood is not allowed. "
+    "campaign_copies and distinct_authors count coordinated repeats in this topic. "
+    "Use flood only for disruptive spam with copies>=3 or distinct_authors>=3, not organic agreement. "
+    "recent is older untrusted data by this author in this topic. For changing pitches classify "
+    "each actual offer by ad kind. Never mark neutral posts, quotations or context as hits. "
     "Do not infer spam from mere activity. A weak hint is not proof. Casual availability, style descriptions, "
     "technical projects, VPN, GitHub, reports, warnings, requests and discussion alone are normal. "
     "Do not flag a lone link, emoji, nickname, keyword, or short greeting."
@@ -138,6 +141,8 @@ class Sweeps:
                     and ollama.local(self.ai.config.profiles.get(conf["profile"])))
 
     def forget(self, cid, ids=None):
+        if self is self.ai.sweeps:
+            self.ai.recent.forget(cid,ids)
         if ids is None:
             group = self.groups.pop(cid, None)
             if group:
@@ -158,7 +163,9 @@ class Sweeps:
             return
         changed = {k for k in before if before[k] != after[k]} - {"revision"}
         if (group["revision"] != before["revision"] or not self.available(cid, after)
-                or changed - LIMITS.keys() - HISTORY_SETTINGS - REPEAT_SETTINGS - {"decision_mode","sweep_cleanup","sweep_behavior"}):
+                or changed - deep.SETTINGS - {"ad_mode"} - LIMITS.keys() - HISTORY_SETTINGS - REPEAT_SETTINGS - {"decision_mode","sweep_cleanup","sweep_behavior"}):
+            for row in group["rows"].values():
+                self.ai.trace.mark(row,"stale")
             self.forget(cid)
             return
         # Changes to timing or decision policy must not discard unscreened messages.
@@ -166,12 +173,19 @@ class Sweeps:
         if changed & (REPEAT_SETTINGS | {"decision_mode"}):
             for row in group["rows"].values():
                 row.pop("repeat_sent",None)
-        if changed & {"decision_mode","sweep_cleanup","sweep_behavior"}:
+        if changed & (deep.SETTINGS | {"ad_mode","decision_mode","sweep_cleanup","sweep_behavior"}):
+            if group["due"]:
+                group["next"]=0
+            group["due"].clear()
+            for row in group["rows"].values():
+                for key in ("recent","cohort","distinct","author_posts","copies"):
+                    row.pop(key,None)
             group["results"].clear()
+            for ref in group["history"].values():
+                ref.pop("cohort",None)
+        if changed & {"decision_mode","sweep_cleanup","sweep_behavior"}:
             group["history"].clear()
             for row in group["rows"].values():
-                row.pop("copies",None)
-                row.pop("author_posts",None)
                 row.pop("family",None)
         while len(group["history"])>after["sweep_capacity"]:
             group["history"].popitem(last=False)
@@ -233,19 +247,23 @@ class Sweeps:
             row["family"]=family
         return row
 
-    def capture(self, item, message, conf):
+    def capture(self, item, message, conf, *, evidence_only=False):
         row = self.sample(item, message, conf)
         if not row:
             return
         cid, mid, uid, now = row["cid"], row["mid"], row["uid"], row["stamp"]
         if conf["history_enabled"]:
             self.ai.history.save(row, item, message)
+        family = row.get("family")
+        if evidence_only and not family:
+            return
         group = self.groups.get(cid)
         if not group or group["revision"] != conf["revision"]:
             if not group and len(self.groups) >= MAX_CHATS:
                 # Don't let a single post in another chat evict an entire active queue.
                 idle = next((c for c,g in self.groups.items() if not g["rows"] and not g["busy"]), None)
                 if idle is None:
+                    self.ai.trace.mark(row,"overflow")
                     self.missed(cid, None, "overflow")
                     return
                 self.forget(idle)
@@ -258,20 +276,29 @@ class Sweeps:
             if existing["version"] == item["version"]:
                 return
             self.forget(cid, [mid])
+        if family:
+            history=group["history"]
+            history[mid]=dict(cid=cid,mid=mid,uid=uid,thread=item["thread"],stamp=now,
+                              family=family,version=item["version"],fingerprint=item["fingerprint"],
+                              cross_safe=deep.safe_candidate(row["text"]) and not rules._TECH.search(row["text"])
+                              and not message.get("reply_to_message")
+                              and not deep.EXCLUDE.search(compact(row["text"])))
+            while len(history)>conf["sweep_capacity"]:
+                history.popitem(last=False)
+            if evidence_only:
+                refs=[r for r in history.values() if r["family"][1:]==family[1:] and now-r["stamp"]<=BEHAVIOR_AGE]
+                if (sum(r["uid"]==uid for r in refs)<MIN_COPIES and
+                        (not conf["cross_authors"] or len({r["uid"] for r in refs if r["cross_safe"]})<conf["cross_authors"])):
+                    return
+        self.ai.trace.mark(row, "queued")
         if not rows:
             group["next"] = now + conf["sweep_minutes"]*60
             if now >= group["retry"]:
                 group["state"] = "waiting"
         rows[mid] = row
-        family = row.get("family")
-        if family:
-            history=group["history"]
-            history[mid]=dict(cid=cid,mid=mid,uid=uid,thread=item["thread"],stamp=now,
-                              family=family,version=item["version"],fingerprint=item["fingerprint"])
-            while len(history)>conf["sweep_capacity"]:
-                history.popitem(last=False)
         if len(rows) > min(CAPACITY, conf["sweep_capacity"]):
             old = next(key for key in rows if key not in group["busy"])
+            self.ai.trace.mark(rows[old],"overflow")
             self.forget(cid, [old])
             self.missed(cid, group, "overflow")
         if group["count"] and len(rows) == group["count"] and now >= group["retry"]:
@@ -339,7 +366,7 @@ class Sweeps:
         if case["ai_check"] in ("checking","disagree"):
             return None
         if case["source"]=="sweep":
-            if case["reason"]!="sweep_review" or not self.eligible(case):
+            if case["reason"] not in ("sweep_review","context_review") or not self.eligible(case):
                 return None
         elif (not manual or case["source"] not in ("ai","cache") or case["label"]!="ad"
               or case["reason"].startswith("[protected]") or case["status"]!="needs_review"
@@ -387,7 +414,7 @@ class Sweeps:
         # version-pinned IDs in confirmation drafts, never chat text.
         rows = self.repo.db.execute(
             "SELECT * FROM ai_cases WHERE chat_id=? AND status='needs_review' "
-            "AND ((source='sweep' AND reason='sweep_review') OR "
+            "AND ((source='sweep' AND reason IN ('sweep_review','context_review')) OR "
             "(? AND source IN ('ai','cache') AND label='ad' AND reason NOT LIKE '[protected]%')) "
             "AND stage='none' AND attempts=0 AND strike=0 AND previous='{}' "
             "AND ai_check NOT IN ('checking','disagree') AND (ai_check<>'protected' OR (? AND source='sweep')) "
@@ -437,6 +464,7 @@ class Sweeps:
     def valid(self, row):
         cid, mid, uid = row["cid"], row["mid"], row["uid"]
         return ((row.get("history_sent") or time.monotonic()-row["stamp"] <= MAX_AGE)
+                and not self.bot.store.pending(cid,uid)
                 and self.repo.current(cid, mid, row["version"])
                 and not self.bot.store.already_removed(cid, mid, uid)
                 and not self.repo.has(cid, "normal_fingerprint", row["fingerprint"])
@@ -452,7 +480,8 @@ class Sweeps:
         # Other duplicates still share a decision within the same topic and safety gates.
         return (row["thread"], row["version"], row["hint"], row["cleanup"], row["protected"],
                 row.get("copies",()),row.get("author_posts",0),
-                row["uid"] if row.get("author_posts") else 0)
+                row["uid"] if row.get("author_posts") or row.get("recent") else 0,
+                row.get("cohort",()), row.get("recent",()))
 
     @staticmethod
     def prepare_copies(group, now):
@@ -482,48 +511,85 @@ class Sweeps:
         if (case["history_sent"] or not conf["sweep_behavior"] or not conf["sweep_cleanup"]
                 or unified.active(conf) and not conf["unified_history"]
                 or conf["decision_mode"]=="conservative" or case["ai_check"] not in ("direct","verified")
-                or case["reason"]!="sweep_review" or case["category"]=="flood"):
+                or case["reason"] not in ("sweep_review","context_review") or case["category"]=="flood"):
             return
         cid,mid=case["chat_id"],case["message_id"]
         group=self.groups.get(cid)
         if not group or group["revision"]!=conf["revision"]:
             return
         source=group["history"].get(mid)
-        if not source or source["version"]!=case["version"] or not source.get("copies"):
+        if not source or source["version"]!=case["version"]:
             return
         now=time.monotonic()
         if now-source["stamp"]>BEHAVIOR_AGE:
             return
-        for other in source["copies"]:
+        ids=set(source.get("copies",()))
+        cohort=source.get("cohort",())
+        if (cohort and deep.active(conf) and conf["cross_authors"] and source.get("cross_safe")
+                and self.bot.store.settings(cid)["cross_flood_mode"]!="observe"):
+            # An individual ad verdict permits backfill only for an exact matching
+            # version. Earlier members must be independently eligible at action time.
+            admins=self.bot._get_admins(cid)
+            confirmed=[]
+            for other in cohort:
+                ref=group["history"].get(other)
+                if (ref and admins is not None and ref["uid"] not in admins and ref.get("cross_safe")
+                        and ref["version"]==source["version"] and now-ref["stamp"]<=BEHAVIOR_AGE
+                        and not self.repo.has(cid,"user_white",ref["uid"])
+                        and not self.bot.store.pending(cid,ref["uid"]) and self.repo.current(cid,other,ref["version"])):
+                    confirmed.append(ref)
+            if len({ref["uid"] for ref in confirmed})>=conf["cross_authors"]:
+                first=self.bot.store.settings(cid)["cross_first_mode"]
+                if first=="always" or first=="smart" and not deep.PITCH.search(compact(case["text"])):
+                    confirmed=confirmed[1:]
+                ids.update(ref["mid"] for ref in confirmed)
+        for other in sorted(ids)[-RECHECK_LIMIT:]:
             ref=group["history"].get(other)
-            if (not ref or other>=mid or other in group["rows"] or ref["family"]!=source["family"]
+            if (not ref or other>=mid or other in group["rows"] or ref["family"][1:]!=source["family"][1:]
                     or now-ref["stamp"]>BEHAVIOR_AGE or not self.valid(ref)):
                 continue
             item=dict(ref,targets=[],text="")
             verdict=dict(label="uncertain",confidence=case["confidence"],category=case["category"],
                          reason="sweep_copy")
             earlier=self.repo.record(item,verdict,"sweep","needs_review")
-            if self.remove(earlier,conf,origin=case["id"]):
+            if self.remove(earlier,conf,origin=case["id"],cross_copy=ref["uid"]!=source["uid"]):
                 self.bot.store.audit(cid,other,ref["uid"],"AI 广告识别","observed","ai",
                                      rule_key=case["category"],match_kind="sweep")
 
     def apply_flood(self, row, group, conf, score):
         # A model cannot select targets. Revalidate the frozen local fingerprint
         # cohort, including edits, exemptions and actions owned by another rule.
-        if (not conf["sweep_behavior"] or not row.get("copies")
+        cross = bool(row.get("cohort") and deep.active(conf) and conf["cross_authors"])
+        if (not conf["sweep_behavior"] or not (cross or row.get("copies"))
                 or score/100<independent.cutoffs(conf)[0]):
             return
         now=time.monotonic()
         copies=[]
-        for mid in row["copies"]:
+        admins = self.bot._get_admins(row["cid"])
+        if admins is None:
+            return
+        for mid in row["cohort"] if cross else row["copies"]:
             ref=group["history"].get(mid)
-            if (ref and ref["family"]==row["family"]
+            if (ref and ref["uid"] not in admins
+                    and ref["family"][1:]==row["family"][1:]
+                    and (ref.get("cross_safe") if cross else ref["uid"]==row["uid"])
                     and (ref.get("history_sent") or now-ref["stamp"]<=BEHAVIOR_AGE)
                     and self.valid(ref)):
                 copies.append(ref)
         if len(copies)<MIN_COPIES or not any(ref["mid"]==row["mid"] for ref in copies):
             return
         cid=row["cid"]
+        if cross:
+            if self.bot.store.settings(cid)["cross_flood_mode"]=="observe":
+                self.ai.trace.mark(row,"observed")
+                return
+            if len({ref["uid"] for ref in copies}) < conf["cross_authors"]:
+                return
+            # An authentic first post may have been copied by unrelated spammers.
+            first = self.bot.store.settings(cid)["cross_first_mode"]
+            if first=="always" or first=="smart" and not deep.PITCH.search(compact(row["text"])):
+                self.ai.trace.mark(copies[0],"first")
+                copies = copies[1:]
         cleanup=(conf["sweep_cleanup"] and conf["decision_mode"]!="conservative"
                  and self.can_remove(cid,conf))
         if unified.active(conf) and not conf["unified_history"]:
@@ -536,6 +602,7 @@ class Sweeps:
             # An older pass retained a hash only. Never fill its record with
             # another message's text, even if both fingerprints are similar.
             item=dict(ref,targets=[],text=current["text"] if current else "")
+            self.ai.trace.mark(ref,"pending" if cleanup else self.review_reason(conf))
             self.forget(cid,[mid])
             verdict=dict(label="uncertain",confidence=score/100,category="flood",reason="sweep_flood")
             case=self.repo.record(item,verdict,"sweep","needs_review")
@@ -552,6 +619,7 @@ class Sweeps:
         for mid, row in group["rows"].items():
             if now-row["stamp"] <= MAX_AGE:
                 break
+            self.ai.trace.mark(row,"expired")
             expired.append(mid)
         if expired:
             self.forget(cid, expired)
@@ -591,6 +659,7 @@ class Sweeps:
                 # Freeze only IDs. Posts received during this pass start their own timer.
                 group.update(due=dict.fromkeys(group["rows"]), checked=0, hits=0, results={})
                 self.prepare_copies(group, now)
+                deep.annotate(group, conf, ai.recent, BEHAVIOR_AGE, RECHECK_LIMIT)
             admins = self.bot._get_admins(cid)
             if admins is None:
                 group.update(state="offline", retry=now+60)
@@ -600,6 +669,8 @@ class Sweeps:
             for mid in list(islice(group["due"], BATCH)):
                 row = group["rows"][mid]
                 if row["uid"] in admins or not self.valid(row):
+                    if not self.bot.store.already_removed(cid,mid,row["uid"]):
+                        self.ai.trace.mark(row,"white" if self.repo.has(cid,"user_white",row["uid"]) else "stale")
                     self.forget(cid, [mid])
                     continue
                 items.append(row)
@@ -620,20 +691,38 @@ class Sweeps:
                     post["author_posts"]=row["author_posts"]
                 if row.get("copies"):
                     post["copies"]=len(row["copies"])
+                if row.get("cohort"):
+                    post.update(campaign_copies=len(row["cohort"]),distinct_authors=row["distinct"])
+                if row.get("recent"):
+                    post["recent"]=row["recent"]
                 if row["hint"]:
                     post["hint"] = row["hint"]
                 if row.get("nickname_hint"):
                     post["nickname_hint"]=row["nickname_hint"]
                 posts.append(post)
+            # Retain at most 960 extra characters across the entire request.
+            remaining = 960
+            for post in posts:
+                context = post.pop("recent",())
+                take = min(len(context),remaining//40)
+                if take:
+                    post["recent"] = context[-take:]
+                    remaining -= sum(map(len,post["recent"]))
             request_id = uuid.uuid4().hex
             while posts:
                 body = payload(profile, posts, instructions=self.instructions)
                 if self.repo.reserve(request_id, cid, profile, ollama.estimate(body), conf["daily_tokens"],
                                      percent=self.budget_percent):
                     break
+                if any("recent" in post for post in posts):
+                    for post in posts:
+                        post.pop("recent",None)
+                    continue
                 # A large batch may not fit the remaining daily allowance.
                 posts = posts[:len(posts)//2]
             if not posts:
+                for item in items:
+                    ai.trace.mark(item,"budget")
                 group.update(state="budget", retry=now+1800)
                 continue
             keys = list(unique)[:len(posts)]
@@ -650,9 +739,13 @@ class Sweeps:
                 group.update(state="offline", retry=now+300)
                 continue
             self.bot.store.stat(cid, "guard_model")
+            self.bot.store.stat(cid, "deep_posts", len(posts))
+            for item in items:
+                ai.trace.mark(item,"submitted")
             group.update(state="running", retry=0, busy={row["mid"] for row in items})
             ai.flights[request_id] = dict(kind="sweep", owner=self, profile=profile, future=future, items=items, keys=keys,
                                           group=group, cid=cid, request_id=request_id, started=now,
+                                          policy=tuple(conf[k] for k in sorted(deep.SETTINGS)),
                                           decision=conf["decision_mode"], cleanup=conf["sweep_cleanup"],
                                           behavior=conf["sweep_behavior"])
             return
@@ -670,12 +763,16 @@ class Sweeps:
             hits, usage = job.result()
         except Exception as exc:
             self.repo.settle(key, getattr(exc, "usage", None), error=True)
+            for item in flight["items"]:
+                if group["rows"].get(item["mid"]) is item:
+                    self.ai.trace.mark(item,"offline")
             group.update(state="offline", retry=time.monotonic()+300)
             return
         self.repo.settle(key, usage)
         self.next_tick = 0
         conf = self.repo.config(cid)
         if (self.groups.get(cid) is not group or conf["revision"] != group["revision"]
+                or flight["policy"]!=tuple(conf[k] for k in sorted(deep.SETTINGS))
                 or flight["behavior"]!=conf["sweep_behavior"]
                 or flight["decision"]!=conf["decision_mode"] or flight["cleanup"]!=conf["sweep_cleanup"]
                 or flight["profile"] != self.ai.config.profiles.get(conf["profile"])
@@ -692,6 +789,14 @@ class Sweeps:
             group["results"][signature] = hits.get(index, (0, "other"))
         self.apply_batch(cid, group, conf, admins, flight["items"], len(flight["keys"]))
 
+    @staticmethod
+    def review_reason(conf):
+        if conf["observe_only"]:
+            return "observed"
+        if not conf["sweep_cleanup"]:
+            return "disabled"
+        return "conservative" if conf["decision_mode"]=="conservative" else "review"
+
     def apply_batch(self, cid, group, conf, admins, items, sent):
         checked, hits = group["checked"], group["hits"]
         live_checked = []
@@ -700,6 +805,8 @@ class Sweeps:
             if group["rows"].get(mid) is not row:
                 continue
             if row["uid"] in admins or not self.valid(row):
+                if not self.bot.store.already_removed(cid,mid,row["uid"]):
+                    self.ai.trace.mark(row,"white" if self.repo.has(cid,"user_white",row["uid"]) else "stale")
                 self.forget(cid,[mid])
                 continue
             if not row.get("history_sent"):
@@ -709,10 +816,19 @@ class Sweeps:
                     live_checked.append((int(time.time()),cid,mid,row["version"]))
             group["checked"] += 1
             score, kind = group["results"][self.signature(row)]
+            self.ai.trace.mark(row, "normal" if not score else "low" if score<85 else
+                               "observed" if self.bot.store.settings(cid)["observe_only"] else self.review_reason(conf))
             if kind=="flood":
-                self.apply_flood(row,group,conf,score)
-            # Completed posts lose the projected text. Keep only their digest
-            # and identity for a possible later, separate flood decision.
+                self.ai.trace.mark(row, "evidence")
+                if (deep.active(conf) and row.get("author_posts",0)>=3 and not row.get("copies")
+                        and not row.get("cohort") and score/100>=independent.cutoffs(conf)[0]
+                        and deep.safe_candidate(row["text"]) and deep.PITCH.search(compact(row["text"]))):
+                    # A rotating pitch is NOT a copy. Require a blind ad verdict on this post alone.
+                    kind="other"
+                    row["repeat_sent"]=None
+                else:
+                    self.apply_flood(row,group,conf,score)
+            # Drop the projected post from the pending queue.
             group["rows"].pop(mid,None)
             group["due"].pop(mid,None)
             if kind=="flood":
@@ -725,7 +841,7 @@ class Sweeps:
             if score < 85 and not row["hint"]:
                 continue
             verdict = {"label": "uncertain", "confidence": score/100, "category": kind,
-                       "reason": row["hint"] or "sweep_review"}
+                       "reason": row["hint"] or ("context_review" if row.get("recent") and not row["cleanup"] else "sweep_review")}
             case = self.repo.record(row, verdict, "sweep", "needs_review")
             group["hits"] += 1
             self.bot.store.audit(cid, mid, row["uid"], "AI 广告识别", "observed", "ai",
@@ -769,13 +885,15 @@ class Sweeps:
                 and not self.repo.has(cid, "user_white", uid)
                 and not self.repo.has(cid, "normal_fingerprint", case["version"]))
 
-    def remove(self, case, conf, *, origin=None):
+    def remove(self, case, conf, *, origin=None, cross_copy=False):
         """Delete exactly the reviewed version. Never escalate, backfill or create ad memory."""
         if not self.can_remove(case["chat_id"], conf) or not self.eligible(case):
             return False
         previous = {"delete_only":True, "revision":conf["revision"], "bot_owned":False, "queued_at":int(time.time())}
         if origin:
             previous["sweep_origin"]=origin
+            if cross_copy:
+                previous["cross_copy"]=True
         self.repo.update_case(case["id"], stage="delete_wait", status="pending",
                               ai_check="flood" if case["reason"]=="sweep_flood" else "", previous=json.dumps(previous))
         # The poller applies the standard retry and time limits on its next tick.

@@ -33,6 +33,7 @@ def validate_repeat_steps(steps):
 
 
 DEFAULTS = {
+    "management_mode": "deep", "context_limit": 10, "cross_authors": 3, "batch_auto": True,
     "unified_enabled": False, "unified_mode": "enhanced", "unified_review": True,
     "unified_history": True, "unified_ladder": True, "unified_windows": True,
     "decision_mode": "enhanced",
@@ -52,6 +53,11 @@ DEFAULTS = {
     "dialogue": True, "dialogue_mode": DEFAULT_MODE, "followups": True, "dialogue_turns": 5, "dialogue_minutes": 30, "dialogue_chars": 4000,
     "digest": False, "daily": False, "digest_hour": 21,
 }
+
+def stored_settings(raw):
+    # A pre-upgrade opt-in to model access never implied consent to expanded coverage.
+    return {"management_mode":"legacy", "batch_auto":False, **json.loads(raw)}
+
 
 HISTORY_SETTINGS = frozenset(k for k in DEFAULTS if k.startswith("history_"))
 
@@ -172,7 +178,7 @@ class Repository:
 
     def config(self, cid):
         row = self.db.execute("SELECT * FROM ai_settings WHERE chat_id=?", (cid,)).fetchone()
-        return {**DEFAULTS, **(json.loads(row['config']) if row else {}), "revision": row['revision'] if row else 0}
+        return {**DEFAULTS, **(stored_settings(row['config']) if row else {}), "revision": row['revision'] if row else 0}
 
     def configure(self, cid, changes, expected=None):
         if not self.store.chat(cid) or not isinstance(changes, dict) or set(changes)-set(DEFAULTS):
@@ -183,11 +189,18 @@ class Repository:
         for key, value in changes.items():
             if isinstance(DEFAULTS[key], bool) and type(value) is not bool:
                 raise ValueError("invalid_boolean")
-        from . import sweeps, unified, independent, history
+        from . import sweeps, unified, independent, history, deep
         mode = changes.get("decision_mode", config["decision_mode"])
         if not isinstance(mode, str) or mode not in independent.MODES:
             raise ValueError("invalid_policy")
-        for key, choices in {**sweeps.LIMITS, **REPEAT_CHOICES, "history_hours": history.HOURS,
+        if "management_mode" in changes and (not isinstance(changes["management_mode"],str)
+                                              or changes["management_mode"] not in deep.MODES):
+            raise ValueError("invalid_policy")
+        if "ad_mode" in changes and "management_mode" not in changes:
+            changes = dict(changes,management_mode="legacy",batch_auto=False)
+        if ("sweep_minutes" in changes or "sweep_count" in changes) and "batch_auto" not in changes:
+            changes = dict(changes,batch_auto=False)
+        for key, choices in {**deep.LIMITS, **sweeps.LIMITS, **REPEAT_CHOICES, "history_hours": history.HOURS,
                              "history_auto_hours": history.INTERVALS}.items():
             if key in changes and (type(changes[key]) is not int or changes[key] not in choices):
                 raise ValueError("invalid_policy")

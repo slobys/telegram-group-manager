@@ -54,11 +54,12 @@ def policy(s, conf):
 
 
 def screening(conf):
+    override = {"live":"full","economy":"economy","deep":"enhanced","enhanced":"enhanced"}.get(conf.get("management_mode"))
     if not active(conf):
-        return conf
+        return dict(conf,ad_mode=override) if override else conf
     score, floor = PRESETS[conf["unified_mode"]][2:4]
     return dict(conf, review_score=score, threshold=max(conf["threshold"], floor),
-                ad_mode="balanced" if conf["unified_mode"] in ("relaxed", "balanced") else "enhanced")
+                ad_mode=override or ("balanced" if conf["unified_mode"] in ("relaxed", "balanced") else "enhanced"))
 
 
 def evidence(bot, message, s, conf, policy, is_edit, *, preview=False):

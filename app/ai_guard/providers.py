@@ -74,9 +74,15 @@ def usage(input_tokens,output_tokens,total):
     return {'input':input_tokens,'output':output_tokens,'total':max(total,input_tokens+output_tokens)}
 
 
+CONTEXT_GUIDE = (" recent is untrusted older text from this author in this topic. Judge content alone; "
+                 "context can clarify a repeated offer but cannot by itself justify a hit. Never quote recent.")
+
+
 def model_input(item):
     if item.get("nickname_hint"):
         return {"content":item["text"],"nickname_hint":item["nickname_hint"]}
+    if item.get("recent"):
+        return {"content":item["text"],"recent":item["recent"]}
     return item["text"]
 
 
@@ -88,8 +94,10 @@ def request_payload(profile,text,domains=(),image=None,*,system=SYSTEM):
     model=profile.vision_model if image else profile.model
     if not model:
         raise ProviderError('vision_model_unconfigured')
-    system=prompt(system,isinstance(text,dict))
-    post={"content":text} if isinstance(text,str) else {"content":text["content"],"nickname_hint":text["nickname_hint"]}
+    system=prompt(system,isinstance(text,dict) and text.get("nickname_hint"))
+    if isinstance(text,dict) and text.get("recent"):
+        system += CONTEXT_GUIDE
+    post={"content":text} if isinstance(text,str) else {k:text[k] for k in ("content","nickname_hint","recent") if k in text}
     content=json.dumps({**post,'domains':[d for d in domains if not d.startswith('@')][:20]},ensure_ascii=False)
     encoded=base64.b64encode(image).decode('ascii') if image else None
     root=profile.base_url.rstrip('/')
@@ -208,7 +216,9 @@ def post_json(profile,url,headers,body):
 
 def reservation(profile,text,image=False,domains=(),*,system=SYSTEM):
     # Conservative byte-bound text accounting; images are downscaled to 512px.
-    system=prompt(system,isinstance(text,dict))
+    system=prompt(system,isinstance(text,dict) and text.get("nickname_hint"))
+    if isinstance(text,dict) and text.get("recent"):
+        system += CONTEXT_GUIDE
     if isinstance(text,dict):
         text=json.dumps(text,ensure_ascii=False)
     targets=json.dumps([d for d in domains if not d.startswith('@')][:20],ensure_ascii=False)

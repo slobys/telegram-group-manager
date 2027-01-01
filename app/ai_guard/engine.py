@@ -1,4 +1,5 @@
 """Bounded workers classify; only the existing polling thread can moderate."""
+import re
 import hashlib
 import json
 import logging
@@ -15,7 +16,7 @@ from ..i18n import msg as _ui
 from .config import AIConfig
 from .store import HISTORY_SETTINGS, Repository, REPEAT_SETTINGS
 from .assistant import Assistant, FEATURES
-from . import dialogue, ollama, history
+from . import dialogue, ollama, history, deep
 from . import rules, providers, images, sweeps, unified, independent
 
 LOG=logging.getLogger('groupguard.ai')
@@ -39,6 +40,9 @@ class Controller:
         self.verdicts=deque()
         self.controls=Queue(maxsize=64); self.closed=False; self.cooldown={}
         self.last_prune=0; self.server=None
+        self.recent=deep.Recent()
+        self.trace=deep.Diagnostics()
+        self.next_expiry=0
         self.sweeps=sweeps.Sweeps(self)
         self.history=history.History(self)
         self.independent=independent.Independent(self)
@@ -70,6 +74,8 @@ class Controller:
     def removed(self, cid, ids):
         """Retire pending classifications and unexecuted strikes owned by another rule."""
         self.assistant.forget(cid, ids)
+        for mid in ids:
+            self.trace.mark({"cid":cid,"mid":mid},"deleted")
         marks = ",".join("?" for _ in ids)
         with self.repo.transaction():
             self.repo.db.execute(f"DELETE FROM ai_seen WHERE chat_id=? AND message_id IN ({marks})", (cid,*ids))
@@ -127,6 +133,7 @@ class Controller:
                 return
             config={**config,'enabled':False}
         if self.repo.has(cid,'user_white',uid):
+            self.trace.mark(item,'white')
             return
         previous=self.repo.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND message_id=?",(cid,item['mid'])).fetchone()
         if previous and (previous['version']==item['version'] or previous['strike'] or previous['stage']!='none'):
@@ -140,6 +147,7 @@ class Controller:
         if type(timestamp) is int and int(time.time())-timestamp>600:
             return self._unavailable(item,'message_too_old')
         if self.repo.has(cid,'normal_fingerprint',item['fingerprint']):
+            self.trace.mark(item,'white')
             return
         if config['enabled']:
             self.bot.store.stat(cid,'guard_checked')
@@ -200,6 +208,24 @@ class Controller:
             live=config["ad_mode"]=="full"
             gate=dict(gate,protected=False,local_ad=False,strong=False,normal=not live,
                       review=False,suspect=live,full_only=live)
+        if config["enabled"]:
+            self.trace.mark(item,"credentials" if ollama.SECRET.search(item["local_text"]) else
+                            "protected" if gate["protected"] else "local")
+        if (deep.active(config) and config["enabled"] and config["semantic_enabled"] and config["daily_tokens"]
+                and config["context_limit"] and message.get("text") and not gate["protected"]
+                and not item.get("nickname_hint") and not item["forwarded"] and not item["has_contact"]
+                and not item["targets"] and not message.get("via_bot") and not message.get("reply_to_message")
+                and not message["text"].lstrip().startswith("/") and not rules.quoted_or_code(message)
+                and self.bot.access.models(cid) and ollama.local(self.config.profiles.get(config["profile"]))
+                and not self.bot.store.pending(cid,uid)):
+            admins=self.bot._get_admins(cid)
+            if admins is not None and uid not in admins:
+                snippet=ollama.project(message["text"],40)
+                if (snippet and not re.search(r"[@\[\]]|\d{6,}",snippet)
+                        and not ollama.UNSAFE.search(message["text"]) and not independent._INSTRUCTION.search(message["text"])):
+                    self.recent.remember(item,config,snippet)
+                    if gate["suspect"]:
+                        item["recent"]=self.recent.prior(item,config)
         if (config["enabled"] and config["sweep_minutes"] and not item.get("exact_memory")
                 and not gate["suspect"] and not gate["local_ad"] and not gate["protected"]):
             # A Telegram photo is not marked normal until image checks finish.
@@ -368,6 +394,8 @@ class Controller:
         profile=self.config.profiles.get(config['profile'])
         if profile is None or self.config.error:
             return self._unavailable(item,'model_profile_unconfigured')
+        if config["management_mode"]=="live" and gate.get("full_only") and not ollama.local(profile):
+            return self._unavailable(item,"local_model_required")
         if profile.provider!='ollama' and not profile.key:
             return self._unavailable(item,'model_key_unconfigured')
         if item.get('image_hash') and not profile.vision_model:
@@ -378,6 +406,10 @@ class Controller:
         system=providers.prompt(providers.SYSTEM,item.get("nickname_hint"))
         prompt_version=hashlib.sha256((system+json.dumps(providers.SCHEMA,sort_keys=True)).encode()).hexdigest()[:16]
         key=hashlib.sha256(f"{prompt_version}:{item['cid']}:{config['revision']}:{profile.signature}:{item['fingerprint']}:{bool(item.get('jpeg'))}".encode()).hexdigest()
+        self.trace.mark(item,"waiting_model")
+        if item.get("recent"):
+            binding = [key,item["thread"],item["uid"],item["recent"],providers.CONTEXT_GUIDE]
+            key = hashlib.sha256(json.dumps(binding).encode()).hexdigest()
         return self._queue_model(item,profile,key)
 
     def _queue_model(self,item,profile,key,*,verify=False):
@@ -418,15 +450,22 @@ class Controller:
         if item.get('poster_only'):
             return
         self.bot.store.stat(item['cid'],'guard_deferred')
+        code = {"daily_budget_exhausted":"budget","queue_full":"overflow","message_too_old":"expired",
+                "semantic_disabled":"local","context_requires_review":"protected"}.get(reason,"offline")
+        self.trace.mark(item,code)
         if ollama.SECRET.search(item.get('local_text','')):
             return
         # Before live review these posts could enter an opted-in local sweep.
         # Keep that path on transport/budget failure, never on a model's acquittal.
         gate=item.get("gate",{})
-        if ("implicit_offer" in gate.get("signals",()) or item.get("nickname_hint")) and self._valid(item):
-            conf=self.repo.config(item["cid"])
+        conf=self.repo.config(item["cid"])
+        fallback=(deep.active(conf) and self.sweeps.available(item["cid"],conf) and not gate.get("protected")
+                  and reason in ("queue_full","provider_cooldown","ai_request_failed","worker_unavailable",
+                                 "daily_budget_exhausted","invalid_ai_output"))
+        if ("implicit_offer" in gate.get("signals",()) or item.get("nickname_hint") or fallback) and self._valid(item):
             if conf["sweep_minutes"]:
-                self.sweeps.capture({**item,"sweep_signals":gate["signals"]},item["message"],conf)
+                self.sweeps.capture({**item,"sweep_signals":gate.get("signals",())},item["message"],conf)
+                self.trace.mark(item,code)
             return
         if 'gate' in item and not item['gate']['strong'] and not item['gate']['risk']:
             return  # No normal chat transcript when full review is unavailable.
@@ -461,6 +500,10 @@ class Controller:
 
     def tick(self):
         if self.closed: return
+        if time.monotonic()>=self.next_expiry:
+            self.next_expiry=time.monotonic()+60
+            self.recent.expire()
+            self.trace.expire()
         control_deadline=time.monotonic()+.25
         for _ in range(16):
             try: task=self.controls.get_nowait()
@@ -582,6 +625,8 @@ class Controller:
                 first=flight['items'][0]
                 self.bot.store.stat(first['cid'],'guard_completed')
                 self.bot.store.stat(first['cid'],'guard_inference_ms',int((time.monotonic()-flight['started'])*1000))
+                if first.get("recent"):
+                    verdict={**verdict,"reason":"context_review"}
                 if first.get("nickname_hint"):
                     # A free-form model reason can echo the display-name fragment.
                     verdict={**verdict,"reason":rules.NICKNAME_CASE}
@@ -627,6 +672,10 @@ class Controller:
                 continue
             if verify:
                 self.bot.store.stat(first["cid"],"guard_verify_requests")
+            else:
+                self.bot.store.stat(first["cid"],"deep_live")
+                for item in items:
+                    self.trace.mark(item,"submitted")
             self.bot.store.stat(first['cid'],'guard_model')
             self.flights[pending['key']]={**pending,'items':items,'future':future,'request_id':request_id,'started':time.monotonic()}
         apply_deadline=time.monotonic()+.25
@@ -659,6 +708,9 @@ class Controller:
             return
         gate=item.get('gate') or ({'strong':False,'protected':False}
                                   if verdict['label']=='normal' else self._signals(item,config))
+        self.trace.mark(item,"normal" if verdict["label"]=="normal" else
+                        "protected" if gate["protected"] else "low" if verdict["confidence"]<.85 else
+                        "observed" if config["observe_only"] or item.get("observing") else "review")
         if source in ('cache','local','memory'):
             self.bot.store.stat(item['cid'],'guard_'+('cached' if source=='cache' else source))
         if source in ('ai','cache'):
@@ -669,9 +721,13 @@ class Controller:
         if item.get("unified"):
             if verdict["label"] != "ad" or verdict["confidence"] < config["threshold"] or gate["protected"]:
                 self.unified.discard(item["cid"],item["mid"])
-            if item["origins"] and verdict["label"] != "normal":
+            if item["origins"] and verdict["label"] != "normal" and not item.get("recent"):
                 verdict={**verdict, "reason":"[" + "+".join(item["origins"]) + "] " + verdict["reason"]}
-        if (verdict["label"]=="normal" and source in ("ai","cache") and "history_date" in item
+        if (verdict["label"]=="normal" and source in ("ai","cache") and deep.active(config)
+                and not gate["protected"] and self.sweeps.available(item["cid"],config)):
+            # A later copy can reveal spam invisible to a stand-alone first reading.
+            self.sweeps.capture({**item,"sweep_signals":gate.get("signals",())},item["message"],config,evidence_only=True)
+        elif (verdict["label"]=="normal" and source in ("ai","cache") and "history_date" in item
                 and self.history.available(item["cid"],config) and not gate["protected"]):
             msg = dict(item["message"], date=item["history_date"])
             row = self.sweeps.sample({**item,"sweep_signals":gate.get("signals",())},msg,config)
@@ -727,7 +783,7 @@ class Controller:
                 or case['version']!=item['version'] or case['strike'] or case['stage']!='none'
                 or case['status'] in ('corrected','confirmed','deleted')):
             return
-        if not (gate['local_ad'] or (source=='memory' and item.get('exact_memory') and gate['memory_evidence'])
+        if (item.get("recent") and source in ("ai","cache")) or not (gate['local_ad'] or (source=='memory' and item.get('exact_memory') and gate['memory_evidence'])
                 or gate['strong'] and
                 set(gate['signals']) & {'solicitation','commercial','profile','custom_pattern'}):
             self.repo.update_case(case['id'],status='needs_review')
@@ -875,8 +931,11 @@ class Controller:
             return
         if previous.get("sweep_origin"):
             origin=self.repo.case(cid,previous["sweep_origin"])
-            if (not origin or origin["status"] in ("corrected","cancelled") or origin["user_id"]!=uid
-                    or not self.bot.store.already_removed(cid,origin["message_id"],uid)
+            if (not origin or origin["status"] in ("corrected","cancelled")
+                    or origin["user_id"]!=uid and not (previous.get("cross_copy") and origin["version"]==case["version"]
+                                                     and deep.active(config) and config["cross_authors"])
+                    or self.repo.has(cid,"user_white",origin["user_id"])
+                    or not self.bot.store.already_removed(cid,origin["message_id"],origin["user_id"])
                     or self.repo.has(cid,"normal_fingerprint",origin["version"])):
                 self.repo.update_case(case_id,stage="none",status="cancelled",strike=0)
                 return
@@ -890,6 +949,7 @@ class Controller:
                     or not self.history.available(cid,config) or self.bot.store.pending(cid,uid))
                 or not self.bot.access.allowed(cid) or case['status']=='corrected' or not config['enabled'] or config['observe_only']
                 or self.unified.settings(cid)['observe_only'] or config['revision']!=previous.get('revision')
+                or case["source"]=="sweep" and self.bot.store.pending(cid,uid)
                 or self.repo.has(cid,'user_white',uid) or not self.repo.current(cid,case['message_id'],case['version'])
                 or previous.get("independent") and case["source"]!="memory" and not self.bot.access.models(cid)
                 or case['source']=='sweep' and not self.sweeps.available(cid,config)
@@ -938,6 +998,7 @@ class Controller:
                 self.repo.update_case(case_id,stage='none' if delete_only else 'mute_wait',status='deleted',
                                       strike=ordinal,until_at=int(time.time())+minutes*60 if minutes else 0,
                                       attempts=0,next_at=0)
+                self.trace.mark({"cid":cid,"mid":case["message_id"]},"deleted")
                 if case["source"]=="sweep":
                     self.sweeps.backfill_ad(case,config)
                 self.bot.mark_removed(cid, [case['message_id']], by_ai=True)
@@ -1063,9 +1124,10 @@ class Controller:
         elif op=='configure':
             changes=data.get('changes',{})
             if not isinstance(changes,dict) or type(data.get('revision')) is not int: raise ValueError('revision_required')
-            if not self.bot.access.models(cid) and (set(changes) & {*REPEAT_SETTINGS,'decision_mode','ad_mode','review_score','risk_enabled','second_review','profile','daily_tokens','watch','digest_hour','rich_replies',*dialogue.SETTINGS} or changes.get('semantic_enabled') is True):
+            if not self.bot.access.models(cid) and (set(changes) & {*deep.SETTINGS,*REPEAT_SETTINGS,'decision_mode','ad_mode','review_score','risk_enabled','second_review','profile','daily_tokens','watch','digest_hour','rich_replies',*dialogue.SETTINGS} or changes.get('semantic_enabled') is True):
                 raise ValueError('model_access_denied')
-            if changes.get('profile') and changes['profile'] not in self.config.profiles: raise ValueError('unknown_model_profile')
+            if "profile" in changes and (not isinstance(changes["profile"],str) or changes["profile"] not in self.config.profiles):
+                raise ValueError('unknown_model_profile')
             current=self.repo.config(cid)
             if any(changes.get(k) for k in FEATURES):
                 if not self.bot.access.models(cid): raise ValueError('model_access_denied')
@@ -1077,8 +1139,10 @@ class Controller:
                 if not (old and old.route and new and new.route):
                     changes={**{k:False for k in FEATURES},**changes}
             if changes.get('images_enabled') is True and not all(images.capabilities().values()): raise ValueError('image_tools_unavailable')
-            if changes.get('profile',current['profile'])!=current['profile']:
-                changes={**changes,"sweep_minutes":0,"sweep_cleanup":False}
+            changes=self.expand(cid,current,changes)
+            if changes.get('profile',current['profile'])!=current['profile'] and not (
+                    changes.get("batch_auto") and current["profile"]=="default" and not current["sweep_minutes"]):
+                changes={**changes,"sweep_minutes":0,"sweep_cleanup":False,"batch_auto":False}
             effective = {**current, **changes}
             if set(changes) & (HISTORY_SETTINGS | {"sweep_count", "sweep_capacity"}) and not self.bot.access.models(cid):
                 raise ValueError("model_access_denied")
@@ -1107,6 +1171,7 @@ class Controller:
                 raise ValueError('missing_permissions')
             result=self.repo.configure(cid,changes,expected=data.get('revision'))
             self.sweeps.reconfigure(cid,current,result)
+            self.recent.forget(cid)
             self.history.forget(cid)
             if result['profile']!=current['profile']:
                 self.assistant.activity.pop(cid,None)
@@ -1169,6 +1234,7 @@ class Controller:
         elif op=='list':
             result={'value':self.repo.list_change(cid,data['kind'],data['value'],actor,data.get('remove',False))}
             if data['kind']=='user_white':
+                self.recent.forget_user(cid,int(data["value"]))
                 self.assistant.clear_dialogues(cid,int(data['value']))
                 if not data.get("remove"):
                     ids=[r[0] for r in self.repo.db.execute(
@@ -1237,6 +1303,16 @@ class Controller:
             self.repo.db.execute("INSERT INTO ai_operations VALUES(?,?,?,?,?,?)",(request_id,cid,actor,signature,json.dumps(response,ensure_ascii=False),int(time.time())))
         return response
 
+    def expand(self,cid,current,changes):
+        profile=self.config.profiles.get(changes.get("profile",current["profile"]))
+        local=ollama.local(profile) and self.bot.access.models(cid) and not self.config.error
+        if changes.get("management_mode",current["management_mode"])=="live" and not local:
+            if changes.get("management_mode")=="live":
+                raise ValueError("local_model_required")
+            if "profile" in changes:
+                changes={**changes,"management_mode":"enhanced"}
+        return deep.defaults(current,changes,local)
+
     def submit_control(self,actor,cid,op,data,request_id):
         future=Future()
         try: self.controls.put_nowait((future,actor,cid,op,data,request_id))
@@ -1246,6 +1322,8 @@ class Controller:
     def shutdown(self):
         self.closed=True
         self.sweeps.groups.clear()
+        self.recent.groups.clear()
+        self.trace.groups.clear()
         self.history.groups.clear()
         if self.server:
             self.server.shutdown(); self.server.server_close()

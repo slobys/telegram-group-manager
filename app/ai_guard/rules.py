@@ -229,8 +229,9 @@ def normalize_domain(value):
 def signals(item, config, black=(), white=()):
     text=aliases().rewrite(join_short_gaps(simplify(item.get('local_text') or item['text'])))
     mode=config.get('ad_mode','enhanced')
-    full=(mode=='full' and bool(item['message'].get('text','').strip())
-          and not text.lstrip().startswith('/') and not item.get('photo_id'))
+    live_caption=config.get("management_mode")=="live" and bool((item["message"].get("caption") or "").strip())
+    full=(mode=='full' and (bool((item['message'].get('text') or '').strip()) or live_caption)
+          and not text.lstrip().startswith('/') and (not item.get('photo_id') or live_caption))
     prose=_LINK.sub(' ',text)
     warning=bool(_WARNING.search(prose))
     question=bool(_QUESTION.search(prose) or re.search(r'[?？]',prose))
@@ -332,7 +333,7 @@ def signals(item, config, black=(), white=()):
     review=bool(ambiguous and suspect)
     if review and not config.get('second_review',True):
         suspect=False
-    full_only=bool(full and not suspect and not local_ad and not item.get('photo_id'))
+    full_only=bool(full and not suspect and not local_ad and (not item.get('photo_id') or live_caption))
     suspect=bool(suspect or full_only)
     return {'normal':not suspect and not local_ad and not item.get('photo_id'),
             'signals':labels,'suspect':suspect,'local_ad':local_ad,'protected':protected,

@@ -3,7 +3,7 @@ import re
 import time
 from collections import OrderedDict, deque
 
-from . import independent, ollama, rules, sweeps, unified
+from . import deep, independent, ollama, rules, sweeps, unified
 
 HOURS = (1, 3, 6, 12, 24)
 INTERVALS = (0, 1, 2, 3, 6, 12, 24)
@@ -77,7 +77,7 @@ class History(sweeps.Sweeps):
         if not (row["nickname_hint"] or independent.safe(text) or independent.borderline(text)):
             return
         cid = row["cid"]
-        family = row.get("family")
+        family = None if message.get("reply_to_message") else row.get("family")
         db = self.repo.db
         with self.repo.transaction():
             inserted = db.execute(
@@ -210,7 +210,8 @@ class History(sweeps.Sweeps):
                        stamp=stamp)
             if conf["sweep_behavior"] and entry["family"]:
                 row["family"] = (row["uid"],row["thread"],entry["family"])
-                refs[mid] = row.copy()
+                refs[mid] = dict(row,cross_safe=deep.safe_candidate(entry["text"])
+                                 and not rules._TECH.search(entry["text"]))
             # A completed batch still provides local evidence after restart.
             # The cooldown and deadline exclude only the text from inference.
             if entry["checked"] > cutoff or interval and entry["live_checked"] > now-COOLDOWN:

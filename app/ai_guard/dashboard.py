@@ -5,8 +5,8 @@ import sqlite3
 from datetime import datetime
 
 from .dialogue import DEFAULT_MODE, MODES
-from .store import DEFAULTS, MODERATION_MODES
-from . import independent, unified
+from .store import DEFAULTS, MODERATION_MODES, stored_settings
+from . import deep, independent, unified
 
 
 def render(db,cid,tz):
@@ -17,7 +17,7 @@ def render(db,cid,tz):
     body+='<p>只读概览。修改配置、复核或解禁，请在 Telegram 私聊的 AI 智能群管页面操作。</p>'
     try:
         row=db.execute('SELECT config FROM ai_settings WHERE chat_id=?',(cid,)).fetchone()
-        config={**DEFAULTS,**(json.loads(row[0]) if row else {})}
+        config={**DEFAULTS,**(stored_settings(row[0]) if row else {})}
         config=unified.screening(config)
         mode = "仅检测" if config["observe_only"] or json.loads(chat[1]).get("observe_only") else (
             "仅删除" if unified.active(config) and not config["unified_ladder"] else "自动处罚")
@@ -38,7 +38,10 @@ def render(db,cid,tz):
         body+='<div class="grid">'
         for label,value in (('今日AI请求',usage[0]),('记账Token',usage[1]),('含估算请求',usage[2]),
                             ('统一智能防护',unified.PRESETS[config['unified_mode']][0] if unified.active(config) else '未接管'),
-                            ('广告审核模式',unified.PRESETS[config['unified_mode']][0] if unified.active(config) else MODERATION_MODES[config['ad_mode']][0]),
+                            ('AI 管理模式', deep.MODES[config['management_mode']][0]),
+                            ('上下文上限 / 跨账号门槛', f"{config['context_limit']} 条 / {config['cross_authors']} 人"),
+                            ('今日批量送审 / 复用', f"{stats.get('deep_posts',0)} / {stats.get('sweep_reused',0)}"),
+                            ('广告审核模式',MODERATION_MODES[config['ad_mode']][0]),
                             ('AI 独立判定',independent.MODES[config["decision_mode"]][0]),
                             ('独立删除',stats.get("guard_independent_deleted",0)),
                             ('AI 累计禁言',repeat),

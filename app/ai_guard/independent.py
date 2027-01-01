@@ -86,7 +86,7 @@ def decision(conf, case):
         return "review"
     direct, check = cutoffs(conf)
     # Reversing a previous pass requires a blind second opinion.
-    if case["category"] == "other" and case["confidence"] >= check:
+    if (case["category"] == "other" or case["reason"]=="context_review") and case["confidence"] >= check:
         return "checking"
     if case["category"] not in _CATEGORIES:
         return "review"

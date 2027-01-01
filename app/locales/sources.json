@@ -4001,7 +4001,7 @@
     "app/ocr.py:30"
   ],
   "AI 广告识别": [
-    "app/ai_guard/engine.py:22"
+    "app/ai_guard/engine.py:23"
   ],
   "刷单返佣与任务骗局": [
     "app/wordlists/curated.json:task_scam:name"
