@@ -15,7 +15,7 @@ from .assistant import FEATURES, FAILURES
 from .dialogue import MODES, PRESETS, SETTINGS
 from .ollama import local as local_model, SECRET
 from .config import ROUTES
-from .store import MODERATION_MODES, REPEAT_SETTINGS, REPEAT_CHOICES
+from .store import MODERATION_MODES, REPEAT_SETTINGS, REPEAT_CHOICES, REPEAT_STEPS, validate_repeat_steps
 from . import independent, rules, sweeps, unified
 
 REVIEW_OPTIONS = {
@@ -198,7 +198,15 @@ class GuardUI:
             lines.append(tr(f"今日累计禁言 {total} 次",f"Repeat mutes today · {total}"))
             kb.append([b(tr("关闭累计禁言","Disable repeat mute") if conf["ai_repeat_mute"] else
                          tr("开启累计禁言","Enable repeat mute"),route("repeat","toggle"))])
+            ladder=conf["ai_repeat_ladder"]
+            kb.append([b(("✅ " if not ladder else "")+tr("固定时长","Fixed duration"),route("repeat","fixed")),
+                       b(("✅ " if ladder else "")+tr("阶梯处罚","Escalating mutes"),route("repeat","ladder"))])
+            if ladder:
+                lines.append(tr("每轮重新达到条数才升级。仅成功禁言计一轮，第三轮起沿用最后一档。手动解禁保留轮次，误判纠正撤销该轮。",
+                                "Each round needs a fresh set of ads. Only successful mutes count. The last tier repeats. Unmuting keeps a round, correcting it removes it."))
             for key,options in REPEAT_CHOICES.items():
+                if ladder and key=="ai_repeat_minutes":
+                    continue
                 def label(n):
                     if key=="ai_repeat_count": return tr(f"{n} 次",f"{n} posts")
                     if key=="ai_repeat_hours": return tr(f"{n} 小时内",f"In {n}h")
@@ -207,6 +215,9 @@ class GuardUI:
                 buttons=[b(("✅ " if conf[key]==n else "")+label(n),route("repeat",key+"="+str(n))) for n in options]
                 width=2 if len(options)==4 else 3
                 kb.extend(buttons[i:i+width] for i in range(0,len(buttons),width))
+            if ladder:
+                kb.append([b(tr("⏱ 修改三档时长","⏱ Edit three tiers"),route("edit","repeat_steps")),
+                           b(tr("恢复默认阶梯","Default tiers"),route("repeat","defaults"))])
             kb += [[b(tr("📋 违规处理记录","📋 Cases"),route("view","cases"))],[decision_button]]
         elif tab=="sweep":
             minutes=conf["sweep_minutes"]
@@ -557,11 +568,19 @@ class GuardUI:
                     elif case["status"] in ("needs_review","unmute_needs_review"):
                         state=tr("已删除，禁言需核查","Deleted, check mute status")
                     elif previous.get("repeat_muted"):
-                        state=tr("已禁言","Muted") if case["until_at"]>int(time.time()) else tr("禁言已到期","Mute expired")
+                        state=(tr("永久禁言","Muted indefinitely") if not case["until_at"] else
+                               tr("已禁言","Muted") if case["until_at"]>int(time.time()) else tr("禁言已到期","Mute expired"))
+                    level=previous.get("repeat_level")
+                    if level:
+                        state+=tr(f" · 第 {level} 档",f" · Tier {level}")
+                        if previous.get("repeat_muted") and not case["ai_repeat_level"]:
+                            state+=tr(" · 本轮已撤销"," · Round revoked")
+                        elif previous["repeat_minutes"]:
+                            state+=" · "+self.repeat_duration(uid,previous["repeat_minutes"])
                     lines.append(f"#{case['id']} · "+repeat_label+" · "+state+f" · {case['confidence']:.0%}\n"
                                  +tr("依据 ","Based on ")+ids+f"\nID {case['user_id']} · msg {case['message_id']}\n{case['text'][:90]}")
                     controls=[]
-                    if previous.get("bot_owned") and case["until_at"]>int(time.time()):
+                    if previous.get("bot_owned") and (not case["until_at"] or case["until_at"]>int(time.time())):
                         controls.append(b(tr("🔓 解除禁言","🔓 Unmute")+f" #{case['id']}",route("undo",case["id"])))
                     if case["status"]!="corrected":
                         controls.append(b(tr("误判正常","Mark normal")+f" #{case['id']}",route("normal",case["id"])))
@@ -570,7 +589,11 @@ class GuardUI:
                     continue
                 if case["ai_counted_at"]:
                     count=len(ai.repo.repeat_evidence(cid,case["user_id"],conf))
-                    lines.append(f"#{case['id']} · "+tr("当前累计 ","Current count ")+f"{count}/{conf['ai_repeat_count']}")
+                    progress=tr("当前累计 ","Current count ")+f"{count}/{conf['ai_repeat_count']}"
+                    if conf["ai_repeat_ladder"] and count:
+                        tier,minutes=ai.repo.repeat_penalty(cid,case["user_id"],conf)
+                        progress+=tr(f" · 达标后第 {tier} 档 ",f" · Next tier {tier} ")+self.repeat_duration(uid,minutes)
+                    lines.append(f"#{case['id']} · "+progress)
                 if case["reason"]==rules.NICKNAME_CASE:
                     state={"observed":tr("未执行","No action"),"pending":tr("已排队","Queued"),
                            "deleted":tr("已删除","Deleted"),"corrected":tr("已纠正","Corrected"),
@@ -682,11 +705,21 @@ class GuardUI:
         kb.append([self.bot._button(self.text(uid,'⬅️ 返回设置','⬅️ Settings'),f'g:{cid}')])
         return self.bot._edit_or_send(uid,mid,text,kb)
 
+    def repeat_duration(self,uid,minutes):
+        if not minutes:
+            return self.text(uid,"永久禁言","Indefinite mute")
+        if minutes>1440 and not minutes%1440:
+            return self.text(uid,f"{minutes//1440} 天",f"{minutes//1440}d")
+        if not minutes%60:
+            return self.text(uid,f"{minutes//60} 小时",f"{minutes//60}h")
+        return self.text(uid,f"{minutes} 分钟",f"{minutes} min")
+
     def repeat_summary(self,uid,conf):
-        hours,count,minutes=(conf[k] for k in ("ai_repeat_hours","ai_repeat_count","ai_repeat_minutes"))
-        duration="7 天" if minutes==10080 else f"{minutes//60} 小时" if minutes%60==0 else f"{minutes} 分钟"
-        return self.text(uid,f"{hours} 小时内累计 {count} 条 → 禁言 {duration}",
-                            f"{count} posts in {hours}h → mute for {minutes} min")
+        hours,count=conf["ai_repeat_hours"],conf["ai_repeat_count"]
+        if conf["ai_repeat_ladder"]:
+            levels=" → ".join(self.repeat_duration(uid,n) for n in conf["ai_repeat_steps"])
+            return self.text(uid,f"每轮 {hours} 小时内累计 {count} 条\n阶梯处罚 · ",f"Each round · {count} posts in {hours}h\nEscalating mutes · ")+levels
+        return self.text(uid,f"{hours} 小时内累计 {count} 条 → 禁言 ",f"{count} posts in {hours}h → mute for ")+self.repeat_duration(uid,conf["ai_repeat_minutes"])
 
     def preview(self,uid,cid,op,data,mid):
         nonce=secrets.token_hex(8)
@@ -706,8 +739,12 @@ class GuardUI:
                     target={**self.bot.ai.repo.config(cid),**data["changes"]}
                     lines.append(tr("AI 累计禁言 · 开启","Repeat mute · On") if target["ai_repeat_mute"] else tr("AI 累计禁言 · 关闭","Repeat mute · Off"))
                     lines.append(self.repeat_summary(uid,target))
-                    lines.append(tr("本群重新累计，已生效的禁言不变。仅统计新消息的 AI 独立自动删帖，不追罚历史记录。",
-                                    "Starts a new count in this group. Existing mutes stay. Counts only new AI-only automatic deletions."))
+                    if target["ai_repeat_ladder"] and (target["ai_repeat_mute"] or key!="ai_repeat_mute"):
+                        lines.append(tr("固定时长的禁言不升档。已成功执行的阶梯轮次会保留。","Fixed mutes are excluded. Previous successful ladder rounds are kept."))
+                        if not target["ai_repeat_steps"][-1]:
+                            lines.append(tr("⚠️ 第三轮及以后永久禁言，需管理员手动解除。","⚠️ From round three, a moderator must lift the indefinite mute."))
+                    lines.append(tr("本群广告条数重新累计，阶梯轮次和已生效的禁言不变。仅统计新消息的 AI 独立自动删帖。",
+                                    "Starts a fresh post count. Existing tiers and mutes stay. Counts only new AI-only automatic deletions."))
                     continue
                 if key=="decision_mode":
                     lines.append(tr("AI 独立判定 · ","AI decisions · ")+tr(*independent.MODES[value]))
@@ -829,6 +866,8 @@ class GuardUI:
             effect=(tr('确认广告并加入记忆；本次不追罚。','Confirm ad and remember it; no retroactive punishment.') if data.get('label')=='ad' else
                     tr('纠正为正常，停用相关记忆并尝试撤回本模块禁言。','Mark normal, disable related memory and try reversing this module’s mute.') if op=='feedback' else
                     tr('仅恢复仍由本模块拥有的禁言，保留其他管理员后续改动。','Reverse only a mute still owned by this module; preserve later administrator changes.'))
+            if case["ai_repeat_level"] and op=="unmute":
+                effect+=tr(" 手动解禁会保留这轮处罚。若为误判，请改选「误判正常」。"," Manual lifts keep this round. For a false positive, choose Mark normal.")
             description=effect+f"\n#{case['id']} · {tr('成员','Member')} {case['user_id']}\n{case['text'][:300]}"
         elif op=='list':
             description=(tr('移除名单条目','Remove list entry') if data.get('remove') else tr('添加名单条目','Add list entry'))+': '+data['kind']+' / '+str(data['value'])
@@ -887,8 +926,14 @@ class GuardUI:
                 if action=="repeat":
                     if arg=="toggle":
                         key,value="ai_repeat_mute",not conf["ai_repeat_mute"]
+                    elif arg in ("fixed","ladder"):
+                        key,value="ai_repeat_ladder",arg=="ladder"
+                    elif arg=="defaults" and conf["ai_repeat_ladder"]:
+                        key,value="ai_repeat_steps",list(REPEAT_STEPS)
                     else:
                         key,_,number=arg.partition("=")
+                        if key=="ai_repeat_minutes" and conf["ai_repeat_ladder"]:
+                            raise ValueError("stale_settings")
                         if key not in REPEAT_CHOICES or number not in {str(n) for n in REPEAT_CHOICES[key]}:
                             raise ValueError("invalid_policy")
                         value=int(number)
@@ -1002,9 +1047,14 @@ class GuardUI:
                 if arg not in ('home','decision','repeat','sweep','findings','unified','adpolicy','config','usage','cases','memory','lists','assistant','routes','rules','dialogue','dialogue_help'): raise ValueError('invalid_page')
                 self.bot.answer(qid); return self.show(uid,cid,arg,mid)
             if action=='edit':
+                if arg=="repeat_steps":
+                    if not self.bot.access.models(cid): raise ValueError("model_access_denied")
+                    if not conf["ai_repeat_ladder"]: raise ValueError("stale_settings")
                 hints={'rules':('发送新群规。每行一条，最多30条，每条400字以内，合计最多1500字。','Send one rule per line. Up to 30 lines, 400 characters each, 1500 total.'),
                        'watch':('发送额外审核触发词，每行一个，最多30个，每个40字。发送 - 清空。','Extra risk keywords, one per line, 30 maximum, 40 characters each. Send - to clear.'),
                        'digest_hour':('发送日报整点 0 到 23。时区 ','Send a daily hour 0 to 23. Time zone '),
+                       'repeat_steps':('依次输入三档分钟数，用逗号分隔。默认 1440,10080,0，第三档 0 表示永久。要改为 30 天可填 1440,10080,43200。有限时长须递增，范围 30 至 525600 分钟。',
+                                       'Enter three increasing durations in minutes (30–525600). Example 1440,10080,0. Only the final 0 means indefinite. Use 43200 for 30 days.'),
                        'policy':('输入禁言分钟阶梯，英文逗号分隔，例如1440,10080,0。0表示永久。','Enter comma-separated mute minutes, e.g. 1440,10080,0. Zero means permanent.'),
                        'threshold':('输入自动处罚阈值0.80–1.00。','Enter automatic action threshold 0.80–1.00.'),
                        'budget':('输入每日Token上限，0为不调用AI。','Enter daily token cap; 0 disables AI calls.'),
@@ -1070,6 +1120,7 @@ class GuardUI:
                   'stale_settings':('设置已变化，请重新预览。','Settings changed; preview again.'),
                   'missing_permissions':('需要超级群，以及机器人删除消息和限制成员权限。','Requires a supergroup and bot delete/restrict permissions.'),
                   'restriction_changed_or_not_owned':('禁言已变化或由其他管理员设置，未覆盖。','Restriction changed or belongs to another administrator; no override.'),
+                  'invalid_repeat_steps':('请填写三档递增的分钟数，范围 30 至 525600，仅最后一档可填 0 表示永久。','Enter three increasing durations (30–525600 minutes). Only the last tier can be 0 for indefinite.'),
                   'invalid_policy':('数值不在允许范围，请按输入提示重试。','Value outside the allowed range; follow the input prompt.'),
                   'unsafe_local_pattern':('正则超出安全语法，请去掉分组或无限重复。','Pattern outside safe syntax; remove groups or unbounded repetition.')}
         messages['image_tools_unavailable']=('图片工具尚未安装；请按功能说明设置WITH_AI_IMAGES=1并重建镜像。','Image tools are missing; set WITH_AI_IMAGES=1 and rebuild as described in the guide.')
@@ -1116,6 +1167,13 @@ class GuardUI:
                 op='list'; data={'kind':form,'value':text}
             else:
                 if form=='policy': changes={'mute_minutes':[int(x.strip()) for x in text.split(',')]}
+                elif form=='repeat_steps':
+                    parts=text.replace("，",",").split(",")
+                    if len(parts)!=3 or any(not part.strip().isdecimal() or len(part.strip())>6 for part in parts):
+                        raise ValueError("invalid_repeat_steps")
+                    steps=[int(x) for x in parts]
+                    validate_repeat_steps(steps)
+                    changes={"ai_repeat_steps":steps}
                 elif form=='watch': changes={'watch':[] if text=='-' else list(dict.fromkeys(x.strip() for x in text.splitlines() if x.strip()))}
                 elif form=='digest_hour': changes={'digest_hour':int(text)}
                 elif form=='threshold': changes={'threshold':float(text)}

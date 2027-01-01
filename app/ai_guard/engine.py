@@ -804,8 +804,10 @@ class Controller:
         if len(evidence)<config["ai_repeat_count"] or case["id"] not in evidence:
             return
         # Pin exactly the qualifying IDs. Do not reserve an ordinal on the regular ladder.
-        previous.update(repeat_ids=evidence,delete_only=False,member={"status":"member"},queued_at=now)
-        self.repo.update_case(case["id"],stage="mute_wait",until_at=now+config["ai_repeat_minutes"]*60,
+        level,minutes=self.repo.repeat_penalty(cid,uid,config)
+        previous.update(repeat_ids=evidence,delete_only=False,member={"status":"member"},queued_at=now,
+                        repeat_level=level,repeat_minutes=minutes)
+        self.repo.update_case(case["id"],stage="mute_wait",until_at=now+minutes*60 if minutes else 0,
                               previous=json.dumps(previous))
 
     def _retry(self,case,stage,exc):
@@ -890,6 +892,18 @@ class Controller:
                 if not person:
                     self.repo.update_case(case_id,stage='none',strike=0,status='admin_or_left'); return
             if stage=='mute_wait':
+                if repeat:
+                    # A prior round can be corrected while a Telegram retry is pending.
+                    # Never escalate a queued restriction, especially into a permanent one.
+                    level,minutes=self.repo.repeat_penalty(cid,uid,config)
+                    if level>previous.get("repeat_level",0):
+                        self.repo.update_case(case_id,stage="none",status="needs_review")
+                        return
+                    expected=previous["queued_at"]+minutes*60 if minutes else 0
+                    if level!=previous.get("repeat_level",0) or case["until_at"]!=expected:
+                        case["until_at"]=expected
+                        previous.update(repeat_level=level,repeat_minutes=minutes)
+                        self.repo.update_case(case_id,until_at=expected,previous=json.dumps(previous))
                 if not repeat and case['attempts'] and self._ladder(cid,uid,config)[0]!=case['strike']:
                     self.repo.update_case(case_id,stage='none',status='needs_review',strike=0); return
                 if case['until_at'] and case['until_at']<=int(time.time())+30:
@@ -907,7 +921,18 @@ class Controller:
                     previous["repeat_muted"]=True
                     self.bot.store.stat(cid,"guard_repeat_mutes")
                 with self.repo.transaction():
-                    self.repo.update_case(case_id,stage='none',status='muted',previous=json.dumps(previous))
+                    # A moderator may have lifted an earlier permanent mute outside the bot.
+                    # Two indefinite restrictions have the same deadline, so retire old
+                    # ownership when a fresh restriction succeeds, regardless of case order.
+                    if person.get("status")=="member":
+                        self.repo.db.execute(
+                            "UPDATE ai_cases SET previous=json_set(previous,'$.bot_owned',json('false')), "
+                            "status=CASE WHEN status='corrected' THEN status ELSE 'unmuted' END "
+                            "WHERE chat_id=? AND user_id=? AND id<>? AND until_at=0 "
+                            "AND json_extract(previous,'$.bot_owned')=1",
+                            (cid,uid,case_id))
+                    self.repo.update_case(case_id,stage='none',status='muted',previous=json.dumps(previous),
+                                          ai_repeat_level=previous.get("repeat_level",0) if repeat else 0)
                     if config["ai_repeat_mute"]:
                         self.repo.reset_repeat(cid,uid,after_mute=True)
                 self.bot.store.stat(cid,'actions')
@@ -920,7 +945,7 @@ class Controller:
         if not case: raise ValueError('case_not_found')
         previous=json.loads(case['previous']); person=self._member(cid,case['user_id'])
         if (not previous.get('bot_owned') or not person or person.get('status')!='restricted'
-                or int(person.get('until_date') or 0)!=case['until_at']
+                or type(person.get('until_date')) is not int or person['until_date']!=case['until_at']
                 or any(person.get(key) is not False for key in RESTRICTED)):
             raise ValueError('restriction_changed_or_not_owned')
         if not self.bot.bot_can(cid,'can_restrict_members'): raise ValueError('missing_permissions')
@@ -1000,7 +1025,8 @@ class Controller:
                 unified.active(effective) and not effective["observe_only"] and
                 (not unified.active(current) or changes.get("unified_ladder") is True))
             restrict = not unified.active(effective) or effective["unified_ladder"]
-            if changes.get("ai_repeat_mute") is True:
+            if changes.get("ai_repeat_mute") is True or (effective["ai_repeat_mute"] and
+                    effective["ai_repeat_ladder"] and set(changes) & {"ai_repeat_ladder","ai_repeat_steps"}):
                 check_action=restrict=True
             if check_action and (not self.bot.bot_can(cid,'can_delete_messages') or
                     restrict and (not self.bot.is_supergroup(cid) or not self.bot.bot_can(cid,'can_restrict_members'))):
@@ -1076,10 +1102,10 @@ class Controller:
                 if not owner_id:
                     # Correcting an earlier contributing post also invalidates the mute.
                     owner=self.repo.db.execute(
-                        "SELECT c.id FROM ai_cases c WHERE c.chat_id=? AND c.user_id=? AND c.until_at>? "
+                        "SELECT c.id FROM ai_cases c WHERE c.chat_id=? AND c.user_id=? AND (c.until_at=0 OR c.until_at>?) "
                         "AND json_extract(c.previous,'$.bot_owned')=1 AND EXISTS "
                         "(SELECT 1 FROM json_each(c.previous,'$.repeat_ids') WHERE value=?) "
-                        "ORDER BY c.until_at DESC LIMIT 1",(cid,result["user_id"],int(time.time()),result["id"])).fetchone()
+                        "ORDER BY c.id DESC LIMIT 1",(cid,result["user_id"],int(time.time()),result["id"])).fetchone()
                     if owner:
                         owner_id=owner[0]
                 if owner_id:
@@ -1094,7 +1120,10 @@ class Controller:
         elif op=='unmute':
             case_id=data.get('case_id')
             if case_id is None:
-                row=self.repo.db.execute("SELECT id FROM ai_cases WHERE chat_id=? AND user_id=? AND status IN ('muted','confirmed','unmute_needs_review') ORDER BY id DESC LIMIT 1",(cid,int(data['user_id']))).fetchone()
+                row=self.repo.db.execute(
+                    "SELECT id FROM ai_cases WHERE chat_id=? AND user_id=? AND json_extract(previous,'$.bot_owned')=1 "
+                    "AND (until_at=0 OR until_at>?) ORDER BY id DESC LIMIT 1",
+                    (cid,int(data["user_id"]),int(time.time()))).fetchone()
                 if not row: raise ValueError('owned_restriction_not_found')
                 case_id=row[0]
             case=self.repo.case(cid,int(case_id))

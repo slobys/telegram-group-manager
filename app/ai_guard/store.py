@@ -20,12 +20,23 @@ REPEAT_CHOICES = {
     "ai_repeat_hours": (1, 6, 12, 24, 48),
     "ai_repeat_minutes": (30, 60, 360, 1440, 10080),
 }
-REPEAT_SETTINGS = frozenset({"ai_repeat_mute", *REPEAT_CHOICES})
+REPEAT_STEPS = (1440, 10080, 0)
+REPEAT_SETTINGS = frozenset({"ai_repeat_mute", "ai_repeat_ladder", "ai_repeat_steps", *REPEAT_CHOICES})
+
+
+def validate_repeat_steps(steps):
+    # Keep permanent explicit, last only. Avoid Telegram's implicit forever dates.
+    if (not isinstance(steps, list) or len(steps) != 3 or any(type(v) is not int for v in steps)
+            or not 30 <= steps[0] < steps[1] <= 525600
+            or steps[2] != 0 and not steps[1] < steps[2] <= 525600):
+        raise ValueError("invalid_repeat_steps")
+
 
 DEFAULTS = {
     "unified_enabled": False, "unified_mode": "enhanced", "unified_review": True,
     "unified_history": True, "unified_ladder": True, "unified_windows": True,
     "decision_mode": "enhanced",
+    "ai_repeat_ladder": False, "ai_repeat_steps": list(REPEAT_STEPS),
     "ai_repeat_mute": False, "ai_repeat_count": 3, "ai_repeat_hours": 24, "ai_repeat_minutes": 1440,
     "ad_mode": "enhanced", "review_score": 60, "risk_enabled": True, "second_review": True,
     "ad_edits": True, "flexible_rotation": True,
@@ -107,6 +118,10 @@ class Repository:
             self.db.execute("ALTER TABLE ai_cases ADD COLUMN ai_counted_at INTEGER NOT NULL DEFAULT 0")
         self.db.execute("CREATE INDEX IF NOT EXISTS ai_repeat_active ON ai_cases(chat_id,user_id,ai_counted_at) "
                         "WHERE ai_counted_at>0")
+        if "ai_repeat_level" not in columns:
+            self.db.execute("ALTER TABLE ai_cases ADD COLUMN ai_repeat_level INTEGER NOT NULL DEFAULT 0")
+        self.db.execute("CREATE INDEX IF NOT EXISTS ai_repeat_levels ON ai_cases(chat_id,user_id) "
+                        "WHERE ai_repeat_level>0")
         if "ai_check" not in columns:
             self.db.execute("ALTER TABLE ai_cases ADD COLUMN ai_check TEXT NOT NULL DEFAULT ''")
         if "check_score" not in columns:
@@ -154,6 +169,7 @@ class Repository:
         restart_count = any(config[k]!=v for k,v in changes.items() if k in REPEAT_SETTINGS | {
             "enabled","observe_only","decision_mode","semantic_enabled","profile","unified_enabled","unified_ladder"})
         config.update(changes)
+        validate_repeat_steps(config["ai_repeat_steps"])
         if not config["sweep_minutes"]:
             config["sweep_cleanup"] = False
         if not isinstance(config["unified_mode"],str) or config["unified_mode"] not in unified.PRESETS:
@@ -209,6 +225,17 @@ class Repository:
     def repeat_since(self, cid, uid):
         return self.db.execute("SELECT COALESCE(MAX(since),0) FROM ai_repeat_since "
                                "WHERE chat_id=? AND user_id IN (0,?)",(cid,uid)).fetchone()[0]
+
+    def repeat_penalty(self, cid, uid, config):
+        """Only confirmed, uncorrected ladder mutes advance a member. Manual lifts stay counted."""
+        if not config["ai_repeat_ladder"]:
+            return 0, config["ai_repeat_minutes"]
+        steps = config["ai_repeat_steps"]
+        validate_repeat_steps(steps)
+        rows = self.db.execute(
+            "SELECT 1 FROM ai_cases WHERE chat_id=? AND user_id=? AND ai_repeat_level>0 LIMIT 2",
+            (cid, uid)).fetchall()
+        return len(rows)+1, steps[len(rows)]
 
     def repeat_evidence(self, cid, uid, config):
         # One row per logical (chat, message). Exclude corrected copies on every retry.
@@ -377,7 +404,7 @@ class Repository:
         return dict(self.db.execute("SELECT * FROM ai_cases WHERE chat_id=? AND message_id=?",(item['cid'],item['mid'])).fetchone())
 
     def update_case(self, case_id, **changes):
-        allowed={'ai_counted_at','ai_check','check_score','status','stage','strike','until_at','previous','attempts','next_at'}
+        allowed={'ai_repeat_level','ai_counted_at','ai_check','check_score','status','stage','strike','until_at','previous','attempts','next_at'}
         if not changes or set(changes)-allowed:
             raise ValueError("invalid_case_update")
         changes['updated_at']=int(time.time())
@@ -432,6 +459,11 @@ class Repository:
                     self.db.execute('UPDATE ai_memory SET active=0 WHERE chat_id=? AND id=?',(cid,case['memory_id']))
                 self.db.execute("INSERT OR REPLACE INTO ai_lists VALUES(?,?,?,?,?)",(cid,'normal_fingerprint',case['fingerprint'],actor,int(time.time())))
                 self.update_case(case_id,status='corrected',ai_counted_at=0)
+                # Correcting ANY supporting post revokes that round once, even after expiry.
+                self.db.execute(
+                    "UPDATE ai_cases SET ai_repeat_level=0 WHERE chat_id=? AND user_id=? AND ai_repeat_level>0 "
+                    "AND EXISTS (SELECT 1 FROM json_each(ai_cases.previous,'$.repeat_ids') WHERE value=?)",
+                    (cid,case['user_id'],case_id))
             self.db.execute("DELETE FROM ai_cache WHERE chat_id=?",(cid,))
         return self.case(cid,case_id)
 

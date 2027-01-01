@@ -24,13 +24,22 @@ def render(db,cid,tz):
         day=datetime.now(tz).date().isoformat()
         usage=db.execute('SELECT COUNT(*),COALESCE(SUM(charged),0),COALESCE(SUM(estimated),0) FROM ai_requests WHERE chat_id=? AND day=?',(cid,day)).fetchone()
         stats=dict(db.execute("SELECT name,count FROM stats WHERE chat_id=? AND day=?",(cid,day)))
+        repeat="关闭"
+        if config["ai_repeat_mute"]:
+            duration=f"{config['ai_repeat_minutes']} 分钟"
+            if config["ai_repeat_ladder"]:
+                duration="阶梯 "+" → ".join("永久禁言" if n==0 else f"{n//1440} 天" if n%1440==0 else f"{n} 分钟"
+                                            for n in config["ai_repeat_steps"])
+            repeat=f"{config['ai_repeat_hours']} 小时 / {config['ai_repeat_count']} 条 / {duration}"
+            if not independent.repeat_active(config) or mode=="仅检测":
+                repeat="暂停 · "+repeat
         body+='<div class="grid">'
         for label,value in (('今日AI请求',usage[0]),('记账Token',usage[1]),('含估算请求',usage[2]),
                             ('统一智能防护',unified.PRESETS[config['unified_mode']][0] if unified.active(config) else '未接管'),
                             ('广告审核模式',unified.PRESETS[config['unified_mode']][0] if unified.active(config) else MODERATION_MODES[config['ad_mode']][0]),
                             ('AI 独立判定',independent.MODES[config["decision_mode"]][0]),
                             ('独立删除',stats.get("guard_independent_deleted",0)),
-                            ('AI 累计禁言',f"{config['ai_repeat_hours']} 小时 / {config['ai_repeat_count']} 条 / {config['ai_repeat_minutes']} 分钟" if config['ai_repeat_mute'] else "关闭"),
+                            ('AI 累计禁言',repeat),
                             ('今日累计禁言',stats.get("guard_repeat_mutes",0)),
                             ('二审请求',stats.get("guard_verify_requests",0)),
                             ('同广告回删成功',stats.get('guard_backfill_ok',0)),('刷屏确认广告',stats.get('guard_window_ads',0)),

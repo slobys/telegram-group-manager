@@ -616,6 +616,209 @@ class Decisions(AIGuardFixture):
         self.confirm()
         self.assertFalse(self.repo.config(CID)["ai_repeat_mute"])
 
+    def test_repeat_ladder_panel_previews_scope_duration_and_reset(self):
+        self.click("view:repeat")
+        page=self.actions("editMessageText")[-1]
+        self.assertIn("✅ 固定时长",str(page["reply_markup"]))
+        self.assertIn("阶梯处罚",str(page["reply_markup"]))
+        self.click("repeat:ladder")
+        self.assertFalse(self.repo.config(CID)["ai_repeat_ladder"])
+        self.assertIn("24 小时 → 7 天 → 永久禁言",self.actions("editMessageText")[-1]["text"])
+        self.confirm()
+        conf=self.repo.config(CID)
+        self.assertTrue(conf["ai_repeat_ladder"])
+        self.assertFalse(conf["ai_repeat_mute"])
+        self.assertFalse(self.repo.config(-1002)["ai_repeat_ladder"])
+        self.click("repeat:toggle")
+        self.confirm()
+        self.assertIn("永久禁言",render(self.store.db,CID,self.store.tz))
+        self.click("edit:repeat_steps")
+        self.bot.handle_update({"message":{"message_id":123,"chat":{"id":1,"type":"private"},
+                                            "from":{"id":1},"text":"60，1440，10080"}})
+        d=self.bot.ai_ui.drafts[1]
+        self.assertEqual(self.repo.config(CID)["ai_repeat_steps"],[1440,10080,0])
+        self.bot.handle_update({"callback_query":{"id":"q","data":"ag:-1001:confirm:"+d["nonce"],"from":{"id":1},
+                                  "message":{"message_id":d["mid"],"chat":{"type":"private","id":1}}}})
+        self.assertEqual(self.repo.config(CID)["ai_repeat_steps"],[60,1440,10080])
+        self.assertNotIn("永久禁言",self.bot.ai_ui.page(1,CID,"repeat")[0])
+        self.click("repeat:defaults")
+        self.confirm()
+        self.assertEqual(self.repo.config(CID)["ai_repeat_steps"],[1440,10080,0])
+        self.store.set_ui_language(1,"en")
+        text,rows=self.bot.ai_ui.page(1,CID,"repeat")
+        self.assertIn("24h → 7d → Indefinite mute",text)
+        self.assertTrue(all(len(b.get("callback_data","").encode())<=64 for row in rows for b in row))
+        self.click("repeat:fixed")
+        self.confirm()
+        self.assertFalse(self.repo.config(CID)["ai_repeat_ladder"])
+        self.assertEqual(self.repo.config(CID)["ai_repeat_minutes"],1440)
+
+    def test_repeat_ladder_rejects_implicit_permanent_or_bad_tiers(self):
+        for steps in ([1,2,0],[1440,0,10080],[30,30,0],[60,30,0],[30,60,59],[30,60,False],
+                      [30,60,525601],[30,60],None,"1440,10080,0"):
+            with self.subTest(steps=steps), self.assertRaisesRegex(ValueError,"invalid_repeat_steps"):
+                self.configure(ai_repeat_steps=steps)
+        with self.assertRaisesRegex(ValueError,"invalid_boolean"):
+            self.configure(ai_repeat_ladder=1)
+        self.changes(ai_repeat_mute=True)
+        self.api.members[999]={"status":"administrator","can_delete_messages":True,"can_restrict_members":False}
+        with self.assertRaisesRegex(ValueError,"missing_permissions"):
+            self.configure(ai_repeat_ladder=True)
+        self.assertFalse(self.repo.config(CID)["ai_repeat_ladder"])
+
+    def test_repeat_ladder_three_distinct_rounds_restart_and_lift_permanent(self):
+        from app.ai_guard.store import Repository
+        self.changes(ai_repeat_mute=True,ai_repeat_ladder=True)
+        start=int(time.time())
+        for i,(day,minutes) in enumerate(((0,1440),(2,10080),(10,0))):
+            now=start+day*86400
+            with patch("time.time",return_value=now):
+                self.api.members[2]={"status":"member"}
+                for j in range(3):
+                    m=self.group(NEW+str(i),mid=1+i*3+j,date=now)
+                    self.bot.handle_update({"message":m})
+                    self.flush()
+                    self.assertEqual(len(self.actions("restrictChatMember")),i+int(j==2))
+                    if j==1:
+                        self.assertIn(f"达标后第 {i+1} 档",self.bot.ai_ui.page(1,CID,"cases")[0])
+                self.assertEqual(self.actions("restrictChatMember")[-1]["until_date"],now+minutes*60 if minutes else 0)
+                self.repo=self.ai.repo=Repository(self.store)
+                case=self.repo.cases(CID)[0]
+                self.assertEqual(case["ai_repeat_level"],i+1)
+                self.assertEqual(self.ai._ladder(CID,2,self.repo.config(CID))[0],1)
+                self.assertEqual(self.repo.repeat_penalty(CID,3,self.repo.config(CID)),(1,1440))
+                self.assertEqual(self.repo.repeat_penalty(-1002,2,self.repo.config(CID)),(1,1440))
+                self.assertEqual(self.repo.repeat_penalty(CID,2,self.repo.config(CID))[0],min(i+2,3))
+        self.assertEqual(len(self.actions("deleteMessage")),9)
+        text,buttons=self.bot.ai_ui.page(1,CID,"cases")
+        self.assertIn("永久禁言 · 第 3 档",text)
+        self.assertIn("undo:"+str(case["id"]),str(buttons))
+        self.click(f"undo:{case['id']}")
+        self.confirm()
+        self.assertTrue(self.api.members[2]["can_send_messages"])
+        self.assertEqual(self.repo.repeat_penalty(CID,2,self.repo.config(CID)),(3,0))
+
+    def _repeat_round(self,mid,uid=2):
+        self.api.members[uid]={"status":"member"}
+        for number in (mid,mid+1):
+            self.group(OTHER+str(number),mid=number,uid=uid)
+            self.flush()
+        return self.repo.cases(CID)[0]
+
+    def test_repeat_ladder_fixed_mode_history_excluded_and_finite_cap(self):
+        self.changes(ai_repeat_mute=True,ai_repeat_count=2,ai_repeat_minutes=60,ai_repeat_steps=[30,60,360])
+        start=int(time.time())
+        for i,(ladder,minutes) in enumerate(((False,60),(True,30),(False,60),(True,60),(True,360),(True,360))):
+            now=start+i*86400
+            with patch("time.time",return_value=now):
+                self.configure(ai_repeat_ladder=ladder)
+                case=self._repeat_round(i*2+1)
+                self.assertEqual(case["until_at"],now+minutes*60)
+                self.assertEqual(bool(case["ai_repeat_level"]),ladder)
+        self.assertEqual(len(self.actions("restrictChatMember")),6)
+
+    def test_repeat_ladder_correct_any_permanent_contributor_and_retry(self):
+        self.changes(ai_repeat_mute=True,ai_repeat_ladder=True,ai_repeat_count=2)
+        start=int(time.time())
+        for i in range(3):
+            with patch("time.time",return_value=start+i*10*86400):
+                owner=self._repeat_round(i*2+1)
+        self.assertEqual(owner["until_at"],0)
+        with patch("time.time",return_value=start+21*86400):
+            first=self.repo.cases(CID)[1]
+            for _ in range(2):
+                self.ai.control(1,CID,"feedback",{"case_id":first["id"],"label":"normal"})
+            self.assertEqual(len(self.actions("restrictChatMember")),4)
+            self.assertTrue(self.api.members[2]["can_send_messages"])
+            self.assertEqual(self.repo.case(CID,owner["id"])["ai_repeat_level"],0)
+            self.assertIn("本轮已撤销",self.bot.ai_ui.page(1,CID,"cases")[0])
+            self.assertEqual(self.repo.repeat_penalty(CID,2,self.repo.config(CID)),(3,0))
+            # Correcting another old round lowers the next tier once, with no new lift.
+            self.ai.control(1,CID,"feedback",{"case_id":self.repo.cases(CID)[3]["id"],"label":"normal"})
+            self.assertEqual(self.repo.repeat_penalty(CID,2,self.repo.config(CID)),(2,10080))
+            self.assertEqual(len(self.actions("restrictChatMember")),4)
+
+    def test_repeat_ladder_retry_rechecks_prior_round_before_indefinite_mute(self):
+        self.changes(ai_repeat_mute=True,ai_repeat_count=2,ai_repeat_ladder=True)
+        start=int(time.time())
+        for i in range(2):
+            with patch("time.time",return_value=start+i*10*86400):
+                prior=self._repeat_round(i*2+1)
+        now=start+20*86400
+        with patch("time.time",return_value=now):
+            self.api.members[2]={"status":"member"}
+            self.group(NEW,mid=5)
+            self.flush()
+            self.api.failures["restrictChatMember"]=[TelegramAPIError("restrictChatMember","slow",error_code=429,retry_after=4)]
+            self.group(OTHER,mid=6)
+            self.drain()
+            self.ai.tick()
+            pending=self.repo.cases(CID)[0]
+            self.assertEqual((pending["stage"],pending["until_at"],pending["ai_repeat_level"]),("mute_wait",0,0))
+            self.ai.control(1,CID,"feedback",{"case_id":prior["id"],"label":"normal"})
+            self.repo.update_case(pending["id"],next_at=0)
+            self.flush()
+            self.assertEqual(self.actions("restrictChatMember")[-1]["until_date"],now+7*86400)
+            self.assertEqual(self.repo.case(CID,pending["id"])["ai_repeat_level"],2)
+            self.assertEqual(len(self.actions("restrictChatMember")),3)
+
+    def test_repeat_ladder_scheduled_and_manual_sweeps_share_tiers(self):
+        self.scheduled(ai_repeat_mute=True,ai_repeat_count=2,ai_repeat_ladder=True,unified_windows=False)
+        self.store.set(CID,"anti_flood",False)
+        start=int(time.time())
+        for i,days in enumerate((1,7,0)):
+            now=start+864000*i
+            with patch("time.time",return_value=now):
+                self.api.members[2]={"status":"member"}
+                for j in (1,2):
+                    self.group(NEW+str(i),mid=i*2+j)
+                self.hits=[dict(index=0,score=99,kind="sales")]
+                if i==1:
+                    self.sweep.groups[CID]["next"]=self.sweep.next_tick=0
+                else:
+                    self.click("sweep:now")
+                self.flush()
+                self.assertEqual(self.api.members[2]["until_date"],now+86400*days if days else 0)
+                self.assertEqual(len(self.actions("restrictChatMember")),i+1)
+        self.assertEqual(len(self.batches),3)
+        self.assertEqual(len(self.actions("deleteMessage")),6)
+        with patch("time.time",return_value=start+21*86400):
+            text,buttons=self.bot.ai_ui.page(1,CID,"findings")
+            self.assertIn("永久禁言 · 第 3 档",text)
+            self.assertEqual(str(buttons).count("undo:"),1)
+            self.assertEqual(text.count("禁言已到期"),2)
+
+    def test_repeat_ladder_stale_permanent_undo_cannot_lift_another_mute(self):
+        self.changes(ai_repeat_mute=True,ai_repeat_ladder=True,ai_repeat_count=2)
+        start=int(time.time())
+        for i in range(4):
+            with patch("time.time",return_value=start+i*10*86400):
+                owner=self._repeat_round(2*i+1)
+                if i==2:
+                    prior=owner
+        # A moderator lifted the previous permanent mute outside the bot.
+        self.assertEqual(prior["until_at"],0)
+        self.assertEqual(owner["until_at"],0)
+        with self.assertRaisesRegex(ValueError,"restriction_changed_or_not_owned"):
+            self.ai.unmute(CID,prior["id"])
+        self.assertFalse(self.api.members[2]["can_send_messages"])
+        self.assertFalse(json.loads(self.repo.case(CID,prior["id"])["previous"])["bot_owned"])
+        with patch("time.time",return_value=start+31*86400):
+            self.assertEqual(str(self.bot.ai_ui.page(1,CID,"cases")[1]).count("undo:"),1)
+        self.ai.control(1,CID,"unmute",{"user_id":2})
+        self.assertTrue(self.api.members[2]["can_send_messages"])
+
+    def test_repeat_ladder_failed_mute_never_advances(self):
+        self.changes(ai_repeat_mute=True,ai_repeat_count=2,ai_repeat_ladder=True)
+        self.api.failures["restrictChatMember"]=[TelegramAPIError("restrictChatMember","refused",error_code=403)]
+        failed=self._repeat_round(1)
+        self.assertEqual(failed["status"],"needs_review")
+        self.assertEqual(self.repo.repeat_penalty(CID,2,self.repo.config(CID)),(1,1440))
+        self.group(NEW,mid=3)
+        self.flush()
+        self.assertEqual(self.repo.cases(CID)[0]["ai_repeat_level"],1)
+        self.assertEqual(len(self.actions("restrictChatMember")),1)
+
     def test_repeat_three_live_distinct_posts_one_mute_no_ladder_or_extra_inference(self):
         self.changes(ai_repeat_mute=True)
         for i in (1,2):
