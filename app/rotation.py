@@ -74,7 +74,7 @@ def classify_prose(prose, body, contact):
     known = promotion.detect({"text": prose}, has_contact=contact)
     family = {"video_earnings": "job", "piecework": "job", "income_recruitment": "job",
               "gambling_profit": "gambling", "energy_rental": "energy", "invoice_service": "invoice",
-              "phone_sale": "phone"}.get(
+              "phone_sale": "phone", "daily_bait": "job"}.get(
         known
     )
     if family:

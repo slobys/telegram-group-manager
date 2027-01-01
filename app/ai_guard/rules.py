@@ -7,7 +7,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 
 from ..moderation import normalize, compact, extract_domains, obfuscated_domains, _MENTION, _entities, _LINK
-from ..promotion import detect as promotion_detect, implicit_offer, quoted_or_code, _PHONE_MODEL, _DISCOUNT
+from ..promotion import detect as promotion_detect, contact_pitch, implicit_offer, quoted_or_code, _PHONE_MODEL, _DISCOUNT
 from ..variants import aliases, simplify, join_short_gaps
 
 _CTA = re.compile(r"私聊|私信|加我|加群|进群|入群|扫码|联系(?:我|客服)|立即(?:购买|下单)|领取|欢迎订阅|加入.{0,8}群|\b(?:dm me|pm me|buy now|join us|contact me)\b", re.I)
@@ -151,6 +151,12 @@ def prepare(message, limit=800, *, fingerprint_only=False):
         photo=document
     photo_id=photo.get('file_unique_id') or photo.get('file_id') or ''
     body={'text':text,'targets':targets,'image':photo_id,'forward':bool(message.get('forward_origin') or message.get('forward_from'))}
+    # No phone number, vCard, contact ID or display name in the item. Bind
+    # corrections to the specific ad title, never to all textless updates.
+    card=message.get("contact")
+    card_rule=contact_pitch(message) if card else None
+    if card:
+        body["contact"]=[card_rule,normalize(card["first_name"]),normalize(card.get("last_name") or "")] if card_rule else True
     nickname=nickname_hint(message)
     if nickname:
         # Isolate reviews, edited versions, corrections and cache entries by
@@ -193,7 +199,7 @@ def prepare(message, limit=800, *, fingerprint_only=False):
     projected=project_text(text,limit)
     return {'cid':message['chat']['id'],'mid':message['message_id'],'uid':message['from']['id'],
             'version':fingerprint,'fingerprint':fingerprint,'text':projected,'local_text':text,
-            'nickname_hint':nickname,
+            'nickname_hint':nickname,'contact_rule':card_rule,
             'targets':targets,'urls':sorted(set(urls))[:20],'photo_id':photo.get('file_id'),'image_id':photo_id,
             'image_id_hash':hashlib.sha256(photo_id.encode()).hexdigest() if photo_id else '',
             'forwarded':body['forward'],'has_contact':bool(mentions or domains or any(e.get('type') in ('text_link','text_mention') for _,e in _entities(message))),
@@ -248,7 +254,7 @@ def signals(item, config, black=(), white=()):
     if any(p.search(text[:512]) for p in compile_patterns(config['local_patterns'])): labels.append('custom_pattern')
     # Local score is a routing hint, never the model's confidence or punishment authority.
     classic=len(labels)>=2 and any(v in labels for v in ('solicitation','commercial','custom_pattern','blacklisted_domain'))
-    combination=promotion_detect(item['message'], include_review=True)
+    combination=item.get('contact_rule') or promotion_detect(item['message'], include_review=True)
     job_review=combination == "piecework_review"
     known=bool(combination) and not job_review
     if not known and config.get("unified_enabled") and contact:
@@ -267,8 +273,8 @@ def signals(item, config, black=(), white=()):
     if benefit: labels.append('benefit')
     if pitch: labels.append('offer')
     if known: labels.append('combination')
-    if combination == "phone_sale":
-        labels.extend(("phone_sale","commercial"))
+    if combination in ("phone_sale", "daily_bait") or item.get("contact_rule"):
+        labels.extend((combination,"commercial"))
     if combination == "invoice_service":
         labels.extend(("invoice_service", "commercial"))
         # invoice_pitch already rejects wrapped quotations, replies and questions.

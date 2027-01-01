@@ -365,11 +365,11 @@
   ],
   "🧪 测试文字规则": [
     "app/admin_ui.py:344",
-    "app/promotion.py:341"
+    "app/promotion.py:413"
   ],
   "🔍 查看防护记录": [
     "app/admin_ui.py:344",
-    "app/promotion.py:341"
+    "app/promotion.py:413"
   ],
   "➕ 批量添加域名": [
     "app/admin_ui.py:407"
@@ -768,7 +768,7 @@
   "开": [
     "app/admin_ui.py:380",
     "app/commands.py:267",
-    "app/promotion.py:338",
+    "app/promotion.py:410",
     "app/service.py:477",
     "app/service.py:477",
     "app/service.py:477",
@@ -780,7 +780,7 @@
   "关": [
     "app/admin_ui.py:380",
     "app/commands.py:267",
-    "app/promotion.py:338",
+    "app/promotion.py:410",
     "app/service.py:477",
     "app/service.py:477",
     "app/service.py:477",
@@ -1554,7 +1554,10 @@
   ],
   "明确推广": [
     "app/flood_ui.py:175",
-    "app/promotion.py:18"
+    "app/promotion.py:18",
+    "app/promotion.py:19",
+    "app/promotion.py:20",
+    "app/promotion.py:21"
   ],
   "命中广告记忆": [
     "app/flood_ui.py:176"
@@ -2076,7 +2079,8 @@
     "app/promotion.py:16"
   ],
   "高薪招募引流": [
-    "app/promotion.py:17"
+    "app/promotion.py:17",
+    "app/promotion.py:22"
   ],
   "代开发票推广": [
     "app/promotion.py:17"
@@ -2085,8 +2089,8 @@
     "app/promotion.py:11"
   ],
   "🛡️ 智能反垃圾": [
-    "app/promotion.py:338",
-    "app/promotion.py:342",
+    "app/promotion.py:410",
+    "app/promotion.py:414",
     "app/service.py:64",
     "app/service.py:81"
   ],

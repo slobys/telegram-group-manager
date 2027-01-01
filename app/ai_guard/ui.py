@@ -75,6 +75,14 @@ MODE_HELP={
 DOC='https://slobys.github.io/telegram-group-manager/moderation/ai-guard.html'
 
 
+_PITCH_LABELS = {
+    "card_counterfeit": ("名片广告 · 仿钞招揽", "Contact ad · counterfeit cash"),
+    "card_gambling": ("名片广告 · 博彩彩金", "Contact ad · gambling bonus"),
+    "card_promotion": ("名片广告 · 明确推广组合", "Contact ad · explicit promotion"),
+    "daily_bait": ("暗语高薪招揽", "Coded daily pay pitch"),
+}
+
+
 class GuardUI:
     def __init__(self,bot):
         self.bot=bot; self.drafts=OrderedDict(); self.choices=OrderedDict()
@@ -750,6 +758,11 @@ class GuardUI:
                     lines.append(f"#{case['id']} · {reason} · {case['status']} · user {case['user_id']} · msg {case['message_id']}")
                 else:
                     reason=case['reason'][:160]
+                    if case["source"]=="local":
+                        for key, label in _PITCH_LABELS.items():
+                            if reason.endswith(key):
+                                reason=tr(*label)
+                                break
                     if case["source"]=="local" and reason.endswith("invoice_service"):
                         reason=tr("代开发票推广","Invoice service promotion")
                     if case["source"]=="local" and reason.endswith("phone_sale"):
@@ -1251,7 +1264,7 @@ class GuardUI:
                        'threshold':('输入自动处罚阈值0.80–1.00。','Enter automatic action threshold 0.80–1.00.'),
                        'budget':('输入每日Token上限，0为不调用AI。','Enter daily token cap; 0 disables AI calls.'),
                        'patterns':('每行一条安全正则；不支持分组、回溯或无限量词。发送“-”清空。','One safe pattern per line; no groups, backreferences or unbounded repetition. Send - to clear.'),
-                       'test':('发送待分析文字；只分析本地特征，不调用AI、不执行处罚。','Send text to inspect local signals; no AI call or punishment.'),
+                       'test':('发送文字或直接分享一张测试名片。请使用虚构号码。只测本地规则，不调用 AI、不执行处罚。','Send text or share a test contact with a dummy number. Local check only, no AI or penalty.'),
                        'user_white':('发送一个成员数字ID。','Send one numeric member ID.'),
                        'domain_white':('发送一个允许的域名。','Send one allowed domain.'),'domain_black':('发送一个疑似广告域名。','Send one suspicious advertising domain.')}
                 if arg not in hints: raise ValueError('invalid_form')
@@ -1338,11 +1351,21 @@ class GuardUI:
                 self.preview(uid,cid,'set_rules',{'before':draft['before'],'text':text},None)
                 return True
             if form=='test':
+                if message.get("contact"):
+                    code=rules.contact_pitch(message)
+                    label=_PITCH_LABELS.get(code,("未命中名片广告组合","No contact ad match"))
+                    status=self.text(uid,*label)
+                    if not code:
+                        status+="\n"+self.text(uid,"仅检查直接分享的名片，转发和引用受保护。","Only directly shared contacts are checked. Forwards and quotes are protected.")
+                    self.bot.send(uid,status+"\n"+self.text(uid,"本次未调用AI，也未执行处罚。","No AI call or punishment was performed."))
+                    return True
                 result=self.bot.ai.control(uid,cid,'analyze',{'text':text})
                 local=result['data']['local']
                 status=self.text(uid,'明确的广告组合','Clear advertising combination') if local.get('local_ad') else (
                     self.text(uid,'疑似推广，需要进一步判断','Suspicious promotion; further review needed') if local.get('suspect') else self.text(uid,'未命中疑似组合','No suspicious combination'))
                 if local['protected']: status=self.text(uid,'已保护，仅供复核','Protected from automatic action')
+                if "daily_bait" in local["signals"]:
+                    status+=" · "+self.text(uid,*_PITCH_LABELS["daily_bait"])
                 if "invoice_service" in local["signals"]:
                     status+=" · "+self.text(uid,"代开发票推广","Invoice service promotion")
                 if "phone_sale" in local["signals"]:

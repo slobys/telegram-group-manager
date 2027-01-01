@@ -351,7 +351,7 @@ class Sweeps:
             # short posts require a second opinion. Never guess a past nickname.
             if not manual or not conf["sweep_cleanup"] or conf["decision_mode"]=="conservative":
                 return None
-            if conf["local_enabled"] and template in ("piecework","phone_sale"):
+            if conf["local_enabled"] and template in ("piecework","phone_sale","daily_bait"):
                 return "template"
             if (not conf["sweep_behavior"] or not independent.borderline(case["text"])
                     or independent.decision(conf,case)!="checking"):

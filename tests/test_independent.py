@@ -360,7 +360,7 @@ class Decisions(AIGuardFixture):
         self.scheduled()
         self.second=.70  # No agreement on the ambiguous short post.
         for mid,text in enumerate([PHONE_JOB,ROAD_JOB,PHONE_SALE,"18pro只要6k",TEASER,
-                                  ROAD_JOB,PHONE_JOB,PHONE_SALE,PHONE_JOB],1):
+                                  ROAD_JOB,PHONE_JOB,PHONE_SALE,PHONE_JOB,"洗米I天1000O"],1):
             extra={"reply_to_message":{"message_id":200}} if mid==6 else {}
             saved=self.previous_finding(text,mid,score=94 if mid==7 else 95,**extra)
             self.repo.update_case(saved["id"],ai_check="disagree" if mid==8 else "protected")
@@ -370,7 +370,7 @@ class Decisions(AIGuardFixture):
         self.flush()
         self.click("sweep:now")
         self.flush()
-        self.removed(1,2,3)
+        self.removed(1,2,3,10)
         self.assertEqual([v[0] for v in self.verifications],[TEASER])
         self.assertFalse(self.calls or self.batches)
 

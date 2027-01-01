@@ -106,6 +106,70 @@ class UnifiedTests(ai.AIGuardFixture):
         self.assertEqual(self.repo.cases(CID)[0]["status"],"observed")
         self.assertFalse(self.deleted() or self.muted())
 
+    def test_native_contact_redaction_and_repeated_posts(self):
+        from app.ai_guard import rules
+        self.store.set(CID,"promotion_mode","enforce")
+        card={"first_name":"精仿💵","last_name":"包过验钞机（可面交）","phone_number":"+10001234567",
+              "user_id":123456789101,"vcard":"BEGIN:VCARD\\nNOTE:private-sentinel"}
+        versions=[]
+        for mid,title in enumerate(("精仿💵","精仿💵","某某国际客服（注册送38u彩金）","朋友小林"),1):
+            contact={**card,"first_name":title,"last_name":card["last_name"] if mid<=2 else ""}
+            msg={"message_id":mid,"chat":{"id":CID,"type":"supergroup"},"from":{"id":29},"contact":contact}
+            item=rules.prepare(msg)
+            versions.append(item["version"])
+            self.assertEqual(versions[-1],rules.prepare(msg,fingerprint_only=True))
+            for value in contact.values():
+                if value:
+                    self.assertNotIn(str(value),json.dumps(item,ensure_ascii=False))
+            for _ in range(2):
+                self.bot.handle_update({"message":msg})
+                self.drain()
+        self.assertEqual(len(set(versions)),3)
+        self.assertEqual(self.deleted(),[1,2,3])
+        self.assertEqual(self.muted(),[29])
+        self.assertFalse(self.calls)
+        self.assertEqual({c["user_id"] for c in self.repo.cases(CID)},{29})
+        self.assertIn("名片广告 · 仿钞招揽",self.bot.ai_ui.page(1,CID,"cases")[0])
+        self.assertIn("名片广告 · 博彩彩金",self.bot.ai_ui.page(1,CID,"cases")[0])
+        dump="\\n".join(self.repo.db.iterdump())
+        for value in (*card.values(),"private-sentinel","某某国际客服","朋友小林"):
+            self.assertNotIn(str(value),dump)
+
+    def test_contact_controls_preview_and_stale_edits(self):
+        card={"first_name":"某某国际客服（注册送38u彩金）","phone_number":"+10000000000"}
+        for mid,(payload,result) in enumerate((({"contact":card},"名片广告 · 博彩彩金"),
+                                               ({"text":"洗米I天1000O"},"暗语高薪招揽")),1):
+            self.bot.ai_ui.drafts[1]={"cid":CID,"form":"test","expires":time.monotonic()+120}
+            self.bot.handle_update({"message":{"from":{"id":1},"chat":{"type":"private","id":1},
+                                                "message_id":mid,**payload}})
+            reply=self.actions("sendMessage")[-1]["text"]
+            self.assertIn(result,reply)
+            self.assertNotIn(card["phone_number"],reply)
+        self.repo.list_change(CID,"user_white","7",1)
+        self.group("",mid=3,uid=7,contact=card)
+        self.group("",mid=4,uid=1,contact=card)
+        self.group("",mid=5,uid=8,contact=card,forward_origin={"type":"user"})
+        self.group("",mid=6,uid=8,contact=card)
+        self.group("",mid=6,uid=8,edit=True,contact={**card,"first_name":"小李"})
+        self.drain()
+        self.changes(local_enabled=False)
+        self.group("",mid=7,uid=8,contact=card)
+        self.drain()
+        self.changes(local_enabled=True,observe_only=True)
+        self.group("",mid=8,uid=8,contact=card)
+        self.drain()
+        self.assertEqual(self.repo.cases(CID)[0]["status"],"observed")
+        self.assertFalse(self.deleted() or self.muted() or self.calls)
+
+    def test_daily_bait_local_only_and_ladder_off(self):
+        self.changes(unified_ladder=False)
+        for mid,text in enumerate(("洗米I天1000O","洗米丨天10000","洗米|天10000"),1):
+            self.group(text,mid=mid)
+            self.drain()
+        self.assertEqual(self.deleted(),[1,2,3])
+        self.assertFalse(self.muted() or self.calls)
+        self.assertIn("暗语高薪招揽",self.bot.ai_ui.page(1,CID,"cases")[0])
+
     def test_piecework_first_post_and_replay_only_one_local_strike(self):
         self.store.set(CID, "promotion_mode", "enforce")
         for _ in range(2):

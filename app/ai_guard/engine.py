@@ -319,13 +319,25 @@ class Controller:
         item['gate']=gate
         if gate['normal'] and not memory_id:
             return
-        if not gate['protected'] and (memory_id or gate['local_ad'] and
-                (config['local_enabled'] or item.get('promotion_enforced'))):
+        # Native contacts have no text suitable for semantic review. Only a
+        # local hit can proceed, and the case stores a fixed category summary.
+        card=item.get("contact_rule")
+        local=gate["local_ad"] and (config["local_enabled"] or item.get("promotion_enforced"))
+        if card:
+            if gate["protected"] or not local:
+                return
+            summary={"card_counterfeit":"仿钞过机招揽", "card_gambling":"注册或充值赠送彩金"}
+            item={**item,"text":"[名片] "+summary.get(card,"明确推广组合")}
+        if not gate['protected'] and (memory_id or local):
             if memory_id: item={**item,'memory_id':memory_id}
             verdict={'label':'ad','confidence':1.,'category':'commercial','intent':'sell',
                      'reason':'administrator_confirmed_memory' if memory_id else 'multiple_local_promotion_signals'}
             if not memory_id and "paired_offer" in gate["signals"]:
                 verdict.update(category="adult" if item["nickname_hint"]=="裸聊报价" else "sales")
+            if not memory_id and card:
+                verdict.update(category="gambling" if card=="card_gambling" else "commercial",reason=card)
+            if not memory_id and "daily_bait" in gate["signals"]:
+                verdict.update(category="job",intent="redirect",reason="daily_bait")
             if not memory_id and "phone_sale" in gate["signals"]:
                 verdict.update(reason="phone_sale")
             if not memory_id and "invoice_service" in gate["signals"]:

@@ -15,7 +15,11 @@ EFFECT = _ui('全局观察优先。自动清理可计入累计违规禁言，其
 RULES = {"energy_rental": _ui('能量租赁推广'), "gambling_profit": _ui('博彩包赢招揽'),
          "video_earnings": _ui('刷视频赚钱引流'), "piecework": _ui('按件计酬招揽'),
          "income_recruitment": _ui('高薪招募引流'), "invoice_service": _ui('代开发票推广'),
-         "phone_sale": _ui('明确推广') + " · 📱"}
+         "phone_sale": _ui('明确推广') + " · 📱",
+         "card_counterfeit": _ui('明确推广') + " · 👤💵",
+         "card_gambling": _ui('明确推广') + " · 👤🎰",
+         "card_promotion": _ui('明确推广') + " · 👤",
+         "daily_bait": _ui('高薪招募引流') + " · 💰"}
 
 _CHAIN = re.compile(r"(?<![a-z])(?:trx|tron|usdt)(?![a-z])|波场")
 _PRICE = re.compile(r"\d{1,8}(?:\.\d{1,8})?\s*(?:trx|usdt)(?![a-z])")
@@ -161,13 +165,73 @@ _PHONE_SALE = re.compile(
 _EARN_TEASER = re.compile(r"(?:发财|赚钱|挣钱)(?:还得|就得|就要|还是得)靠(?:这个|它|这招|这个方法)")
 
 
+def _standalone(message):
+    return not quoted_or_code(message) and not any(message.get(k) for k in (
+        "forward_origin","forward_from","forward_from_chat","forward_date","via_bot",
+        "is_automatic_forward","sender_chat","media_group_id","reply_markup"))
+
+
+_CARD_CASH = re.compile(r"(?:精仿|高仿|仿真钞|假钞|假币|仿钞).{0,10}(?:包|保|保证|能|可)过(?:银行)?(?:验钞|点钞)机")
+_CARD_BONUS = re.compile(
+    r"(?:注册|开户|首充|首存|充值|入款)(?:会员)?(?:即|就|立|免费|再)?(?:赠送|送|赠|领取|领)"
+    r"(?:[0-9]{1,6}(?:u|usdt|元|块)?)?彩金"
+)
+_CARD_CAUTION = re.compile(
+    r"提醒|警告|冒充|样本|例子|测试|示例|风险|小心|骗|警[方察]|防范|当心|勿加|别加|曝光|举报|不要|危险"
+    r"|禁止|抵制|请勿|骗局|并非|不是|拒绝|不包|别信|勿信|群规|打假|辟谣|拉黑|黑名单|scam|warning"
+)
+
+
+def contact_pitch(message):
+    """Check only the visible title of a directly shared Telegram contact."""
+    card = message.get("contact")
+    if not isinstance(card, dict) or not _standalone(message):
+        return None
+    first, last = card.get("first_name"), card.get("last_name") or ""
+    if (not isinstance(first, str) or not isinstance(last, str)
+            or len(first) + len(last) > 160 or not first.strip() or not isinstance(card.get("phone_number"), str)
+            or not card["phone_number"].strip()):
+        return None
+    title = simplify(first + last)
+    if _QUOTED.search(title) or re.search(r"[\r\n⚠🚫《》]", title):
+        return None
+    folded = compact(title)
+    if _DISCUSSION.search(folded) or _CARD_CAUTION.search(folded):
+        return None
+    if _CARD_CASH.search(folded):
+        return "card_counterfeit"
+    if _CARD_BONUS.search(folded):
+        return "card_gambling"
+    # Reuse only complete, actionable combinations. The phone field never
+    # supplies a missing call to action, and review-only hints stay excluded.
+    if _text_pitch({"text": title}, has_contact=False, include_review=False):
+        return "card_promotion"
+    return None
+
+
+# Confusables only in their expected slots. Never rewrite normal chat or
+# keywords globally, and never turn a decimal, weight or question into a fee.
+_DAILY_BAIT = re.compile(
+    r"(?:洗米|洗码|洗钱)(?:[1一壹il丨]?天|每天|日)(?:赚|入|结|薪|收入)?"
+    r"[1-9][0-9o]{3,5}(?:元|块|u|usdt)?"
+)
+
+
+def daily_bait(message):
+    raw = message.get("text") or message.get("caption") or ""
+    if not 7 <= len(raw) <= 48 or "洗" not in raw or not _standalone(message):
+        return False
+    text = simplify(raw)
+    if _QUOTED.search(text) or re.search(r"[\r\n⚠🚫《》]|[0-9o]\s*[./:]\s*[0-9o]", text):
+        return False
+    return bool(_DAILY_BAIT.fullmatch(compact(text)))
+
+
 def phone_sale(message):
     raw = message.get("text") or message.get("caption") or ""
     if not 5 <= len(raw) <= 80 or not any(k in raw for k in ("折","价","價")):
         return False
-    if quoted_or_code(message) or any(message.get(k) for k in (
-            "forward_origin","forward_from","forward_from_chat","forward_date","via_bot",
-            "is_automatic_forward","sender_chat","media_group_id","reply_markup")):
+    if not _standalone(message):
         return False
     text = simplify(raw)
     return (not _QUOTED.search(text) and not re.search(r"[\r\n⚠🚫《》]", text)
@@ -286,6 +350,14 @@ def detect(message, *, has_contact=False, include_review=False):
     """
     if quoted_or_code(message):
         return None
+    if message.get("contact"):
+        return contact_pitch(message)
+    return _text_pitch(message, has_contact=has_contact, include_review=include_review)
+
+
+def _text_pitch(message, *, has_contact, include_review):
+    if daily_bait(message):
+        return "daily_bait"
     if phone_sale(message):
         return "phone_sale"
     if invoice_pitch(message):

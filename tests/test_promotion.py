@@ -43,6 +43,43 @@ EARLIER_INVOICE = "n代＊开．增值税·专用-发/票¸n"
 
 
 class PromotionRulesTests(unittest.TestCase):
+    def test_native_contact_needs_a_complete_promotion_in_the_display_name(self):
+        card={"first_name":"精仿💵","last_name":"包过验钞机（可面交）","phone_number":"+10000000000"}
+        for title,code in (("精仿💵 包过验钞机（可面交）","card_counterfeit"),
+                           ("高仿钞 保过银行点钞机","card_counterfeit"),
+                           ("某国际客服（注册送38u彩金）","card_gambling"),
+                           ("开·户 即 送８８元 彩 金","card_gambling"),
+                           ("注册赠送彩金","card_gambling"),
+                           ("低价代开增值税专用发票","card_promotion"),
+                           ("洗米I天1000O","card_promotion")):
+            self.assertEqual(detect({"contact":{**card,"first_name":title,"last_name":""}}),code,title)
+        self.assertEqual(detect({"contact":card}),"card_counterfeit")
+        for title in ("张医生","银行客服","验钞机维修","包过验钞机","精仿服饰","注册赠送38元",
+                      "客服（彩金）","注册有礼","注册就送积分","反诈提示注册送彩金",
+                      "警惕精仿包过验钞机","“精仿包过验钞机”","注册送38u彩金？","群规禁止注册送彩金",
+                      "招聘顾问","代开增值税专用发票","随手拍违停一百一张","波场出租能量1TRX"):
+            self.assertIsNone(detect({"contact":{**card,"first_name":title,"last_name":""}}),title)
+        for extra in ({"forward_origin":{"type":"user"}},{"via_bot":{"id":5}},
+                      {"reply_to_message":{"message_id":12}},{"quote":{"text":"疑似诈骗"}}):
+            self.assertIsNone(detect({"contact":card,**extra}))
+        for malformed in (1,{},{"first_name":"注册送38u彩金"},{**card,"first_name":123}):
+            self.assertIsNone(detect({"contact":malformed}))
+        self.assertIsNone(detect({"from":card,"contact":{"first_name":"小李","phone_number":"123",
+                                                        "vcard":"NOTE:注册即送38u彩金"}}))
+
+    def test_coded_pay_requires_the_entire_offer_and_no_context_veto(self):
+        for title in ("洗米I天1000O","洗米丨天10000","洗米|天10000","洗米1天10000",
+                      "洗·米１天１０００Ｏ","洗 米 一 天 1 0 0 0 0","洗码日赚5000元"):
+            self.assertEqual(detect({"text":title}),"daily_bait",title)
+            self.assertEqual(detect({"caption":title}),"daily_bait",title)
+        for title in ("洗米","洗米一天","洗米一天10000次","洗米一天10000克","每天洗米10000",
+                      "洗米一天10.00","洗米1天1000O？","洗米一天100","警惕洗米I天1000O",
+                      "「洗米I天1000O」","一天10000元","手机跑分一天10000","跑分日10000"):
+            self.assertIsNone(detect({"text":title}),title)
+        for extra in ({"forward_origin":{"type":"user"}},{"reply_to_message":{"message_id":1}},
+                      {"entities":[{"type":"code","offset":0,"length":9}]}):
+            self.assertIsNone(detect({"text":"洗米I天1000O",**extra}))
+
     def test_invoice_pitches_require_independent_visible_evidence(self):
         from app import slow_flood, rotation, group_ads, similar_ads
         for text in (*INVOICES, EARLIER_INVOICE, "代.開增值稅-專用發票", "代\u200b开·增值税/普通发票",
@@ -334,6 +371,16 @@ class PromotionWorkflowTests(unittest.TestCase):
 
     def deletes(self):
         return [p["message_id"] for m, p in self.api.calls if m == "deleteMessage"]
+
+    def test_direct_card_and_disguised_daily_offer_follow_spam_switches(self):
+        card={"first_name":"某客服 注册送38u彩金","phone_number":"+10000000000"}
+        for mid,mode in enumerate(("off","observe","enforce"),1):
+            self.store.set(-1001,"promotion_mode",mode)
+            self.group("",mid=mid,contact=card)
+            self.group("洗米丨天10000",mid=mid+10)
+        self.group("",mid=4,contact=card,uid=1)
+        self.group("",mid=5,contact={**card,"first_name":"普通联系人"})
+        self.assertEqual(self.deletes(),[3,13])
 
     def test_invoice_first_post_observe_enforce_and_localized_reason(self):
         self.store.set(-1001, "promotion_mode", "observe")
