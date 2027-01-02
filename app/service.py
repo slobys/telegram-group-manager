@@ -59,10 +59,10 @@ RESTRICTED = {
 UNRESTRICTED = {key: True for key in RESTRICTED}
 # Like the reference Telegram bot: compact two-column module navigation.
 # Display only implemented modules; every button leads to a working page.
+# The legacy overlay is available only inside AI moderation for groups still using it.
 MENU_MODULES = (
     (_ui('🎉 免费抽奖'), "raffle"), (_ui('🔗 链接管理'), "links"),
     (_ui('🛡️ 智能反垃圾'), "spam"), (_ui('🚦 防刷屏'), "flood"),
-    (_ui('🛡 统一智能防护'), "unified"), (_ui('🧠 AI 智能群管'), "aiguard"),
     (_ui('⛔ 违禁词'), "words"), (_ui('🧩 新人验证'), "verify"),
     (_ui('👤 新成员限制'), "members"), (_ui('👋 欢迎消息'), "welcome"),
     (_ui('🤖 机器人防护'), "bots"), (_ui('🔁 禁止转发'), "forward"),
@@ -75,7 +75,7 @@ MENU_MODULES = (
     (_ui('🔍 防护记录'), "audit"), (_ui('👮 成员管理'), "manage"),
     (_ui('🚨 集中入群防护'), "raid"), (_ui('🔐 权限检查'), "permissions"),
     (_ui('🧾 管理日志'), "logs"), (_ui('🔄 切换群组'), "groups"),
-    (_ui('🌐 语言 / Language'), "language"),
+    (_ui('🧠 AI 智能群管'), "aiguard"), (_ui('🌐 语言 / Language'), "language"),
 )
 PAGE_SWITCHES = {
     "spam": ((_ui('🛡️ 智能反垃圾'), "spam_guard_enabled"),

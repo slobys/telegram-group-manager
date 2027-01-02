@@ -164,8 +164,11 @@ class FloodCleanup:
 
     @staticmethod
     def policy(bot, cid):
-        state = (bot.ai.unified.settings(cid), bot.store.word_revision(cid),
-                 bot.store.filters(cid, "domain"), bot.ai.repo.config(cid)["revision"])
+        config = bot.ai.repo.config(cid)
+        settings = bot.ai.unified.settings(cid, config)
+        # Independent AI changes must not invalidate an original filter's pending retry.
+        state = (settings, bot.store.word_revision(cid), bot.store.filters(cid, "domain"),
+                 config["revision"] if settings.get("unified") else None)
         return hashlib.sha256(json.dumps(state, sort_keys=True, ensure_ascii=False).encode()).digest()
 
     def defer(self, bot, cid, mid, uid, reason, details, error, *, source="text",
@@ -194,7 +197,8 @@ class FloodCleanup:
             del self.singles[cid,mid]
             if (now >= deadline or not bot.access.allowed(cid) or policy != self.policy(bot,cid)
                     or ad and bot.ai.repo.has(cid,"normal_fingerprint",ad[0])
-                    or bot.store.already_removed(cid,mid,uid) or bot.ai.repo.has(cid,"user_white",uid)):
+                    or bot.store.already_removed(cid,mid,uid)
+                    or bot.ai.unified.settings(cid).get("unified") and bot.ai.repo.has(cid,"user_white",uid)):
                 continue
             try:
                 person = bot.api.call("getChatMember", chat_id=cid, user_id=uid)

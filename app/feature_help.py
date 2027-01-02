@@ -500,16 +500,16 @@ class FeatureHelp:
         text = template.format(**values)
         if topic == "aiguard":
             text = (_ui("📖 功能说明") + "\n\n" + self.bot.ai_ui.text(uid,
-                "先在「模型设置」选择本地 Ollama，点「一键开启推荐防护」。测试通过后先看预览，确认后只修改本群。初次从仅检测开始。"
+                "用「AI 群管总开关」单独启停本群 AI。原反垃圾、违禁词和防刷屏优先，按各自设置处理。AI 仅检测不暂停原规则。"
                 "\n\n深度管理会分批审核普通文字和媒体说明，脱敏片段最多保留 24 小时。全量审核也会提交普通文字。请提前告知成员。"
-                "\n\n在「违规记录」核对效果，到「处罚设置」选只删除或累计禁言。全局观察优先。原规则、名单和助手在「高级设置」。",
-                "Select local Ollama under Models, then Recommended protection. Check the preview before applying to this group. First use starts in detection only."
+                "\n\n在「违规记录」核对效果，到「处罚设置」选只删除或累计禁言。全局观察优先。AI 推荐参数、名单和助手在「高级设置」。",
+                "The master switch controls this group's AI. Original filters act first with their own settings, even in AI detection only."
                 "\n\nDeep checks ordinary text and captions in batches and keeps masked snippets for up to 24h. Full review also sends ordinary text. Inform members first."
                 "\n\nCheck Cases and choose delete only or repeat mutes under Actions. Global observation takes priority. See Advanced for rules, lists and assistant."))
         if topic == "unified":
             text += "\n\n" + self.bot.ai_ui.text(uid,
-                "将违禁词、链接、广告和刷屏证据合并判断。单个词或网址不会直接处罚。先用智能增强和仅检测查看记录，再到「处罚设置」选择处理方式。确认广告可回删同人同话题的相同广告。关闭后恢复独立规则。",
-                "Combines word, link, ad and flood evidence. A word or URL alone is insufficient. Start with Enhanced and Detect only, check cases, then enable enforcement. Confirmed ads can remove matching copies from the same member and topic. Disable to restore independent rules.")
+                "这里保留旧群的统一防护设置。选择「切换为独立运行」并确认后，原反垃圾、违禁词、防刷屏和处罚恢复，AI 继续审核放行的消息。",
+                "Legacy protection for existing groups. Confirm separation to restore original filters and penalties. AI checks messages that pass.")
         if topic == "groupvideo":
             text = _ui("📖 功能说明") + "\n\n" + video_summary(values) + "\n\n" + text
         if topic in ("rotation", "groupads"):

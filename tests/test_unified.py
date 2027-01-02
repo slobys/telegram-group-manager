@@ -510,18 +510,24 @@ class UnifiedTests(ai.AIGuardFixture):
             return self.actions("editMessageText")[-1]
         self.changes(unified_enabled=False, enabled=False)
         page = click("v:-1001:unified")
+        self.assertIn("独立运行",page["text"])
+        click("ag:-1001:unify:unified_enabled")
+        self.assertNotIn(1,self.bot.ai_ui.drafts)
+        self.assertFalse(self.repo.config(CID)["enabled"])
+        self.assertFalse(self.repo.config(CID)["unified_enabled"])
+        self.changes(unified_enabled=True, enabled=True, observe_only=True)
+        page = click("v:-1001:unified")
         self.assertIn("智能增强",page["text"])
+        self.assertTrue(self.repo.config(CID)["observe_only"])
         self.assertTrue(all(len(b.get("callback_data","").encode())<=64
                             for row in page["reply_markup"]["inline_keyboard"] for b in row))
-        for key in ("unified_enabled", "strict", "relaxed", "balanced", "enhanced", "enforce", "unified_history"):
+        for key in ("strict", "relaxed", "balanced", "enhanced", "enforce", "unified_history"):
             before = self.repo.config(CID)
             click("ag:-1001:unify:"+key)
             self.assertEqual(before, self.repo.config(CID))
             click("ag:-1001:confirm:"+self.bot.ai_ui.drafts[1]["nonce"])
             actual = self.repo.config(CID)
             self.assertTrue(unified.active(actual))
-            if key == "unified_enabled":
-                self.assertTrue(actual["observe_only"])
             if key in unified.PRESETS:
                 self.assertEqual(actual["unified_mode"],key)
         self.assertFalse(actual["observe_only"] or actual["unified_history"])

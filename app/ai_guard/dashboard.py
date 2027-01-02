@@ -39,7 +39,7 @@ def render(db,cid,tz):
                 repeat="暂停 · "+repeat
         body+='<div class="grid">'
         for label,value in (('今日AI请求',usage[0]),('记账Token',usage[1]),('含估算请求',usage[2]),
-                            ('统一智能防护',unified.PRESETS[config['unified_mode']][0] if unified.active(config) else '未接管'),
+                            ('AI 与原规则','旧版统一防护 · '+unified.PRESETS[config['unified_mode']][0] if unified.active(config) else '独立运行'),
                             ('AI 管理模式', deep.MODES[config['management_mode']][0]),
                             ('上下文上限 / 跨账号门槛', f"{config['context_limit']} 条 / {config['cross_authors']} 人"),
                             ('今日批量送审 / 复用', f"{stats.get('deep_posts',0)} / {stats.get('sweep_reused',0)}"),
@@ -64,7 +64,9 @@ def render(db,cid,tz):
                           ('ad_edits','编辑后重新检测'),('flexible_rotation','不定时检测'),
                           ('qa','Ollama 问答'),('questions','主动答疑'),('review','群规复核'),('digest','总结采样'),('daily','自动日报')):
             body+=f'<p>{label}：{"开启" if config.get(key,False) else "关闭"}</p>'
-        if config["history_enabled"]:
+        if config["history_enabled"] and not config["enabled"]:
+            body+='<p>历史消息深度筛查 · AI 已关闭，暂停缓存和筛查</p>'
+        elif config["history_enabled"]:
             interval=config["history_auto_hours"]
             schedule="关闭"
             if interval:

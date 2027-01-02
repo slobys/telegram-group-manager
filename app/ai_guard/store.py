@@ -134,6 +134,7 @@ class Repository:
             "INSERT OR IGNORE INTO ai_history_schedule(chat_id,next_at) "
             "SELECT chat_id, ? + 3600*COALESCE(json_extract(config,'$.history_auto_hours'),?) "
             "FROM ai_settings WHERE json_extract(config,'$.history_enabled')=1 "
+            "AND json_extract(config,'$.enabled')=1 "
             "AND COALESCE(json_extract(config,'$.history_auto_hours'),?)>0",
             (int(time.time()), DEFAULTS["history_auto_hours"], DEFAULTS["history_auto_hours"]))
         for table in ('ai_cases','ai_memory'):
@@ -207,13 +208,13 @@ class Repository:
             if key in changes and (type(changes[key]) is not int or changes[key] not in choices):
                 raise ValueError("invalid_policy")
         reset = any(config[k] != v for k,v in changes.items() if k in unified.KEYS | {"enabled","observe_only","penalty_mode"}) and (
-            config["unified_enabled"] or changes.get("unified_enabled"))
+            unified.active(config) or unified.active({**config, **changes}))
         restart_count = any(config[k]!=v for k,v in changes.items() if k in REPEAT_SETTINGS | {
             "enabled","observe_only","decision_mode","semantic_enabled","profile","unified_enabled","unified_ladder","penalty_mode"})
         route_changed = changes.get("profile", config["profile"]) != config["profile"]
-        old_interval = config["history_auto_hours"] if config["history_enabled"] else 0
+        old_interval = config["history_auto_hours"] if config["enabled"] and config["history_enabled"] else 0
         config.update(changes)
-        if route_changed or not all(config[k] for k in ("enabled","semantic_enabled","sweep_minutes","daily_tokens")):
+        if route_changed or not all(config[k] for k in ("semantic_enabled","sweep_minutes","daily_tokens")):
             config["history_enabled"] = False
         validate_repeat_steps(config["ai_repeat_steps"])
         if not config["sweep_minutes"]:
@@ -251,9 +252,9 @@ class Repository:
             if reset:
                 # Don't reuse observations, queued media or a partially counted wave under a new action policy.
                 self.store.reset_unified_windows(cid)
-            if not config["history_enabled"]:
+            if not config["enabled"] or not config["history_enabled"]:
                 self.db.execute("DELETE FROM ai_history WHERE chat_id=?", (cid,))
-            interval = config["history_auto_hours"] if config["history_enabled"] else 0
+            interval = config["history_auto_hours"] if config["enabled"] and config["history_enabled"] else 0
             if not interval:
                 self.db.execute("DELETE FROM ai_history_schedule WHERE chat_id=?", (cid,))
             elif interval != old_interval:

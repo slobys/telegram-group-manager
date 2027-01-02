@@ -1179,7 +1179,7 @@ class Controller:
                     raise ValueError("model_access_denied")
                 if not independent.repeat_active(effective):
                     raise ValueError("repeat_inactive")
-            if "penalty_mode" in changes and not effective["observe_only"]:
+            if "penalty_mode" in changes and effective["enabled"] and not effective["observe_only"]:
                 check_action=True
             restrict = not unified.delete_only(effective)
             ladder_change = changes.get("ai_repeat_single") is True or set(changes) & {"ai_repeat_ladder","ai_repeat_steps"}
@@ -1331,6 +1331,11 @@ class Controller:
                 raise ValueError("local_model_required")
             if "profile" in changes:
                 changes={**changes,"management_mode":"enhanced"}
+        # A dormant legacy overlay must never come back with the AI master switch.
+        toggled = "enabled" in changes and changes["enabled"] != current["enabled"]
+        if current["unified_enabled"] and (
+                changes.get("unified_enabled") is False or toggled and "unified_enabled" not in changes):
+            changes = {**unified.independent_changes(current), **changes}
         return deep.defaults(current,changes,local)
 
     def submit_control(self,actor,cid,op,data,request_id):

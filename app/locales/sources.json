@@ -1743,7 +1743,7 @@
     "app/flood_ui.py:127",
     "app/flood_ui.py:162",
     "app/flood_ui.py:560",
-    "app/service.py:64",
+    "app/service.py:65",
     "app/service.py:88",
     "app/feature_help.py:528"
   ],
@@ -2091,24 +2091,15 @@
   "🛡️ 智能反垃圾": [
     "app/promotion.py:410",
     "app/promotion.py:414",
-    "app/service.py:64",
+    "app/service.py:65",
     "app/service.py:81"
   ],
   "🎉 免费抽奖": [
-    "app/service.py:63",
+    "app/service.py:64",
     "app/feature_help.py:552"
   ],
   "🔗 链接管理": [
-    "app/service.py:63"
-  ],
-  "🛡 统一智能防护": [
-    "app/service.py:65",
-    "app/service.py:731",
-    "app/feature_help.py:439"
-  ],
-  "🧠 AI 智能群管": [
-    "app/service.py:65",
-    "app/feature_help.py:440"
+    "app/service.py:64"
   ],
   "⛔ 违禁词": [
     "app/service.py:66"
@@ -2180,6 +2171,10 @@
   ],
   "🔄 切换群组": [
     "app/service.py:77"
+  ],
+  "🧠 AI 智能群管": [
+    "app/service.py:78",
+    "app/feature_help.py:440"
   ],
   "🌐 语言 / Language": [
     "app/service.py:78"
@@ -2819,6 +2814,10 @@
   ],
   "{p0}\n\n{p1}\n\n点击下方 ➖ / ➕ 调整，仅对当前群生效。": [
     "app/service.py:538"
+  ],
+  "🛡 统一智能防护": [
+    "app/service.py:731",
+    "app/feature_help.py:439"
   ],
   "⏰ 编辑已过期，请重新进入群管理面板。": [
     "app/service.py:881"

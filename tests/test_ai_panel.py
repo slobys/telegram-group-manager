@@ -3,6 +3,7 @@ import json
 import time
 from unittest.mock import Mock, patch
 
+from app.api import TelegramAPIError
 from app.ai_guard import unified
 from app.ai_guard.config import Profile
 from app.ai_guard.dashboard import render
@@ -68,6 +69,145 @@ class Panel(base.AIGuardFixture):
                                                (CID,)).fetchone()[0], raw)
         self.assertEqual(self.config()["penalty_mode"], "legacy")
 
+    def test_only_one_ai_switch_and_no_automatic_takeover(self):
+        self.changes(enabled=False)
+        self.bot._private_panel(1,CID,42)
+        def routes():
+            return [b.get("callback_data") for row in self.screen()["reply_markup"]["inline_keyboard"] for b in row]
+        self.assertIn("v:-1001:aiguard",routes())
+        self.assertNotIn("v:-1001:unified",routes())
+        self.click("view:home")
+        self.assertNotIn("ag:-1001:quick:recommended",routes())
+        self.assertEqual(routes().count("ag:-1001:toggle:enabled"),1)
+        self.click("view:assistant")
+        self.assertNotIn("ag:-1001:toggle:enabled",routes())
+        self.click("quick:recommended")  # An old button cannot become another master switch.
+        self.click("unify:unified_enabled")
+        self.drain()
+        self.assertNotIn(1,self.ui.drafts)
+        self.assertFalse(self.config()["enabled"])
+        self.click("toggle:enabled")
+        self.assertIn("独立",self.screen()["text"])
+        self.confirm()
+        self.assertTrue(self.config()["enabled"])
+        self.assertFalse(self.config()["unified_enabled"])
+        self.click("view:advanced")
+        self.assertIn("ag:-1001:quick:recommended",routes())
+
+    def test_presets_keep_exact_words_links_and_flood_independent_no_double_action(self):
+        self.store.add_filter(CID,"word","机场","机场")
+        for name,value in (("word_filter_enabled",True),("block_links",True),("spam_guard_enabled",False),
+                           ("anti_flood",True),("repeat_limit",3),("flood_penalty","mute")):
+            self.store.set(CID,name,value)
+        before=self.store.settings(CID)
+        self.group("同样的普通测试消息",mid=1)
+        self.group("同样的普通测试消息",mid=2)
+        self.recommend()
+        self.confirm()
+        self.assertTrue(self.config()["observe_only"])
+        self.assertEqual(self.ai.unified.settings(CID),before)
+        self.group("同样的普通测试消息",mid=3)
+        self.group("机场",mid=4,uid=3)
+        self.group("https://example.org",mid=5,uid=4)
+        self.drain()
+        self.assertCountEqual([p["message_id"] for p in self.actions("deleteMessage")],[3,4,5])
+        self.assertEqual([p["user_id"] for p in self.actions("restrictChatMember")],[2])
+        self.assertFalse(self.repo.cases(CID))
+        self.click("quick:delete")
+        self.confirm()
+        self.group(base.LOCAL+" 机场",mid=6,uid=5)
+        self.group(base.LOCAL,mid=7,uid=6)
+        self.drain()
+        self.assertCountEqual([p["message_id"] for p in self.actions("deleteMessage")],[3,4,5,6,7])
+        self.assertEqual([r["message_id"] for r in self.repo.cases(CID)],[7])
+        self.assertEqual(len(self.actions("restrictChatMember")),1)
+
+    def test_old_takeover_requires_confirmation_and_never_returns_on_restart(self):
+        self.changes(unified_enabled=True,unified_ladder=False,observe_only=False)
+        self.store.set(CID,"anti_flood",False)
+        self.store.set(CID,"word_filter_enabled",True)
+        self.store.add_filter(CID,"word","机场","机场")
+        before=self.config()
+        self.click("view:home")
+        self.assertIn("切换为独立运行",str(self.screen()))
+        self.recommend()  # A stale preset button cannot replace a legacy policy.
+        self.assertNotIn(1,self.ui.drafts)
+        self.assertFalse(self.ai.assistant.execute.called)
+        self.assertEqual(before,self.config())
+        self.click("separate:rules")
+        self.assertIn("恢复",self.screen()["text"])
+        self.click("view:home")
+        self.assertEqual(self.config(),before)
+        self.click("separate:rules")
+        self.confirm()
+        self.assertTrue(self.config()["enabled"])
+        self.assertFalse(self.config()["unified_enabled"])
+        self.assertTrue(unified.delete_only(self.config()))
+        self.assertFalse(self.ai.unified.settings(CID)["anti_flood"])
+        self.group("机场",mid=1)
+        self.group(base.LOCAL,mid=2)
+        self.drain()
+        self.assertEqual(len(self.actions("deleteMessage")),2)
+        self.assertFalse(self.actions("restrictChatMember"))
+        self.assertFalse(base.Repository(self.store).config(CID)["unified_enabled"])
+
+    def test_disabled_then_resumed_does_not_reactivate_saved_takeover(self):
+        self.changes(unified_enabled=True,unified_ladder=False,observe_only=False)
+        self.click("toggle:enabled")
+        self.confirm()
+        self.assertFalse(self.config()["enabled"] or self.config()["unified_enabled"])
+        self.assertTrue(unified.delete_only(self.config()))
+        self.click("toggle:enabled")
+        self.confirm()
+        self.assertFalse(unified.active(self.config()))
+        self.assertTrue(self.config()["enabled"] and unified.delete_only(self.config()))
+
+    def test_master_stops_history_across_restart_and_starts_with_fresh_messages(self):
+        self.changes(history_enabled=True,sweep_minutes=60,sweep_count=40,history_auto_hours=6)
+        self.group("竹叶青新茶上市限量抢购",mid=11)
+        self.assertEqual(self.ai.history.counts(CID,24)[0],1)
+        self.click("toggle:enabled")
+        self.confirm()
+        saved=base.Repository(self.store).config(CID)
+        self.assertFalse(saved["enabled"])
+        self.assertTrue(saved["history_enabled"])
+        self.assertIsNone(self.ai.history.timing(CID))
+        self.assertIn("暂停缓存",render(self.repo.db,CID,self.store.tz))
+        self.group("暂停时的测试消息",mid=12)
+        self.assertEqual(self.ai.history.counts(CID,24)[0],0)
+        self.click("toggle:enabled")
+        self.confirm()
+        self.group("竹叶青新茶上市限量抢购",mid=13)
+        self.assertEqual(self.ai.history.counts(CID,24)[0],1)
+        self.assertIsNotNone(self.ai.history.timing(CID))
+
+    def test_master_preserves_settings_and_does_not_drop_local_retry(self):
+        self.changes(history_enabled=True,sweep_minutes=60,sweep_count=40,history_auto_hours=6)
+        self.store.set(CID,"block_forward",True)
+        before=self.store.settings(CID)
+        self.api.failures["deleteMessage"]=[TelegramAPIError("deleteMessage","limited",retry_after=1,error_code=429)]
+        self.group("被禁止的转发",mid=1,forward_origin={"type":"user"})
+        self.assertIn((CID,1),self.bot.cleanup.singles)
+        self.click("toggle:enabled")
+        self.confirm()
+        self.assertFalse(self.config()["enabled"])
+        self.assertFalse(self.ai.history.available(CID,self.config()))
+        self.assertIsNone(self.ai.history.timing(CID))
+        self.bot.cleanup.retry_single(self.bot,time.monotonic()+5)
+        self.group(base.LOCAL,mid=2)
+        self.group("转发仍拦截",mid=3,forward_origin={"type":"user"})
+        self.drain()
+        self.assertEqual([m["message_id"] for m in self.actions("deleteMessage")],[1,3])
+        self.assertFalse(self.repo.cases(CID))
+        self.click("toggle:enabled")
+        self.assertIn("历史",self.screen()["text"])
+        self.confirm()
+        conf=self.config()
+        self.assertTrue(self.ai.history.available(CID,conf))
+        self.assertEqual((conf["sweep_minutes"],conf["sweep_count"],conf["history_auto_hours"]),(60,40,6))
+        self.assertIsNotNone(self.ai.history.timing(CID))
+        self.assertEqual(before,self.store.settings(CID))
+
     def test_advanced_switches_return_to_the_same_page(self):
         self.click("view:advanced")
         for name in ("images_enabled","local_enabled"):
@@ -80,7 +220,8 @@ class Panel(base.AIGuardFixture):
             self.assertIn("高级设置",self.screen()["text"])
 
     def test_probe_and_confirm_are_scoped_safe_and_idempotent(self):
-        self.changes(enabled=False,observe_only=False,threshold=.99,qa=True,daily_tokens=56000,
+        self.changes(enabled=True,observe_only=True,threshold=.99,qa=True,daily_tokens=56000,
+                     unified_windows=False,unified_history=False,ad_edits=False,flexible_rotation=False,
                      mute_minutes=[120],sweep_capacity=1000)
         before, other = self.config(), self.repo.config(-1002)
         baseline = self.store.settings(CID)
@@ -94,18 +235,20 @@ class Panel(base.AIGuardFixture):
         self.confirm()
         result=self.config()
         self.assertEqual(result["revision"],before["revision"]+1)
-        for key in ("enabled","observe_only","semantic_enabled","local_enabled","unified_enabled",
-                    "unified_windows","unified_history","images_enabled","history_enabled","history_incremental",
+        for key in ("enabled","observe_only","semantic_enabled","local_enabled",
+                    "images_enabled","history_enabled","history_incremental",
                     "history_auto_cleanup","sweep_behavior","sweep_cleanup","qa"):
             self.assertTrue(result[key],key)
         for key,value in dict(management_mode="deep",context_limit=10,cross_authors=3,
                               sweep_count=20,sweep_minutes=5,history_auto_hours=3,history_hours=24,
                               threshold=.99,mute_minutes=[120],daily_tokens=56000,sweep_capacity=1000).items():
             self.assertEqual(result[key],value,key)
+        for key in ("unified_windows","unified_history","ad_edits","flexible_rotation"):
+            self.assertEqual(result[key],before[key],key)
         self.assertIn("5 分钟", self.screen()["text"])
         self.assertEqual(self.repo.config(-1002),other)
-        for key in ("cleanup_epoch","cross_epoch"):
-            baseline[key]+=1  # Activating unified protection retires the pre-change flood windows.
+        self.assertFalse(result["unified_enabled"])
+        self.assertEqual(self.ai.unified.settings(CID),baseline)
         self.assertEqual(self.store.settings(CID),baseline)
         self.click("confirm:"+nonce)
         self.recommend()
@@ -186,7 +329,7 @@ class Panel(base.AIGuardFixture):
             self.confirm()
             self.recommend()
             self.confirm()
-            self.assertTrue(unified.active(self.config()))
+            self.assertFalse(unified.active(self.config()))
             self.assertTrue(unified.delete_only(self.config()))
             self.click("quick:repeat")
             self.confirm()

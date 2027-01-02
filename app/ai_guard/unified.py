@@ -27,6 +27,14 @@ def active(conf):
     return conf["enabled"] and conf["unified_enabled"]
 
 
+def independent_changes(conf):
+    """Leave the legacy overlay without implicitly escalating a delete-only policy."""
+    changes = {"unified_enabled": False}
+    if conf["penalty_mode"] == "legacy" and not conf["unified_ladder"]:
+        changes["penalty_mode"] = "delete"
+    return changes
+
+
 def delete_only(conf):
     """Explicit action presets apply to AI even if the independent filters are in use."""
     return conf["penalty_mode"] == "delete" or (

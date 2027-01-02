@@ -9,7 +9,7 @@ ACTIONS = {
     "observe": ("🔎 仅检测", "🔎 Detect only"),
     "delete": ("🗑 只删除", "🗑 Delete only"),
     "repeat": ("🔇 删除并累计禁言", "🔇 Delete + repeat mute"),
-    "legacy": ("沿用原处罚规则", "Original policy"),
+    "legacy": ("沿用旧版 AI 处罚", "Legacy AI policy"),
 }
 
 
@@ -22,7 +22,7 @@ def penalty(conf, tr):
         if not independent.repeat_active(conf):
             return tr("只删除（累计暂停）", "Delete only (counting paused)")
         return tr(*ACTIONS["repeat"])
-    return tr("原策略 · 确认广告按阶梯禁言", "Original · confirmed ad ladder")
+    return tr("旧版 AI 处罚 · 确认广告按阶梯禁言", "Legacy AI · confirmed ad ladder")
 
 
 def repeat_changes(conf):
@@ -56,6 +56,10 @@ def penalties(bot, cid, conf, action):
 def recommended(ai, cid, conf):
     """Require a selected local model. Never silently reroute a group's messages."""
     bot = ai.bot
+    if not conf["enabled"]:
+        raise ValueError("feature_disabled")
+    if unified.active(conf):
+        raise ValueError("separate_first")
     if not bot.access.models(cid):
         raise ValueError("model_access_denied")
     profile = ai.config.profiles.get(conf["profile"])
@@ -66,21 +70,16 @@ def recommended(ai, cid, conf):
     tools = images.capabilities()
     can_delete = bot.bot_can(cid, "can_delete_messages")
     can_mute = bot.is_supergroup(cid) and bot.bot_can(cid, "can_restrict_members")
-    changes = dict(enabled=True, local_enabled=True, semantic_enabled=True,
-                   unified_enabled=True, unified_mode="enhanced", unified_review=True,
-                   unified_history=True, unified_windows=True, second_review=True,
-                   risk_enabled=True, ad_edits=True, flexible_rotation=True,
+    changes = dict(local_enabled=True, semantic_enabled=True, second_review=True, risk_enabled=True,
                    management_mode="deep", decision_mode="enhanced", context_limit=10, cross_authors=3,
                    sweep_minutes=5, sweep_count=20, sweep_behavior=True,
                    history_enabled=True, history_hours=24, history_incremental=True,
                    history_auto_hours=3, history_auto_cleanup=True)
-    if not conf["enabled"]:
-        changes["observe_only"] = True
     if all(tools.values()):
         changes["images_enabled"] = True
     if can_delete:
         changes["sweep_cleanup"] = True
-    if not changes.get("observe_only", conf["observe_only"]):
+    if not conf["observe_only"]:
         if not can_delete or not can_mute and not unified.delete_only({**conf, **changes}):
             raise ValueError("missing_permissions")
     return dict(changes=changes, revision=conf["revision"], shortcut="recommended",
@@ -138,19 +137,20 @@ def home(ai, cid, conf, models, profile, tr, button, route):
                    f"Today · {removed} AI deletions including {floods} flood posts · {mutes} mutes"))
     if not models:
         info.append(tr("需要模型时，请联系机器人所有者授权。", "Ask the owner for model access."))
-    elif not ollama.local(profile):
-        info.append(tr("推荐防护需要本地 Ollama。请在「模型设置」中选择。", "Select local Ollama in Models before using the preset."))
-    elif not enabled:
-        info.append(tr("初次使用建议先开启推荐防护，观察后再选处罚方式。", "Start with the preset. Review findings before choosing actions."))
-    elif not conf["unified_enabled"]:
-        info.append(tr("原反垃圾和防刷屏仍按各自设置执行。", "Independent spam and flood rules still apply."))
+    if unified.active(conf):
+        info.append(tr("旧版统一防护仍在接管原规则。切换为独立运行或关闭 AI 后，原规则和处罚将恢复。",
+                       "Legacy protection is active. Separating or disabling AI restores original rules and actions."))
+    else:
+        info.append(tr("此开关只控制 AI。智能反垃圾、违禁词、防刷屏按各自设置先处理，放行后再由 AI 审核。",
+                       "This switch only controls AI. Anti-spam, word and flood filters run first with their own settings."))
     kb = [[button(("✅ " if enabled else "⭕ ") + tr("AI 群管总开关", "Master switch"), route("toggle", "enabled"))]]
+    if unified.active(conf):
+        kb.append([button(tr("🔀 切换为独立运行", "🔀 Separate AI and filters"), route("separate", "rules"))])
     def link(tab, cn, en):
         return button(tr(cn, en), route("view", tab))
     actions = link("penalty", "⚖️ 处罚设置", "⚖️ Actions")
     if models:
-        kb.extend([[button(tr("🚀 一键开启推荐防护", "🚀 Recommended protection"), route("quick", "recommended"))],
-                   [link("manage", "🛡 防护模式", "🛡 Protection"), actions],
+        kb.extend([[link("manage", "🛡 防护模式", "🛡 Protection"), actions],
                    [link("models", "🏠 模型设置", "🏠 Models"), link("sweep", "🕒 自动筛查", "🕒 Auto review")]])
     else:
         kb.append([actions])

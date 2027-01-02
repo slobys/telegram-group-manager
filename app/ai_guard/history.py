@@ -286,7 +286,7 @@ class History(sweeps.Sweeps):
             if self.groups.get(cid,{}).get("rows"):
                 continue
             conf = self.repo.config(cid)
-            if not conf["history_auto_hours"] or not conf["history_enabled"]:
+            if not conf["enabled"] or not conf["history_auto_hours"] or not conf["history_enabled"]:
                 self.repo.db.execute("DELETE FROM ai_history_schedule WHERE chat_id=?", (cid,))
                 continue
             if not self.available(cid,conf):
