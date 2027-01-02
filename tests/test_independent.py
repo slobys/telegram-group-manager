@@ -10,6 +10,7 @@ from app.moderation import normalize
 from app.api import TelegramAPIError
 from tests.test_ai_guard import AD, AIGuardFixture
 from tests import test_sweeps as scheduled
+from tests.test_promotion import WHOLESALE
 
 CID = scheduled.CID
 NEW = "花几分钟拍个照，轻松收米，名额有限"
@@ -300,6 +301,91 @@ class Decisions(AIGuardFixture):
         self.assertCountEqual([p["user_id"] for p in self.actions("restrictChatMember")],[10,11])
         self.assertFalse(self.batches)
 
+    def test_wholesale_pitch_works_with_or_without_name_and_legacy_overlay(self):
+        self.changes(profile="home",management_mode="deep",sweep_minutes=5,sweep_cleanup=True,
+                     penalty_mode="delete")
+        for i,legacy in enumerate((False, True)):
+            self.changes(unified_enabled=legacy)
+            for n,name in enumerate(("正-品-水-果-机-一-手【点我竹叶】","普通用户"),1):
+                mid=i*2+n
+                for _ in range(2):
+                    self.availability(mid,10+mid,name,WHOLESALE,
+                                      entities=[{"type":"bold","offset":0,"length":len(WHOLESALE)}])
+                    self.flush()
+        self.removed(1,2,3,4)
+        self.assertFalse(self.calls or self.batches or self.sweep.status(CID)[0])
+        cases=self.repo.cases(CID)
+        self.assertEqual(len(cases),4)
+        self.assertTrue(all(row["source"]=="local" and row["status"]=="deleted" for row in cases))
+        self.assertEqual({row["message_id"]:row["reason"] for row in cases},
+                         {1:"phone_sale",2:"phone_sale",3:"[promotion] phone_sale",4:"[promotion] phone_sale"})
+
+    def test_wholesale_phone_filters_respect_protections_and_independent_actions(self):
+        self.changes(ad_mode="enhanced",penalty_mode="delete",semantic_enabled=False)
+        self.repo.list_change(CID,"user_white","99",1)
+        self.api.members[98]={"status":"administrator"}
+        for mid,uid in enumerate((98,99),1):
+            self.group(WHOLESALE,mid=mid,uid=uid)
+        self.changes(observe_only=True)
+        self.group(WHOLESALE,mid=3,uid=10)
+        self.flush()
+        self.changes(observe_only=False)
+        self.store.set(CID,"observe_only",True)
+        self.group(WHOLESALE,mid=4,uid=11)
+        self.flush()
+        self.store.set(CID,"observe_only",False)
+        self.changes(local_enabled=False)
+        self.group(WHOLESALE,mid=5,uid=12)
+        self.flush()
+        self.changes(local_enabled=True)
+        self.group("刚到群里",mid=6,uid=13)
+        self.group(WHOLESALE,mid=6,uid=13,edit=True,edit_date=int(time.time()))
+        self.flush()
+        self.store.set(CID,"spam_guard_enabled",True)
+        self.store.set(CID,"promotion_mode","enforce")
+        self.group(WHOLESALE,mid=7,uid=14)
+        self.flush()
+        self.removed(6,7)
+        self.assertNotIn(7,[r["message_id"] for r in self.repo.cases(CID)])
+        self.assertFalse(self.calls or self.batches)
+
+    def test_seller_alias_still_needs_an_offer_and_uses_only_fixed_hint(self):
+        self.changes(ad_mode="enhanced",semantic_enabled=False)
+        name="正-品-水-果-机-一-手【点我竹叶】"
+        for mid,text in enumerate(("18pro只要6k","免·税18六·哲","18pro怎么连 WiFi",
+                                   "批发价","六折","请问18pro只要6k吗？"),1):
+            self.availability(mid,10,name,text)
+            self.flush()
+        self.availability(7,11,"水果批发一手货源","18pro只要6k")
+        self.availability(8,12,"反诈提醒"+name,"18pro只要6k")
+        self.availability(9,13,"正品水果机一手用户","18pro只要6k")
+        self.flush()
+        self.removed(1,2)
+        cases=[dict(row) for row in self.repo.cases(CID)]
+        self.assertTrue(all(row["ai_check"]=="local_pair" for row in cases))
+        self.assertNotIn("竹叶",str(cases))
+        self.assertFalse(self.calls or self.batches)
+
+    def test_shop_hint_needs_a_model_and_preserves_discussion(self):
+        self.changes(ad_mode="enhanced",penalty_mode="delete")
+        samples=("全·新水果机，六折批发价，数量有限","苹果手机一手货源，6折起，欢迎咨询","全新水果机六折出厂价")
+        for mid,text in enumerate(samples,1):
+            self.group(text,mid=mid,uid=mid+10)
+            self.flush()
+        for mid,text in enumerate(("水果机六折","《全新水果机六折批发价》","正品手机批发价","我刚买的苹果手机六折批发价",
+                                   "有没有六折批发价的水果机","请问水果机的批发价能到六折吗",
+                                   "警惕水果机六折批发价骗局","水果机批发价，六折是真的吗？",
+                                   "全新水果机六折批发价到底值不值","水果机六折批发价的广告又来了"),10):
+            self.group(text,mid=mid)
+        self.flush()
+        self.assertCountEqual(self.calls,[normalize(text) for text in samples])
+        self.removed(1,2,3)
+        self.assertFalse(any(row["source"]=="local" for row in self.repo.cases(CID)))
+        self.changes(semantic_enabled=False)
+        self.group(samples[0],mid=31)
+        self.flush()
+        self.removed(1,2,3)
+
     def test_local_seller_pairs_no_model_no_strikes_or_name_leak(self):
         self.scheduled(semantic_enabled=False,ai_repeat_mute=True)
         for mid,text in enumerate(["折叠屏只要半.价","免。税.18六。哲","１８pro只要6 k","寻手机店合作"],1):
@@ -360,7 +446,7 @@ class Decisions(AIGuardFixture):
         self.scheduled()
         self.second=.70  # No agreement on the ambiguous short post.
         for mid,text in enumerate([PHONE_JOB,ROAD_JOB,PHONE_SALE,"18pro只要6k",TEASER,
-                                  ROAD_JOB,PHONE_JOB,PHONE_SALE,PHONE_JOB,"洗米I天1000O"],1):
+                                  ROAD_JOB,PHONE_JOB,PHONE_SALE,PHONE_JOB,"洗米I天1000O",WHOLESALE],1):
             extra={"reply_to_message":{"message_id":200}} if mid==6 else {}
             saved=self.previous_finding(text,mid,score=94 if mid==7 else 95,**extra)
             self.repo.update_case(saved["id"],ai_check="disagree" if mid==8 else "protected")
@@ -370,7 +456,7 @@ class Decisions(AIGuardFixture):
         self.flush()
         self.click("sweep:now")
         self.flush()
-        self.removed(1,2,3,10)
+        self.removed(1,2,3,10,11)
         self.assertEqual([v[0] for v in self.verifications],[TEASER])
         self.assertFalse(self.calls or self.batches)
 

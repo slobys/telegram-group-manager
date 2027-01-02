@@ -503,12 +503,14 @@ class Repository:
                 raise ValueError("invalid_feedback")
         elif case["source"]=="sweep":
             from .sweeps import Sweeps
-            if (case["stage"]!="none" and not (case["stage"]=="mute_wait" and label=="normal")
-                    or case["reason"]!="sweep_review" and not (case["reason"] in ("sweep_flood","sweep_copy") and label=="normal")
+            if (case["stage"]!="none" and not (case["stage"] in ("mute_wait","verify_wait") and label=="normal")
+                    or case["reason"]!="sweep_review" and not (case["reason"] in ("sweep_flood","sweep_copy","context_review") and label=="normal")
                     or label=="ad" and not Sweeps.can_memorize(case)):
                 raise ValueError("invalid_feedback")
         with self.transaction():
             self.db.execute("INSERT INTO ai_feedback(chat_id,case_id,actor,label,created_at) VALUES(?,?,?,?,?)",(cid,case_id,actor,label,int(time.time())))
+            if case["stage"]=="verify_wait":
+                self.update_case(case_id,stage="none",next_at=0,previous="{}")
             if case["ai_check"]=="checking":
                 self.update_case(case_id,ai_check="")
             if label=='ad':

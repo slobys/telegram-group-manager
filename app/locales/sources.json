@@ -365,11 +365,11 @@
   ],
   "🧪 测试文字规则": [
     "app/admin_ui.py:344",
-    "app/promotion.py:413"
+    "app/promotion.py:445"
   ],
   "🔍 查看防护记录": [
     "app/admin_ui.py:344",
-    "app/promotion.py:413"
+    "app/promotion.py:445"
   ],
   "➕ 批量添加域名": [
     "app/admin_ui.py:407"
@@ -768,7 +768,7 @@
   "开": [
     "app/admin_ui.py:380",
     "app/commands.py:267",
-    "app/promotion.py:410",
+    "app/promotion.py:442",
     "app/service.py:477",
     "app/service.py:477",
     "app/service.py:477",
@@ -780,7 +780,7 @@
   "关": [
     "app/admin_ui.py:380",
     "app/commands.py:267",
-    "app/promotion.py:410",
+    "app/promotion.py:442",
     "app/service.py:477",
     "app/service.py:477",
     "app/service.py:477",
@@ -1745,7 +1745,7 @@
     "app/flood_ui.py:560",
     "app/service.py:65",
     "app/service.py:88",
-    "app/feature_help.py:528"
+    "app/feature_help.py:530"
   ],
   "至少{p0}个账号": [
     "app/flood_ui.py:253"
@@ -1763,7 +1763,7 @@
     "app/flood_ui.py:372",
     "app/flood_ui.py:583",
     "app/service.py:503",
-    "app/feature_help.py:524"
+    "app/feature_help.py:526"
   ],
   "⬅️ 返回防刷屏": [
     "app/flood_ui.py:553",
@@ -1779,7 +1779,7 @@
     "app/flood_ui.py:460",
     "app/service.py:501",
     "app/service.py:614",
-    "app/feature_help.py:528"
+    "app/feature_help.py:530"
   ],
   "永久": [
     "app/flood_ui.py:650",
@@ -1891,11 +1891,11 @@
   ],
   "📖 群规": [
     "app/member_ui.py:144",
-    "app/feature_help.py:553"
+    "app/feature_help.py:555"
   ],
   "🆔 我的ID": [
     "app/member_ui.py:144",
-    "app/feature_help.py:554"
+    "app/feature_help.py:556"
   ],
   "当前不是群成员或验证未完成。": [
     "app/member_ui.py:39"
@@ -1909,8 +1909,8 @@
   "未知功能说明，请重新打开功能页。": [
     "app/member_ui.py:59",
     "app/service.py:1002",
-    "app/feature_help.py:536",
-    "app/feature_help.py:544"
+    "app/feature_help.py:538",
+    "app/feature_help.py:546"
   ],
   "📖 群规\n": [
     "app/member_ui.py:63"
@@ -2089,14 +2089,14 @@
     "app/promotion.py:11"
   ],
   "🛡️ 智能反垃圾": [
-    "app/promotion.py:410",
-    "app/promotion.py:414",
+    "app/promotion.py:442",
+    "app/promotion.py:446",
     "app/service.py:65",
     "app/service.py:81"
   ],
   "🎉 免费抽奖": [
     "app/service.py:64",
-    "app/feature_help.py:552"
+    "app/feature_help.py:554"
   ],
   "🔗 链接管理": [
     "app/service.py:64"
@@ -2136,11 +2136,11 @@
   ],
   "🪙 积分签到": [
     "app/service.py:71",
-    "app/feature_help.py:550"
+    "app/feature_help.py:552"
   ],
   "🎁 积分商城": [
     "app/service.py:72",
-    "app/feature_help.py:551"
+    "app/feature_help.py:553"
   ],
   "📊 今日统计": [
     "app/service.py:72"
@@ -3748,13 +3748,13 @@
     "app/feature_help.py:502",
     "app/feature_help.py:487",
     "app/feature_help.py:491",
-    "app/feature_help.py:514",
     "app/feature_help.py:516",
     "app/feature_help.py:518",
     "app/feature_help.py:520",
+    "app/feature_help.py:522",
     "app/feature_help.py:435",
     "app/feature_help.py:440",
-    "app/feature_help.py:524"
+    "app/feature_help.py:526"
   ],
   "⬅️ 返回": [
     "app/language_ui.py:22"
@@ -3980,10 +3980,10 @@
     "app/feature_help.py:442"
   ],
   "🌐 在线详细文档": [
-    "app/feature_help.py:530"
+    "app/feature_help.py:532"
   ],
   "⬅️ 返回本功能": [
-    "app/feature_help.py:531"
+    "app/feature_help.py:533"
   ],
   "默认智能增强，仅送审可疑内容。全量审核也会提交普通文字。默认仅检测，自动处罚需要删帖和限制成员权限，管理员豁免。": [
     "app/feature_help.py:441"

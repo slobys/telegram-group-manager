@@ -48,6 +48,16 @@ class Campaigns(unittest.TestCase):
         for i, target in enumerate(targets):
             self.group(2 + i, start + i, COPY + target, **extra)
 
+    def test_wholesale_phone_wave_with_different_separators(self):
+        from tests.test_promotion import WHOLESALE
+        self.coordinated(only=True)
+        for mid,text in enumerate((WHOLESALE,"六折出水果机正品全新批发价","六 折 出 水 果 机，正 品 全 新 批 发 价"),1):
+            self.group(mid+1,mid,text)
+            if mid < 3:
+                self.assertFalse(self.deleted())
+        self.assertCountEqual(self.deleted(),[1,2,3])
+        self.assertCountEqual([p["user_id"] for p in self.calls("restrictChatMember")],[2,3,4])
+
     def test_template_panel_permissions_confirm_and_limits(self):
         self.coordinated(only=True)
         self.rotating()

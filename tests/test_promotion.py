@@ -10,6 +10,7 @@ from app.store import Store
 from tests.test_moderation_hardening import entity
 from tests.test_service import FakeTelegramAPI
 
+WHOLESALE = "六.折..出.水.果.机，正.品.全.新.批.发.价"
 ENERGY = ("⚡ 转 USDT 别再烧 TRX!\n"
           "旺旺租波场能量，65K 能量 1 小时约 1.98 TRX，每笔省约 4.5 TRX。\n"
           "🎁 每天免费 1 次：转 0.01 TRX 领 131K 能量\n"
@@ -134,6 +135,40 @@ class PromotionRulesTests(unittest.TestCase):
                      "拍路边违停车辆一百一张","拍路边违停车辆有人做吗？","折叠屏只要半价？",
                      "我看见有人发五折出苹果折叠屏","发财还得靠这个"):
             self.assertIsNone(detect({"text":text}),text)
+
+    def test_wholesale_phone_pitch_requires_a_complete_sale(self):
+        from app import slow_flood, rotation, group_ads, similar_ads
+        for text in (WHOLESALE, "📱６·折 出 水\u200b果機 全新正品 批發價", "七折出售全新苹果手机，厂家直销",
+                     "原装苹果机半价出，一手货源", "5折卖全新iPhone 18 Pro，批发价", "正品全新水果机六折出售",
+                     "六折出水果机", "全新正品，六折出水果手机", "半价出华为手机，正品全新"):
+            with self.subTest(text=text):
+                message={"text":text}
+                self.assertEqual(detect(message),"phone_sale")
+                self.assertEqual(detect({"caption":text}),"phone_sale")
+                self.assertTrue(slow_flood.promotional(message))
+                self.assertEqual(rotation.classify(message),("phone",2))
+                self.assertEqual(group_ads.classify(message),("phone",2))
+                self.assertTrue(similar_ads.first_signals(message))
+
+    def test_phone_shop_discussion_and_fragments_do_not_trigger_cleanup(self):
+        from app import slow_flood, rotation, group_ads, similar_ads
+        for text in ("水果机", "苹果机", "批发价", "手机六折", "全新正品批发价", "水果机六折靠谱吗？",
+                     "店里新机只要六折", "这个水果机是正品吗", "正品水果批发价", "六折出水果",
+                     "华为手机的批发价多少钱", "求购全新水果机", "六折出水果机？", "请问"+WHOLESALE,
+                     "举报："+WHOLESALE, "别信"+WHOLESALE, "“"+WHOLESALE+"”", "⚠"+WHOLESALE,
+                     "有人发"+WHOLESALE+"是真的吗", "六折出水果机，正品全新批发价是骗局"):
+            with self.subTest(text=text):
+                message={"text":text}
+                self.assertIsNone(detect(message))
+                self.assertFalse(slow_flood.promotional(message))
+                self.assertIsNone(rotation.classify(message))
+                self.assertIsNone(group_ads.classify(message))
+                self.assertIsNot(similar_ads.first_signals(message),True)
+        for extra in ({"reply_to_message":{"message_id":12}},{"forward_origin":{"type":"user"}},
+                      {"quote":{"text":"举报"}},{"media_group_id":"123"},
+                      {"entities":[{"type":"code","offset":0,"length":len(WHOLESALE)}]},
+                      {"entities":[{"type":"blockquote","offset":0,"length":len(WHOLESALE)}]}):
+            self.assertIsNone(detect({"text":WHOLESALE,**extra}),extra)
 
     def test_job_pitch_order_and_question_boundaries(self):
         for text in (LATE_PITCH, ASK_PITCH, "有想拍挪車電話的嗎？待遇100/張",
@@ -371,6 +406,18 @@ class PromotionWorkflowTests(unittest.TestCase):
 
     def deletes(self):
         return [p["message_id"] for m, p in self.api.calls if m == "deleteMessage"]
+
+    def test_wholesale_phone_with_ai_off_obeys_original_switches(self):
+        self.assertFalse(self.bot.ai.repo.config(-1001)["enabled"])
+        self.store.set(-1001,"anti_flood",False)
+        for mid,mode in enumerate(("off","observe","enforce"),1):
+            self.store.set(-1001,"promotion_mode",mode)
+            self.group(WHOLESALE,mid=mid)
+        self.group("举报："+WHOLESALE,mid=4)
+        self.group(WHOLESALE,mid=5,uid=1)
+        self.store.set(-1001,"spam_guard_enabled",False)
+        self.group(WHOLESALE,mid=6)
+        self.assertEqual(self.deletes(),[3])
 
     def test_direct_card_and_disguised_daily_offer_follow_spam_switches(self):
         card={"first_name":"某客服 注册送38u彩金","phone_number":"+10000000000"}

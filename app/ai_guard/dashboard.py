@@ -45,6 +45,8 @@ def render(db,cid,tz):
                             ('今日批量送审 / 复用', f"{stats.get('deep_posts',0)} / {stats.get('sweep_reused',0)}"),
                             ('广告审核模式',MODERATION_MODES[config['ad_mode']][0]),
                             ('AI 独立判定',independent.MODES[config["decision_mode"]][0]),
+                            ('实时转批查 / 新证据再查', f"{stats.get('proactive_fallback',0)} / {stats.get('proactive_reopened',0)}"),
+                            ('相似线索 / 自动重试', f"{stats.get('proactive_related',0)} / {stats.get('proactive_retry',0)}"),
                             ('独立删除',stats.get("guard_independent_deleted",0)),
                             ('AI 累计禁言',repeat),
                             ('今日累计禁言',stats.get("guard_repeat_mutes",0)),

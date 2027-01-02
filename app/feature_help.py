@@ -501,10 +501,12 @@ class FeatureHelp:
         if topic == "aiguard":
             text = (_ui("📖 功能说明") + "\n\n" + self.bot.ai_ui.text(uid,
                 "用「AI 群管总开关」单独启停本群 AI。原反垃圾、违禁词和防刷屏优先，按各自设置处理。AI 仅检测不暂停原规则。"
-                "\n\n深度管理会分批审核普通文字和媒体说明，脱敏片段最多保留 24 小时。全量审核也会提交普通文字。请提前告知成员。"
+                "\n\n本地 Ollama 可在「防护模式」应用 AI 主动审核推荐参数。每 1 分钟或满 10 条审核符合条件的文字和媒体说明，无需命中关键词。"
+                "推荐配置会缓存脱敏片段最多 24 小时，每 3 小时增量复查。请提前告知成员。"
                 "\n\n在「违规记录」核对效果，到「处罚设置」选只删除或累计禁言。全局观察优先。AI 推荐参数、名单和助手在「高级设置」。",
                 "The master switch controls this group's AI. Original filters act first with their own settings, even in AI detection only."
-                "\n\nDeep checks ordinary text and captions in batches and keeps masked snippets for up to 24h. Full review also sends ordinary text. Inform members first."
+                "\n\nWith local Ollama, apply proactive settings in Protection. Review eligible text and captions every minute or 10 posts, even without keywords."
+                " Masked snippets are kept up to 24h and rechecked incrementally every 3h. Inform members first."
                 "\n\nCheck Cases and choose delete only or repeat mutes under Actions. Global observation takes priority. See Advanced for rules, lists and assistant."))
         if topic == "unified":
             text += "\n\n" + self.bot.ai_ui.text(uid,

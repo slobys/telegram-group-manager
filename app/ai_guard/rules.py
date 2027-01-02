@@ -39,7 +39,8 @@ NICKNAME_CASE = "nickname_availability"
 # A finite descriptor, never arbitrary profile text. Require a seller identity
 # AND a matching standalone offer. Neither may supply words for the other.
 _PHONE_NAME = re.compile(
-    rf"(?:正品|全新|免税|原装|国行)(?:(?:苹果|水果|iphone|华为|三星|小米)(?:{_PHONE_MODEL})?手机|(?:苹果|水果|iphone){_PHONE_MODEL})(?:全系|批发|专卖|直销)"
+    rf"(?:正品|全新|免税|原装|国行)(?:(?:苹果|水果|iphone|华为|三星|小米)(?:{_PHONE_MODEL})?手机|(?:苹果|水果|iphone){_PHONE_MODEL}|(?:苹果|水果)机)"
+    r"(?:全系|批发|专卖|直销|一手货源|一手(?=$|点我|看我|私聊|批发|直供))"
 )
 _PHONE_LINE = re.compile(
     rf"(?:免税(?:苹果|水果|iphone)?{_PHONE_MODEL}[一二三四五六七八九1-9][折哲]|"

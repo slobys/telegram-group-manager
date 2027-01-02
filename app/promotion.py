@@ -156,11 +156,37 @@ _TUITION = re.compile(r"(?:喷|在线|直播|楚楚动人)?(?:1[对v]1|一对一
 # Recognize the complete sales request, not an isolated model, price or discount.
 _PHONE_MODEL = r"(?:1[0-9]|2[0-9])(?:promax|pro|plus|pm|max|air)?"
 _DISCOUNT = r"(?:半价|[一二三四五六七八九1-9]折)"
-_PHONE_PRODUCT = rf"(?:(?:苹果|iphone|华为|小米|三星|荣耀)(?:手机|{_PHONE_MODEL}|折叠屏)(?:折叠屏)?|折叠屏)"
-_PHONE_SALE = re.compile(
-    rf"(?:{_DISCOUNT}(?:出|出售|卖){_PHONE_PRODUCT}|{_PHONE_PRODUCT}{_DISCOUNT}(?:出|出售)|"
-    rf"买(?:手机|{_PHONE_PRODUCT})(?:可以|可)?(?:找我|联系我|私聊我)(?:{_PHONE_MODEL})?{_DISCOUNT})"
+_PHONE_PRODUCT = (
+    rf"(?:(?:苹果|水果|iphone|华为|小米|三星|荣耀)(?:手机|{_PHONE_MODEL}|折叠屏)(?:折叠屏)?"
+    r"|(?:苹果|水果)机|折叠屏)"
 )
+_PHONE_BUY = re.compile(rf"买(?:手机|{_PHONE_PRODUCT})(?:可以|可)?(?:找我|联系我|私聊我)(?:{_PHONE_MODEL})?{_DISCOUNT}")
+# Parse the entire short offer. A product, discount and sale verb are distinct
+# evidence. Merchant descriptions may move, but cannot replace any of them.
+_PHONE_TERMS = re.compile(
+    rf"(?P<product>{_PHONE_PRODUCT})|(?P<discount>{_DISCOUNT})|"
+    r"(?P<trade>批发价|批发|一手货源|厂家直销|工厂直销|直销价|出厂价|渠道价|代理价)|"
+    r"(?P<sale>出售|售卖|出|卖)|"
+    r"(?P<detail>全新|正品|原装|国行|免税|未拆封|原封|现货|全系|一手|限时|特惠|包邮|保真)|"
+    r"(?P<hook>数量有限|仅限今天|欢迎咨询|有意私聊|联系我|私聊我|起)"
+)
+
+
+def _phone_terms(body):
+    """Reject unknown words, multiple products or prices, and incomplete tokens."""
+    end, seen = 0, set()
+    while end < len(body):
+        match = _PHONE_TERMS.match(body, end)
+        if not match:
+            return set()
+        kind = match.lastgroup
+        if kind in ("product", "discount", "sale") and kind in seen:
+            return set()
+        seen.add(kind)
+        end = match.end()
+    return seen
+
+
 # Only a review hint. A short message about money can be a joke or ordinary chat.
 _EARN_TEASER = re.compile(r"(?:发财|赚钱|挣钱)(?:还得|就得|就要|还是得)靠(?:这个|它|这招|这个方法)")
 
@@ -234,8 +260,10 @@ def phone_sale(message):
     if not _standalone(message):
         return False
     text = simplify(raw)
-    return (not _QUOTED.search(text) and not re.search(r"[\r\n⚠🚫《》]", text)
-            and bool(_PHONE_SALE.fullmatch(compact(text))))
+    if _QUOTED.search(text) or re.search(r"[\r\n⚠🚫《》]", text):
+        return False
+    body = compact(text)
+    return bool(_PHONE_BUY.fullmatch(body) or {"product", "discount", "sale"} <= _phone_terms(body))
 
 
 def earnings_teaser(text):
@@ -246,7 +274,7 @@ def earnings_teaser(text):
 def implicit_offer(message):
     """Recognize a whole short post, never a nickname, button or quoted fragment."""
     raw = message.get("text") or message.get("caption") or ""
-    if not 6 <= len(raw) <= 96 or not any(k in raw for k in ("拍", "养", "養", "课", "課", "靠")):
+    if not 6 <= len(raw) <= 96 or not any(k in raw for k in ("拍", "养", "養", "课", "課", "靠", "折", "价", "價")):
         return False
     if quoted_or_code(message) or message.get("forward_origin") or message.get("reply_markup"):
         return False
@@ -255,6 +283,10 @@ def implicit_offer(message):
         return False
     body = compact(text)
     # Never rewrite the visible price or collapse distinctions in cache keys.
+    if ("折" in body or "半价" in body) and not re.search(r"[《》]", text) and _standalone(message):
+        terms = _phone_terms(body)
+        if {"product", "discount", "trade"} <= terms and "sale" not in terms:
+            return True  # A wholesale quote alone can only request semantic review.
     if body.startswith(("拍","随手拍")):
         return bool(_PHOTO_RATE.fullmatch(body.translate(_FINANCIAL)))
     return bool(_DIRECTORY.fullmatch(body) or _TUITION.fullmatch(body) or earnings_teaser(text))

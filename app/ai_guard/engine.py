@@ -81,7 +81,7 @@ class Controller:
             self.repo.db.execute(f"DELETE FROM ai_seen WHERE chat_id=? AND message_id IN ({marks})", (cid,*ids))
             self.repo.db.execute(
                 "UPDATE ai_cases SET stage='none',status='cancelled',strike=0 "
-                f"WHERE chat_id=? AND message_id IN ({marks}) AND stage='delete_wait'", (cid,*ids))
+                f"WHERE chat_id=? AND message_id IN ({marks}) AND stage IN ('delete_wait','verify_wait')", (cid,*ids))
 
     def ingest(self,message,eligible=True, *, is_edit=False, prepared=None):
         if self.closed or message.get('sender_chat') or (message.get('from') or {}).get('is_bot'):
@@ -124,7 +124,7 @@ class Controller:
                                  "AND source='sweep' AND status IN ('needs_review','corrected','missing_permissions') "
                                  "AND stage='none' AND version<>?", (cid,item['mid'],item['version']))
             self.repo.db.execute("UPDATE ai_cases SET stage='none',status='cancelled',strike=0 "
-                                 "WHERE chat_id=? AND message_id=? AND stage='delete_wait' AND version<>?",
+                                 "WHERE chat_id=? AND message_id=? AND stage IN ('delete_wait','verify_wait') AND version<>?",
                                  (cid,item['mid'],item['version']))
         if config['enabled']:
             self.repo.seen(cid,item['mid'],uid,item['version'])
@@ -170,14 +170,15 @@ class Controller:
         if (gate['window_only'] and not item.get('unified') and not item.get('exact_memory') and config['ad_mode']!='full'
                 and not item.get('photo_id') and not group_job and not job
                 and settings['anti_flood'] and settings['rotation_mode'] in ('enforce','mute')
-                and self.bot.rotation.has_strong(item)):
+                and self.bot.rotation.has_strong(item) and not deep.proactive(config)):
             # Let the opt-in multi-author rule own its known examples instead of
             # spending a model request and punishing a single ambiguous post.
             return
         if (config['enabled'] and config['semantic_enabled'] and settings['anti_flood'] and not item.get('exact_memory')
                 and settings['rotation_mode']!='off' and self.bot.rotation.wants_review(item)):
             item['rotation_review']=True
-            if not gate['local_ad'] and not gate['classic'] and not gate.get('full_only') and not (item.get('unified') and gate['strong']):
+            if (not deep.proactive(config) and not gate['local_ad'] and not gate['classic']
+                    and not gate.get('full_only') and not (item.get('unified') and gate['strong'])):
                 # Classify only the flagged text. Do not grant this extra path
                 # the independent AI module's single-message punishment rights.
                 item['rotation_only']=True
@@ -226,6 +227,8 @@ class Controller:
                     self.recent.remember(item,config,snippet)
                     if gate["suspect"]:
                         item["recent"]=self.recent.prior(item,config)
+        if deep.proactive(config) and gate["local_ad"] and not config["local_enabled"] and not item.get("promotion_enforced"):
+            gate = dict(gate,local_ad=False,normal=False,suspect=True)
         if (config["enabled"] and config["sweep_minutes"] and not item.get("exact_memory")
                 and not gate["suspect"] and not gate["local_ad"] and not gate["protected"]):
             # A Telegram photo is not marked normal until image checks finish.
@@ -459,17 +462,30 @@ class Controller:
         # Keep that path on transport/budget failure, never on a model's acquittal.
         gate=item.get("gate",{})
         conf=self.repo.config(item["cid"])
-        fallback=(deep.active(conf) and self.sweeps.available(item["cid"],conf) and not gate.get("protected")
+        fallback=((deep.active(conf) or deep.proactive(conf)) and self.sweeps.available(item["cid"],conf) and not gate.get("protected")
                   and reason in ("queue_full","provider_cooldown","ai_request_failed","worker_unavailable",
-                                 "daily_budget_exhausted","invalid_ai_output"))
+                                 "daily_budget_exhausted","invalid_ai_output","result_queue_full","image_inspection_failed"))
         if ("implicit_offer" in gate.get("signals",()) or item.get("nickname_hint") or fallback) and self._valid(item):
             if conf["sweep_minutes"]:
-                self.sweeps.capture({**item,"sweep_signals":gate.get("signals",())},item["message"],conf)
+                queued=self.sweeps.capture({**item,"sweep_signals":gate.get("signals",())},item["message"],conf)
+                if queued and deep.proactive(conf):
+                    self.bot.store.stat(item["cid"],"proactive_fallback")
                 self.trace.mark(item,code)
             return
         if 'gate' in item and not item['gate']['strong'] and not item['gate']['risk']:
             return  # No normal chat transcript when full review is unavailable.
         return self.repo.record(item,uncertain(reason),'system','needs_review')
+
+    def _recover_expired(self,item):
+        # Refresh eligibility only for a deferred local sweep, not for execution.
+        cid=item["cid"]
+        conf=self.repo.config(cid)
+        if (deep.proactive(conf) and self.sweeps.available(cid,conf) and not item.get("poster_only")
+                and not item.get("gate",{}).get("protected") and not item.get("media_text")
+                and not self.bot.store.already_removed(cid,item["mid"],item["uid"])
+                and self._valid(dict(item,expires=time.monotonic()+1))):
+            if self.sweeps.capture(item,item["message"],conf):
+                self.bot.store.stat(cid,"proactive_fallback")
 
     def _live_ocr(self,item):
         ctx=item.get('keyword_context')
@@ -522,6 +538,11 @@ class Controller:
                 self.assistant.finish(flight)
                 continue
             future=flight['future']
+            if flight["kind"]=="model" and not flight.get("verify"):
+                for old in flight["items"]:
+                    if old["expires"]<=time.monotonic() and not old.get("expiry_checked"):
+                        old["expiry_checked"]=True
+                        self._recover_expired(old)
             if not future.running() and not future.done() and not any(self._live_ocr(i) or self._valid(i) for i in flight['items']) and future.cancel():
                 del self.flights[key]
                 if flight['kind']=='model':
@@ -642,6 +663,10 @@ class Controller:
                     self._slots(pending['profile'])):
                     self.assistant.dispatch(pending)
                 continue
+            if pending["kind"]=="model" and not pending.get("verify"):
+                for old in pending["items"]:
+                    if old["expires"]<=time.monotonic():
+                        self._recover_expired(old)
             profile=pending['profile']; items=[i for i in pending['items'] if self._valid(i) and self.bot.access.models(i['cid'])]
             verify=pending.get("verify",False)
             if verify:
@@ -654,7 +679,7 @@ class Controller:
                 self.waiting.remove(pending)
                 for item in items: self._unavailable(item,'provider_cooldown')
                 continue
-            if not self._slots(profile): continue
+            if not self._slots(profile,self.repo.config(items[0]["cid"])): continue
             if verify and any(f.get("verify") for f in self.flights.values()): continue
             self.waiting.remove(pending); first=items[0]
             request_id=uuid.uuid4().hex
@@ -687,14 +712,17 @@ class Controller:
         for row in due:
             self._step(row[0])
             if time.monotonic()>apply_deadline: break
+        self.independent.retry_due()
         self.sweeps.schedule()
         self.history.schedule()
         if time.monotonic()-self.last_prune>3600:
             self.repo.prune(); self.last_prune=time.monotonic()
 
-    def _slots(self,profile):
+    def _slots(self,profile,conf=None):
+        # Preserve custom concurrency for other models and legacy groups.
+        limit = 1 if conf and deep.proactive(conf) and ollama.local(profile) else profile.concurrency
         return sum(f['kind'] in ('model','assistant','sweep') and f['profile'].pool==profile.pool
-                   for f in self.flights.values()) < profile.concurrency
+                   for f in self.flights.values()) < limit
 
     def _verdict(self,item,verdict,source):
         if len(self.verdicts)>=self.config.queue_size*4:
@@ -704,7 +732,7 @@ class Controller:
     def _apply_verdict(self,item,verdict,source):
         if not self._valid(item): return
         config=unified.screening(self.repo.config(item['cid']))
-        if item.get("unified") and self.bot.store.already_removed(item["cid"],item["mid"],item["uid"]):
+        if self.bot.store.already_removed(item["cid"],item["mid"],item["uid"]):
             return
         gate=item.get('gate') or ({'strong':False,'protected':False}
                                   if verdict['label']=='normal' else self._signals(item,config))
@@ -735,8 +763,9 @@ class Controller:
         if item.get("nickname_hint") and source in ("ai","cache","local"):
             self.independent.paired(item,verdict,source,config)
             return
-        if gate.get('full_only') and verdict['label']=='uncertain':
-            return  # Ordinary full-review traffic must not create a chat archive.
+        if (gate.get("full_only") and verdict["label"]=="uncertain"
+                and (gate["protected"] or not deep.proactive(config))):
+            return  # Never retain protected ordinary chat as a case.
         if gate['protected'] and verdict['label']!='normal':
             if item.get("unified"):
                 self.bot.rotation.reject(item)
@@ -746,6 +775,18 @@ class Controller:
             self.repo.record(item,{**verdict,'reason':'[protected] '+verdict['reason']},source,'needs_review')
             self.bot.store.audit(item['cid'],item['mid'],item['uid'],REASON,'observed','ai',
                                  rule_key=verdict['category'],match_kind=source)
+            return
+        if (deep.proactive(config) and source in ("ai","cache") and self.sweeps.available(item["cid"],config)
+                and not gate["protected"] and not item.get("jpeg") and not item.get("low_ocr")
+                and not item.get("unsafe_media") and not item.get("media_text")
+                and (verdict["label"]=="uncertain" or verdict["label"]=="ad" and
+                     (verdict["confidence"]<.85 or verdict["category"]=="flood"))):
+            # One bounded local batch gets a different prompt and fresh evidence.
+            # A live-only ambiguity is not a case: a case would veto its own retry.
+            if self.sweeps.capture({**item,"sweep_signals":gate["signals"]},item["message"],config):
+                self.bot.store.stat(item["cid"],"proactive_fallback")
+            return
+        if gate.get("full_only") and verdict["label"]=="uncertain":
             return
         if (item.get('rotation_review') or verdict['label']=='normal') and source in ('ai','cache'):
             self.bot.rotation.review(item,config,verdict)
@@ -783,7 +824,8 @@ class Controller:
                 or case['version']!=item['version'] or case['strike'] or case['stage']!='none'
                 or case['status'] in ('corrected','confirmed','deleted')):
             return
-        if (item.get("recent") and source in ("ai","cache")) or not (gate['local_ad'] or (source=='memory' and item.get('exact_memory') and gate['memory_evidence'])
+        if ((item.get("recent") or deep.proactive(config)) and source in ("ai","cache")
+                and not item.get("jpeg")) or not (gate['local_ad'] or (source=='memory' and item.get('exact_memory') and gate['memory_evidence'])
                 or gate['strong'] and
                 set(gate['signals']) & {'solicitation','commercial','profile','custom_pattern'}):
             self.repo.update_case(case['id'],status='needs_review')
@@ -792,6 +834,7 @@ class Controller:
                 risk = (item.get("forwarded") or message.get("reply_markup") or message.get("media_group_id")
                         or sweeps.hint(message,item.get("local_text") or item["text"])
                         or item.get("unsafe_media") or item.get("low_ocr") or item.get("sensitive_qr")
+                        or deep.proactive(config) and independent._INSTRUCTION.search(item["text"])
                         or item.get("has_contact") and "contact" not in gate["signals"])
                 self.independent.consider(case,config,protected=risk,thread=item["thread"],
                                           sent=item.get("repeat_sent"))
@@ -922,8 +965,25 @@ class Controller:
         self.repo.update_case(case["id"],stage="mute_wait",until_at=now+minutes*60 if minutes else 0,
                               previous=json.dumps(previous))
 
+    def _defer_delete(self,case,attempts,delay):
+        previous=json.loads(case["previous"])
+        previous.update(delete_only=True,recovery=True)
+        previous.pop("repeat_sent",None)
+        self.repo.update_case(case["id"],stage="delete_wait",status="retrying",strike=0,until_at=0,
+                              previous=json.dumps(previous),attempts=attempts,next_at=int(time.time())+delay)
+        self.bot.store.stat(case["chat_id"],"proactive_retry")
+
     def _retry(self,case,stage,exc):
         attempts=case['attempts']+1
+        # After the normal short retries allow one delayed delete-only attempt.
+        # A failed mute, uncertain restart or terminal Telegram error is never replayed.
+        if (stage=="delete_wait" and attempts==4 and exc.method=="deleteMessage"
+                and not json.loads(case["previous"]).get("recovery")
+                and exc.error_code not in (400,401,403)
+                and deep.proactive(self.repo.config(case["chat_id"]))):
+            delay=max(300,exc.retry_after if type(exc.retry_after) is int else 0)
+            self._defer_delete(case,attempts,delay)
+            return
         if (attempts>=4 or exc.error_code in (400,401,403)
                 or stage=='mute_wait' and exc.error_code!=429):
             self.repo.update_case(case['id'],stage='none',status='needs_review',strike=0,attempts=attempts)
@@ -992,6 +1052,10 @@ class Controller:
                 return
             if checked is None:
                 if not person or not self.bot.bot_can(cid,'can_delete_messages'):
+                    if (person and stage=="delete_wait" and deep.proactive(config) and not previous.get("recovery")
+                            and (previous.get("independent") or case["ai_check"]=="flood")):
+                        self._defer_delete(case,case["attempts"]+1,300)
+                        return
                     self.repo.update_case(case_id,stage='none',strike=0,status='missing_permissions'); return
                 if not previous.get("delete_only") and not self.bot.bot_can(cid,'can_restrict_members'):
                     if stage!="delete_wait":
@@ -1190,6 +1254,7 @@ class Controller:
                     restrict and (not self.bot.is_supergroup(cid) or not self.bot.bot_can(cid,'can_restrict_members'))):
                 raise ValueError('missing_permissions')
             result=self.repo.configure(cid,changes,expected=data.get('revision'))
+            self.repo.db.execute("UPDATE ai_cases SET stage='none',status='cancelled',next_at=0 WHERE chat_id=? AND stage='verify_wait'",(cid,))
             self.sweeps.reconfigure(cid,current,result)
             self.recent.forget(cid)
             self.history.forget(cid)
@@ -1223,7 +1288,7 @@ class Controller:
                     or case["version"]!=data["version"] or conf["revision"]!=data["revision"]):
                 raise ValueError("stale_settings")
             if data["action"]=="ignore":
-                self.repo.update_case(case["id"],status="corrected",ai_check="")
+                self.repo.update_case(case["id"],status="corrected",ai_check="",stage="none",next_at=0)
             elif data["action"]!="remove" or not self.sweeps.remove(case,conf):
                 raise ValueError("sweep_stale")
             result={"status": self.repo.case(cid,case["id"])["status"]}

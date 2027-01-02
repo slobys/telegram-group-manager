@@ -240,12 +240,13 @@ class Panel(base.AIGuardFixture):
                     "history_auto_cleanup","sweep_behavior","sweep_cleanup","qa"):
             self.assertTrue(result[key],key)
         for key,value in dict(management_mode="deep",context_limit=10,cross_authors=3,
-                              sweep_count=20,sweep_minutes=5,history_auto_hours=3,history_hours=24,
+                              decision_mode="proactive",sweep_count=10,sweep_minutes=1,history_auto_hours=3,history_hours=24,
                               threshold=.99,mute_minutes=[120],daily_tokens=56000,sweep_capacity=1000).items():
             self.assertEqual(result[key],value,key)
         for key in ("unified_windows","unified_history","ad_edits","flexible_rotation"):
             self.assertEqual(result[key],before[key],key)
-        self.assertIn("5 分钟", self.screen()["text"])
+        self.assertIn("1 分钟", self.screen()["text"])
+        self.assertIn("主动审核",self.screen()["text"])
         self.assertEqual(self.repo.config(-1002),other)
         self.assertFalse(result["unified_enabled"])
         self.assertEqual(self.ai.unified.settings(CID),baseline)

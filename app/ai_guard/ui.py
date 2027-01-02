@@ -131,6 +131,10 @@ class GuardUI:
                          "Economy sends fewer posts. Enhanced checks suspects. Deep adds batches. Live sends eligible text immediately at the highest cost."),
                       tr("上下文仅供本地 Ollama 参考。每次只看同人同话题之前的脱敏片段。跨账号按同话题 3 小时内重复人数判断，仍需 AI 高置信确认。",
                          "Local Ollama only. Prior masked snippets from this author and topic. Coordinated spam requires repeated posts in one topic within 3h and a high-confidence hit.")]
+            if local_model(profile) and conf["enabled"] and not unified.active(conf):
+                kb.append([b(tr("⭐ 应用 AI 主动审核推荐参数","⭐ Apply proactive AI settings"),route("quick","recommended"))])
+                lines.append(tr("推荐使用主动审核。普通文字和说明无需命中关键词，1 分钟或 10 条先到先查。处罚方式单独设置。",
+                                "Proactive checks eligible text and captions without keywords every 1 min or 10 posts. Actions stay separate."))
             if not local_model(profile):
                 lines.append(tr("普通消息批量与上下文只用本地 Ollama。当前按原实时规则处理疑点。","Batch and context require local Ollama. Only live suspects are reviewed."))
             if not ai.sweeps.available(cid,conf):
@@ -167,6 +171,13 @@ class GuardUI:
                       tr("请求 ","Requests ")+str(usage["requests"])+tr(" · 失败 "," · Failed ")+str(usage["failures"])+
                       f' · Tokens {usage["tokens"]}/{conf["daily_tokens"]}',
                       tr("待查 ","Queued ")+str(pending)+tr(" · 过期或超限 "," · Expired/full ")+str(stats.get("sweep_overflow",0)+stats.get("sweep_expired",0))]
+            if management.proactive(conf):
+                queued=len(ai.sweeps.groups.get(cid,{}).get("held",{}))
+                lines.append(tr(f"主动审核 · 暂留 {queued} 条，等新证据再查",f"Proactive · {queued} held for new evidence"))
+                lines.append(tr("实时转批查 ","Fallback ")+str(stats.get("proactive_fallback",0))+
+                             tr(" · 相似线索 "," · Related ")+str(stats.get("proactive_related",0))+
+                             tr(" · 再查 "," · Reopened ")+str(stats.get("proactive_reopened",0))+
+                             tr(" · 自动重试 "," · Retried ")+str(stats.get("proactive_retry",0)))
             if not conf["enabled"] or not conf["semantic_enabled"] or not profile or ai.config.error:
                 lines.append(tr("⚠️ 请检查 AI 总开关、语义识别与模型配置。","⚠️ Check the master switch, semantics and profile."))
             if conf["observe_only"] or self.bot.store.settings(cid)["observe_only"]:
@@ -249,8 +260,8 @@ class GuardUI:
             lines += [tr("🧠 AI 独立判定 · ","🧠 Independent AI decisions · ")+choice,
                       tr("本地证据不足时，实时审核、定时和立即筛查共用此设置。默认只删对应消息。可单独开启累计禁言，不增加模型请求。",
                          "Applies to live and scheduled or manual reviews without local evidence. Delete only by default. Optional repeat mute uses no extra model calls."),
-                      tr("保守 · 需要本地证据\n智能增强 · 98% 直接删，95% 起二审\n严格 · 95% 直接删，90% 起二审",
-                         "Conservative · requires local evidence\nEnhanced · 98% delete, 95% verify\nStrict · 95% delete, 90% verify")]
+                      tr("保守 · 需要本地证据\n智能增强 · 98% 直接删，95% 起二审\n严格 · 95% 直接删，90% 起二审\n主动审核 · 95% 可删，85% 起二审，70% 起结合新证据再查",
+                         "Conservative · requires local evidence\nEnhanced · 98% delete, 95% verify\nStrict · 95% delete, 90% verify\nProactive · 95% delete, 85% verify, 70% revisit with fresh evidence")]
             if conf["decision_mode"]!="conservative":
                 lines.append(tr("昵称与短句联合判断 · 只向本群模型提供相关昵称词组和正文。确认广告自动删此条，不需人工确认。",
                                 "Short availability posts use only a matching name fragment and text. Confirmed ads are removed automatically."))
@@ -258,6 +269,11 @@ class GuardUI:
                 levels=tr(f"本群实际门槛 · {direct:.0%} 起直接删",f"Effective · delete at {direct:.0%}")
                 if check<direct:
                     levels+=tr(f"，{check:.0%} 起二审，两次都达标才删。",f", verify from {check:.0%}. Both reviews must pass.")
+                if conf["decision_mode"]=="proactive":
+                    levels+=tr(f' 复审至少 {max(check,unified.screening(conf)["threshold"]):.0%}。', f' Final vote ≥ {max(check,unified.screening(conf)["threshold"]):.0%}.')
+                    if not (management.active(conf) and ai.sweeps.available(cid,conf)):
+                        lines.append(tr("新证据再查需本地 Ollama、深度或实时管理，并开启自动筛查和广告与刷屏联查。",
+                                        "New evidence requires local Ollama, Deep or Live, scheduled and repeat checks."))
                 lines.append(levels+tr(" 群阈值和统一预设从严。"," Higher group or unified thresholds apply."))
                 lines.append(tr("类别为「其他」的高分广告也要二审。二审占用额度，分歧或失败时不删。","High scores marked Other also need verification. Checks use budget. No deletion on disagreement or failure."))
             if (not (conf["enabled"] and conf["semantic_enabled"] and profile and conf["daily_tokens"])
@@ -400,7 +416,7 @@ class GuardUI:
             for n in sweeps.INTERVALS:
                 label=tr("关闭","Off") if not n else (str(n)+tr(" 分钟"," min") if n<60 else str(n//60)+tr(" 小时"," h"))
                 choices.append(b(("✅ " if n==minutes else "")+label,route("sweep",n)))
-            kb.extend([choices[:4],choices[4:]])
+            kb.extend(choices[i:i+3] for i in range(0,len(choices),3))
             if minutes:
                 triggers=[b(("✅ " if n==count else "")+(tr(f"满 {n} 条",f"At {n}") if n else tr("仅计时","Timer only")),
                             route("sweep",f"count{n}")) for n in sweeps.COUNTS]
@@ -769,6 +785,8 @@ class GuardUI:
             for case in ai.repo.cases(cid,10, sweeps_only=tab=='findings'):
                 check=case["ai_check"]
                 detail=tr(*independent.STATES[check]) if check in independent.STATES else ""
+                if case["stage"]=="verify_wait":
+                    detail=tr("复核暂时失败，等待自动重试","Verification delayed, retry pending")
                 if case["check_score"] is not None:
                     detail+=f" {case['check_score']:.0%}"
                 previous=json.loads(case["previous"])
@@ -848,7 +866,7 @@ class GuardUI:
                     origin = tr("历史深查","Deep review") if case["history_sent"] else tr("定时筛查","Scheduled review")
                     lines.append(f"#{case['id']} · "+origin+f" · {why} · {state}{score}"+f"\nID {case['user_id']} · msg {case['message_id']}\n{case['text'][:180]}")
                     if case["status"]=="needs_review":
-                        if case["attempts"] or case["previous"]!="{}":
+                        if case["stage"]!="verify_wait" and (case["attempts"] or case["previous"]!="{}"):
                             lines.append(tr("删除失败，请检查权限和消息状态。","Deletion failed. Check permissions and message status."))
                         elif not detail and not template and case["reason"] in ("sweep_review","context_review"):
                             lines.append(tr("证据或分数不足，需人工确认。","Insufficient evidence or score. Check manually."))
@@ -857,7 +875,7 @@ class GuardUI:
                             controls.insert(0,b(tr("仅删此条","Delete only")+f" #{case['id']}",route("removehit",case["id"])))
                         kb.append(controls)
                     if (case["reason"] in ("sweep_review","context_review","sweep_flood","sweep_copy")
-                            and case["status"] in ("needs_review","deleted","confirmed") and case["stage"]=="none"):
+                            and case["status"] in ("needs_review","deleted","confirmed") and case["stage"] in ("none","verify_wait")):
                         feedback=[b(tr("误判正常","Mark normal")+f" #{case['id']}",route("normal",case["id"]))]
                         if ai.sweeps.can_memorize(case):
                             feedback.insert(0,b(tr("确认并记忆","Remember ad")+f" #{case['id']}",route("ad",case["id"])))
@@ -1016,8 +1034,8 @@ class GuardUI:
                 "✅ Ollama · "+profile.model,
                 tr("只调整本群 AI 参数。开启 AI 本地组合、语义审核和复核。原反垃圾、违禁词和防刷屏独立运行，原处罚不变。",
                    "Only AI settings change. Enables AI local checks, semantic review and verification. Original filters and penalties remain independent."),
-                tr("AI 深度管理 · 最多 10 条上下文，跨账号联查 3 人。每 5 分钟或满 20 条筛查，每 3 小时增量深查。",
-                   "Deep · 10 context snippets, 3 authors. Check every 5 min or 20 posts, incremental review every 3h."),
+                tr("AI 主动审核 · 最多 10 条上下文，跨账号联查 3 人。每 1 分钟或满 10 条筛查，每 3 小时增量深查。",
+                   "Proactive · 10 context snippets, 3 authors. Check every 1 min or 10 posts, incremental review every 3h."),
                 tr("请先告知群成员。普通文字和说明也会分批发给本地 Ollama。脱敏片段在服务器最多保存 24 小时，可能随库备份。",
                    "Notify members first. Ordinary text and captions also go to local Ollama. Masked excerpts are stored up to 24h and may enter backups."),
                 tr("✅ 图片与二维码识别","✅ Images and QR") if all(checked["tools"].values()) else
@@ -1025,6 +1043,9 @@ class GuardUI:
                 tr("✅ 已检查删帖权限，高置信补删随处罚方式生效。","✅ Delete permission checked. Cleanup follows the action policy.") if checked["delete"] else
                 tr("⚠️ 缺少删帖权限，暂不能补删。","⚠️ No delete permission. Cleanup unavailable."),
             ])
+            direct, check = independent.cutoffs(target)
+            lines.append(tr(f"明确推广 {direct:.0%} 可删，{check:.0%} 起独立复核。短句和历史需复核，低分不直接删除。",
+                            f"Clear offers at {direct:.0%} may be deleted. Verify from {check:.0%}. Short and historic posts require verification."))
             if not checked["mute"]:
                 lines.append(tr("⚠️ 禁言需要超级群和限制成员权限。","⚠️ Muting requires a supergroup and restrict rights."))
             if not target["observe_only"] and not checked["observing"]:

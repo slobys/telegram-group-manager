@@ -7,7 +7,7 @@ import re
 
 from .ai_guard.rules import _CTA, _SELL, _QUESTION, _WARNING, _PRICE
 from .moderation import _LINK, _MENTION, _entities, _entity_text, compact
-from .promotion import _GUARANTEE, detect, invoice_pitch, video_pitch
+from .promotion import _GUARANTEE, detect, invoice_pitch, phone_sale, video_pitch
 from .variants import aliases, simplify, join_short_gaps
 from .mixed_pinyin import readings
 
@@ -124,7 +124,7 @@ def first_signals(message, *, has_contact=False):
         )
     )
     prose = _LINK.sub(" ", _MENTION.sub(" ", folded))
-    if invoice_pitch(message) or video_pitch(message) or (("能量" in folded or _GUARANTEE.search(folded))
+    if invoice_pitch(message) or video_pitch(message) or phone_sale(message) or (("能量" in folded or _GUARANTEE.search(folded))
                                 and detect(message, has_contact=has_contact)):
         return True
     for line in re.split(r"\n\s*\n", prose):
@@ -190,7 +190,7 @@ def candidate(message, text, minimum, metadata):
     if pitch:
         # Only verified whole pitches may discard padding or fold homophones.
         body = core = pitch
-    known = pitch or (detect(message) if "能量" in body or "包赢" in body or "稳赚" in body else None)
+    known = pitch or phone_sale(message) or (detect(message) if "能量" in body or "包赢" in body or "稳赚" in body else None)
     if (len(core) < minimum
             or _QUESTION.search(text) or _WARNING.search(text)
             or _QUESTION.search(core) or _WARNING.search(core)

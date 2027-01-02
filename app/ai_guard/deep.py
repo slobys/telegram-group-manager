@@ -11,6 +11,13 @@ MODES = {
 LIMITS = {"context_limit": (0, 3, 5, 10), "cross_authors": (0, 3, 4, 5)}
 SETTINGS = {*LIMITS, "management_mode", "batch_auto"}
 ACTIVE = ("deep", "live")
+FAST = {"sweep_minutes": 1, "sweep_count": 10}
+
+
+def proactive(conf):
+    return conf.get("decision_mode") == "proactive" and conf.get("management_mode") in ACTIVE
+
+
 EXCLUDE = re.compile(
     r"签到|打卡|接龙|抽奖|口令|投票|报名|报到|复读|提醒|通知|恭喜|节日|快乐|感谢|晚安|早上好|参加|集合|会议|放假|收到|"
     r"不要|别信|诈骗|举报|防骗|避雷|广告|报错|失败|故障|更新|版本|教程|配置|断网|无法|怎么|了吗|"
@@ -47,7 +54,7 @@ def defaults(current, changes, local):
                  (first or changes.get("enabled") or changes.get("semantic_enabled")
                   or not current["daily_tokens"] and changes.get("daily_tokens"))))
             and "sweep_minutes" not in changes):
-        changes.update(sweep_minutes=5, sweep_count=20,batch_auto=True)
+        changes.update(FAST, batch_auto=True)
     return changes
 
 
@@ -175,6 +182,7 @@ REASONS = {
     "failed": ("执行失败，需复核", "Action failed"),
     "credentials": ("敏感信息，跳过送审", "Sensitive data omitted"),
     "stale": ("设置或消息已变化", "Settings or post changed"),
+    "held": ("低分暂留，等新证据复查", "Low score, awaiting new evidence"),
     "waiting_model": ("等待实时模型", "Waiting for live review"),
     "disabled": ("未开启高置信补删", "Cleanup off"),
     "conservative": ("保守策略，仅复核", "Conservative policy"),
@@ -219,6 +227,8 @@ class Diagnostics:
             return "observed"
         if check in ("review","risk") and code in ("review","low"):
             return "low"
+        if stage=="verify_wait":
+            return "retrying"
         if check in ("protected","checking","disagree","unavailable"):
             return "offline" if check=="unavailable" else check
         if (reason or "").startswith("[protected]"):

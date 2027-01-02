@@ -3,7 +3,7 @@ import re
 import time
 from collections import OrderedDict, deque
 
-from . import deep, independent, ollama, rules, sweeps, unified
+from . import deep, proactive, independent, ollama, rules, sweeps, unified
 
 HOURS = (1, 3, 6, 12, 24)
 INTERVALS = (0, 1, 2, 3, 6, 12, 24)
@@ -151,12 +151,12 @@ class History(sweeps.Sweeps):
                        (rules._CTA,rules._SELL,rules._PRICE,rules._PITCH,rules._ENTRY,rules._RETURN)))
 
     @classmethod
-    def incremental(cls, rows, checked):
+    def incremental(cls, rows, checked, *, proactive_mode=False):
         # Reopen a few previously passed pitches only when another offer has
         # appeared since that review, in the same group, topic and account.
         evidence = {}
         for mid,row in rows.items():
-            if mid not in checked and cls.pitch(row):
+            if mid not in checked and (cls.pitch(row) or proactive_mode and row.get("family")):
                 actor = row["uid"],row["thread"]
                 evidence[actor] = row["history_sent"]
         recalled, remaining = {}, sweeps.RECHECK_LIMIT
@@ -164,7 +164,10 @@ class History(sweeps.Sweeps):
             row = rows[mid]
             actor = row["uid"],row["thread"]
             if (checked[mid] < evidence.get(actor,0) and recalled.get(actor,0) < 3
-                    and remaining and cls.pitch(row)):
+                    and remaining and (cls.pitch(row) or proactive_mode and row.get("family")
+                                       and evidence[actor]-row["history_sent"] <= proactive.AGE)):
+                if proactive_mode:
+                    row["revisit"] = True
                 remaining -= 1
                 recalled[actor] = recalled.get(actor,0)+1
             else:
@@ -222,7 +225,7 @@ class History(sweeps.Sweeps):
                              hint=entry["hint"], nickname_hint=entry["nickname_hint"])
         if incremental and checked:
             before = len(rows)
-            self.incremental(rows,checked)
+            self.incremental(rows,checked,proactive_mode=deep.proactive(conf) and deep.active(conf) and conf["context_limit"])
             if before > len(rows):
                 self.bot.store.stat(cid,"history_skipped",before-len(rows))
         if not rows:

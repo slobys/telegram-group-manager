@@ -22,8 +22,10 @@ class DeepReview(base.checks.AIGuardFixture):
     scheduled = base.HistoryTests.scheduled
 
     def setUp(self):
-        # Reuse the fixture without inheriting and re-running its test methods.
         super().setUp()
+        self.setup_models()
+
+    def setup_models(self):
         self.ai = self.bot.ai
         self.repo = self.ai.repo
         self.sweep = self.ai.sweeps
@@ -55,7 +57,7 @@ class DeepReview(base.checks.AIGuardFixture):
         self.assertEqual(self.repo.config(CID)["management_mode"],"deep")
         self.configure(profile="home")
         conf=self.repo.config(CID)
-        self.assertEqual((conf["sweep_minutes"],conf["sweep_count"]),(5,20))
+        self.assertEqual((conf["sweep_minutes"],conf["sweep_count"]),(1,10))
         self.assertTrue(conf["observe_only"])
         self.assertFalse(conf["history_enabled"] or conf["sweep_cleanup"])
         for tab in ("home","manage","diagnostic","unified","sweep"):
@@ -80,9 +82,9 @@ class DeepReview(base.checks.AIGuardFixture):
         conf=self.repo.config(CID)
         self.assertEqual((conf["management_mode"],conf["sweep_minutes"]),("legacy",60))
         self.click("manage:deep")
-        self.assertIn("20 条",self.actions("editMessageText")[-1]["text"])
+        self.assertIn("10 条",self.actions("editMessageText")[-1]["text"])
         self.confirm()
-        self.assertEqual(self.repo.config(CID)["sweep_minutes"],5)
+        self.assertEqual(self.repo.config(CID)["sweep_minutes"],1)
 
     def test_validation_and_remote_boundary(self):
         for changes in (dict(context_limit=99),dict(cross_authors=True),dict(management_mode=[]),
@@ -237,19 +239,19 @@ class DeepReview(base.checks.AIGuardFixture):
             self.ai.recent.expire()
             self.assertFalse(self.ai.recent.groups[CID])
 
-    def test_first_time_start_through_preview_and_five_minute_timer(self):
+    def test_first_time_start_through_preview_and_one_minute_timer(self):
         self.configure(enabled=False)
         self.configure(profile="home")
         self.click("toggle:enabled")
-        self.assertIn("5 分钟",self.actions("editMessageText")[-1]["text"])
+        self.assertIn("1 分钟",self.actions("editMessageText")[-1]["text"])
         self.confirm()
-        self.assertEqual(self.repo.config(CID)["sweep_minutes"],5)
+        self.assertEqual(self.repo.config(CID)["sweep_minutes"],1)
         self.group(PITCH,uid=32)
         start=self.sweep.groups[CID]["rows"][1]["stamp"]
-        with patch("time.monotonic",return_value=start+290):
+        with patch("time.monotonic",return_value=start+51):
             self.flush()
             self.assertFalse(self.batches)
-        with patch("time.monotonic",return_value=start+301):
+        with patch("time.monotonic",return_value=start+61):
             self.flush()
         self.assertEqual(len(self.batches),1)
 
@@ -323,7 +325,7 @@ class DeepReview(base.checks.AIGuardFixture):
         self.assertGreater(providers.reservation(profile,request),providers.reservation(profile,request["content"]))
 
     def test_twenty_post_trigger(self):
-        self.arm()
+        self.arm(sweep_count=20)
         for i in range(1,21):
             self.group("周末一起欣赏晚霞",mid=i,uid=i+100)
         self.flush()

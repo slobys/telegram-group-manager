@@ -11,11 +11,11 @@ from itertools import islice
 from ..moderation import compact
 from ..promotion import detect as promotion_detect
 from ..variants import simplify
-from . import deep, independent, ollama, providers, rules, unified
+from . import deep, proactive, independent, ollama, providers, rules, unified
 from .store import HISTORY_SETTINGS, REPEAT_SETTINGS
 
-INTERVALS = (0, 5, 15, 30, 60, 120, 180, 360)
-COUNTS = (0, 20, 40, 80, 120, 160)
+INTERVALS = (0, 1, 5, 15, 30, 60, 120, 180, 360)
+COUNTS = (0, 10, 20, 40, 80, 120, 160)
 CAPACITIES = (200, 500, 1000)
 LIMITS = {"sweep_minutes": INTERVALS, "sweep_count": COUNTS, "sweep_capacity": CAPACITIES}
 CAPACITY = max(CAPACITIES)
@@ -153,6 +153,7 @@ class Sweeps:
         elif cid in self.groups:
             group = self.groups[cid]
             for mid in ids:
+                group.get("held",{}).pop(mid,None)
                 group["rows"].pop(mid, None)
                 group["due"].pop(mid, None)
                 group["history"].pop(mid, None)
@@ -170,6 +171,7 @@ class Sweeps:
             return
         # Changes to timing or decision policy must not discard unscreened messages.
         # An in-flight request under the old policy cannot authorize a new action.
+        group.pop("held",None)
         if changed & (REPEAT_SETTINGS | {"decision_mode"}):
             for row in group["rows"].values():
                 row.pop("repeat_sent",None)
@@ -222,6 +224,8 @@ class Sweeps:
         text = ollama.project(original, min(240, conf["content_chars"]))
         if not text or len(compact(text)) < 3:
             return
+        if deep.proactive(conf) and (rules.quoted_or_code(message) or independent._INSTRUCTION.search(text)):
+            return
         now = time.monotonic()
         folded = compact(simplify(original))
         cleanup = (not message.get("reply_markup") and not item.get("photo_id") and not message.get("media_group_id")
@@ -271,7 +275,7 @@ class Sweeps:
                          count=conf["sweep_count"], dropped=0, next=0, retry=0, state="waiting", checked=0, hits=0)
             self.groups[cid] = group
         rows = group["rows"]
-        existing=rows.get(mid) or group["history"].get(mid)
+        existing=rows.get(mid) or group["history"].get(mid) or group.get("held",{}).get(mid)
         if existing:
             if existing["version"] == item["version"]:
                 return
@@ -303,6 +307,7 @@ class Sweeps:
             self.missed(cid, group, "overflow")
         if group["count"] and len(rows) == group["count"] and now >= group["retry"]:
             self.next_tick = 0
+        return row
 
     def request(self, cid, conf):
         group = self.groups.get(cid)
@@ -481,7 +486,8 @@ class Sweeps:
         return (row["thread"], row["version"], row["hint"], row["cleanup"], row["protected"],
                 row.get("copies",()),row.get("author_posts",0),
                 row["uid"] if row.get("author_posts") or row.get("recent") else 0,
-                row.get("cohort",()), row.get("recent",()))
+                row.get("cohort",()), row.get("recent",()), row.get("later",()),
+                row.get("similar_authors"), row.get("prior_pattern"), row.get("revisit",False))
 
     @staticmethod
     def prepare_copies(group, now):
@@ -615,10 +621,14 @@ class Sweeps:
         history=group["history"]
         while history and now-next(iter(history.values()))["stamp"]>BEHAVIOR_AGE:
             history.popitem(last=False)
+        held = group.get("held",{})
+        for mid in list(held):
+            if now-held[mid]["stamp"] > proactive.AGE:
+                held.pop(mid)
         expired = []
         for mid, row in group["rows"].items():
             if now-row["stamp"] <= MAX_AGE:
-                break
+                continue
             self.ai.trace.mark(row,"expired")
             expired.append(mid)
         if expired:
@@ -653,20 +663,33 @@ class Sweeps:
                 self.forget(cid)
                 continue
             profile = ai.config.profiles[conf["profile"]]
-            if not ai._slots(profile) or ai.cooldown.get(profile.name, 0) > now or len(ai.flights) >= ai.config.queue_size:
+            if not ai._slots(profile,conf) or ai.cooldown.get(profile.name, 0) > now or len(ai.flights) >= ai.config.queue_size:
                 continue
-            if not group["due"]:
-                # Freeze only IDs. Posts received during this pass start their own timer.
-                group.update(due=dict.fromkeys(group["rows"]), checked=0, hits=0, results={})
-                self.prepare_copies(group, now)
-                deep.annotate(group, conf, ai.recent, BEHAVIOR_AGE, RECHECK_LIMIT)
             admins = self.bot._get_admins(cid)
             if admins is None:
                 group.update(state="offline", retry=now+60)
                 continue
+            if not group["due"]:
+                if deep.proactive(conf):
+                    excluded = proactive.excluded(self.repo,cid,group["rows"],admins)
+                    if excluded:
+                        self.forget(cid,excluded)
+                if deep.proactive(conf) and self is ai.sweeps:
+                    count = proactive.reopen(group,conf,lambda r: r["uid"] not in admins and self.valid(r),now)
+                    if count:
+                        self.bot.store.stat(cid,"proactive_reopened",count)
+                # Freeze only IDs. Posts received during this pass start their own timer.
+                group.update(due=dict.fromkeys(group["rows"]), checked=0, hits=0, results={})
+                self.prepare_copies(group, now)
+                deep.annotate(group, conf, ai.recent, BEHAVIOR_AGE, RECHECK_LIMIT)
+                if deep.proactive(conf):
+                    proactive.annotate(group,conf,proactive.patterns(self.repo,cid,conf))
             self.groups.move_to_end(cid)
             items, unique = [], {}
-            for mid in list(islice(group["due"], BATCH)):
+            limit = group.get("batch_limit",BATCH)
+            if deep.proactive(conf):
+                limit = min(limit,max(1,profile.output_tokens//32))
+            for mid in list(islice(group["due"], limit)):
                 row = group["rows"][mid]
                 if row["uid"] in admins or not self.valid(row):
                     if not self.bot.store.already_removed(cid,mid,row["uid"]):
@@ -699,24 +722,31 @@ class Sweeps:
                     post["hint"] = row["hint"]
                 if row.get("nickname_hint"):
                     post["nickname_hint"]=row["nickname_hint"]
+                if deep.proactive(conf):
+                    for name in ("prior_pattern","similar_authors","later"):
+                        if row.get(name):
+                            post[name] = row[name]
                 posts.append(post)
             # Retain at most 960 extra characters across the entire request.
             remaining = 960
             for post in posts:
-                context = post.pop("recent",())
-                take = min(len(context),remaining//40)
-                if take:
-                    post["recent"] = context[-take:]
-                    remaining -= sum(map(len,post["recent"]))
+                for name in ("later","recent"):
+                    context = post.pop(name,())
+                    take = min(len(context),remaining//40)
+                    if take:
+                        post[name] = context[-take:]
+                        remaining -= sum(map(len,post[name]))
             request_id = uuid.uuid4().hex
             while posts:
-                body = payload(profile, posts, instructions=self.instructions)
+                guide = proactive.GUIDE if deep.proactive(conf) else ""
+                body = payload(profile, posts, instructions=self.instructions+guide)
                 if self.repo.reserve(request_id, cid, profile, ollama.estimate(body), conf["daily_tokens"],
                                      percent=self.budget_percent):
                     break
-                if any("recent" in post for post in posts):
+                if any("recent" in post or "later" in post for post in posts):
                     for post in posts:
                         post.pop("recent",None)
+                        post.pop("later",None)
                     continue
                 # A large batch may not fit the remaining daily allowance.
                 posts = posts[:len(posts)//2]
@@ -766,7 +796,13 @@ class Sweeps:
             for item in flight["items"]:
                 if group["rows"].get(item["mid"]) is item:
                     self.ai.trace.mark(item,"offline")
-            group.update(state="offline", retry=time.monotonic()+300)
+            delay = 300
+            if (deep.proactive(self.repo.config(cid)) and str(exc)=="invalid_output"
+                    and len(flight["keys"])>1):
+                # A full batch of hits may exceed the model's output budget.
+                group["batch_limit"] = max(1,len(flight["keys"])//2)
+                delay = 10
+            group.update(state="offline", retry=time.monotonic()+delay)
             return
         self.repo.settle(key, usage)
         self.next_tick = 0
@@ -818,11 +854,15 @@ class Sweeps:
             score, kind = group["results"][self.signature(row)]
             self.ai.trace.mark(row, "normal" if not score else "low" if score<85 else
                                "observed" if self.bot.store.settings(cid)["observe_only"] else self.review_reason(conf))
+            proactive_mode = deep.proactive(conf)
+            if proactive_mode and (row.get("prior_pattern") or row.get("similar_authors")):
+                self.bot.store.stat(cid,"proactive_related")
             if kind=="flood":
                 self.ai.trace.mark(row, "evidence")
-                if (deep.active(conf) and row.get("author_posts",0)>=3 and not row.get("copies")
+                if (deep.active(conf) and (row.get("author_posts",0)>=3 or proactive_mode and row.get("similar_authors"))
+                        and not row.get("copies")
                         and not row.get("cohort") and score/100>=independent.cutoffs(conf)[0]
-                        and deep.safe_candidate(row["text"]) and deep.PITCH.search(compact(row["text"]))):
+                        and deep.safe_candidate(row["text"]) and (proactive_mode or deep.PITCH.search(compact(row["text"])))):
                     # A rotating pitch is NOT a copy. Require a blind ad verdict on this post alone.
                     kind="other"
                     row["repeat_sent"]=None
@@ -839,15 +879,21 @@ class Sweeps:
                 continue
             # Weak profile bait always stays human-only, even if the model says ad.
             if score < 85 and not row["hint"]:
+                if (70 <= score and proactive_mode and self is self.ai.sweeps and
+                        proactive.hold(group,row,conf)):
+                    self.bot.store.stat(cid,"proactive_held")
+                    self.ai.trace.mark(row,"held")
                 continue
+            contextual = (row.get("recent") and not row["cleanup"] or row.get("revisit")
+                          or row.get("prior_pattern") or row.get("similar_authors") and not row.get("cohort"))
             verdict = {"label": "uncertain", "confidence": score/100, "category": kind,
-                       "reason": row["hint"] or ("context_review" if row.get("recent") and not row["cleanup"] else "sweep_review")}
+                       "reason": row["hint"] or ("context_review" if contextual else "sweep_review")}
             case = self.repo.record(row, verdict, "sweep", "needs_review")
             group["hits"] += 1
             self.bot.store.audit(cid, mid, row["uid"], "AI 广告识别", "observed", "ai",
                                  rule_key=kind, match_kind="sweep")
             if not row["hint"] and conf["sweep_cleanup"] and self.can_remove(cid,conf):
-                if (not row.get("history_sent") and (row["cleanup"] and score/100 >= max(.98, unified.screening(conf)["threshold"])
+                if (not row.get("history_sent") and not contextual and (row["cleanup"] and score/100 >= max(.98, unified.screening(conf)["threshold"])
                         or self.confirmed_template(case, conf))):
                     self.remove(case,conf,sent=row.get("repeat_sent"))
                 else:
@@ -870,6 +916,7 @@ class Sweeps:
         group["state"] = "running" if group["due"] else "done"
         if not group["due"]:
             group["results"].clear()
+            group.pop("batch_limit",None)
             if group["rows"]:
                 group["next"] = next(iter(group["rows"].values()))["stamp"] + conf["sweep_minutes"]*60
 

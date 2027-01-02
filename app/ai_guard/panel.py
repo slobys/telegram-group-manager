@@ -71,8 +71,8 @@ def recommended(ai, cid, conf):
     can_delete = bot.bot_can(cid, "can_delete_messages")
     can_mute = bot.is_supergroup(cid) and bot.bot_can(cid, "can_restrict_members")
     changes = dict(local_enabled=True, semantic_enabled=True, second_review=True, risk_enabled=True,
-                   management_mode="deep", decision_mode="enhanced", context_limit=10, cross_authors=3,
-                   sweep_minutes=5, sweep_count=20, sweep_behavior=True,
+                   management_mode="deep", decision_mode="proactive", context_limit=10, cross_authors=3,
+                   **deep.FAST, sweep_behavior=True,
                    history_enabled=True, history_hours=24, history_incremental=True,
                    history_auto_hours=3, history_auto_cleanup=True)
     if all(tools.values()):
@@ -131,6 +131,10 @@ def home(ai, cid, conf, models, profile, tr, button, route):
     info.append(tr("处罚 · ", "Action · ") + mode)
     if models:
         info.append(tr("筛查 · ", "Review · ") + schedule)
+        if deep.proactive(conf) and enabled:
+            info.append(tr("主动审核 · ", "Proactive · ") + (
+                tr("批量达标后补删", "Batch cleanup on") if conf["sweep_cleanup"] and ai.sweeps.can_remove(cid,conf)
+                else tr("批量不删帖，请核对处罚与补删", "No batch deletion. Check actions and cleanup.")))
     removed, mutes = stats.get("ai_ads", 0), stats.get("ai_mutes", 0)
     floods = stats.get("ai_flood_deleted", 0)
     info.append(tr(f"今日 AI 已删 {removed} 条 · 其中刷屏 {floods} 条 · 禁言 {mutes} 次",

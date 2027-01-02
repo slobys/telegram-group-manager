@@ -6,10 +6,10 @@ import time
 
 from ..moderation import compact, normalize, _LINK, _MENTION
 from ..promotion import earnings_teaser
-from . import ollama, providers, rules, unified
+from . import deep, ollama, providers, rules, unified
 
 MODES = {"conservative": ("保守", "Conservative"), "enhanced": ("智能增强", "Enhanced"),
-         "strict": ("严格", "Strict")}
+         "strict": ("严格", "Strict"), "proactive": ("主动审核", "Proactive")}
 STATES = {
     "flood": ("AI 确认重复刷屏，仅删相关消息", "AI-confirmed repeated spam, delete only"),
     "local_pair": ("本地组合，仅删当条", "Local match, delete only"),
@@ -22,6 +22,7 @@ STATES = {
 # Negative evidence only. No list of mandatory ad phrases.
 _CONTEXT = re.compile(
     r"求证|谁知道|听说|看到|收到|他说|例子|样例|不要|测试|无关|不是|拒绝|不能|勿信|别信|怎么|请教|求助|求推荐|举报|警惕|提醒|避坑|防骗|骗子|骗局|转述|示例|样本|群规|转发|"
+    r"(?:能买|合适|划算|靠谱|值得|推荐|适合)[吗么]|值得买|值不值|贵不贵|哪家|怎么买|怎么样|"
     r"交流会|技术交流|讨论|测评|评测|心得|教程|排查|分享|刚买|聊聊|我觉得|[?？]|"
     r"晚安|早上好|晚上好|大家好|注意保暖|天气|谢谢大家|新年快乐|节日快乐|"
     r"\b(?:good morning|good evening|thanks everyone|happy new year)\b|"
@@ -35,6 +36,10 @@ _CATEGORIES = frozenset(("commercial","proxy","redirect","sales","gambling","adu
 def cutoffs(conf):
     """Return direct and second-opinion thresholds, respecting stricter group policies."""
     floor = unified.screening(conf)["threshold"]
+    if conf["decision_mode"] == "proactive":
+        # The final verdict must meet the group floor. Only the *first* vote
+        # may be below it, and a stricter custom floor still applies to both.
+        return max(.95, floor), .85 if floor <= .95 else floor
     direct, check = (.95, .90) if conf["decision_mode"] == "strict" else (.98, .95)
     return max(floor, direct), max(floor, check)
 
@@ -42,7 +47,7 @@ def cutoffs(conf):
 _CASUAL = re.compile(
     r"""[<>《》⚠🚫"'\x60]|^[/@]|请|求|哪里|多少|能不能|是不是|可以吗|有谁知道|有没有人知道|是真的吗|"""
     r"谢谢|你好|辛苦|收到|恭喜|晚安|早安|哈哈|加油|打卡|签到|祝福|生日快乐|新年好|节日好|欢迎|帮忙|"
-    r"能买吗|值得买|[\r\n]|\b(?:hello|thanks|congrats|welcome|happy|morning)\b", re.I)
+    r"[\r\n]|\b(?:hello|thanks|congrats|welcome|happy|morning)\b", re.I)
 
 
 def borderline(text):
@@ -120,6 +125,29 @@ class Independent:
     """Shared decisions for real-time results, scheduled checks and manual catch-up."""
     def __init__(self, ai):
         self.ai, self.repo, self.bot = ai, ai.repo, ai.bot
+        self.retry_at = 0
+
+    def retry_due(self):
+        """One fresh verification for a temporary failure. Never replay a disagreement."""
+        now=int(time.time())
+        if now<self.retry_at or self.ai.waiting or self.ai.verdicts:
+            return
+        self.retry_at=now+15
+        rows=self.repo.db.execute(
+            "SELECT * FROM ai_cases WHERE stage='verify_wait' AND next_at<=? ORDER BY next_at LIMIT 2",
+            (now,)).fetchall()
+        for row in rows:
+            saved=json.loads(row["previous"])
+            self.repo.update_case(row["id"],stage="none",previous="{}",next_at=0)
+            cid=row["chat_id"]
+            case=self.repo.case(cid,row["id"])
+            conf=self.repo.config(cid)
+            if (not deep.proactive(conf) or saved.get("revision")!=conf["revision"]
+                    or not self.eligible(case,conf) or case["ai_check"]!="unavailable"
+                    or decision(conf,case)!="checking"):
+                continue
+            self.bot.store.stat(cid,"proactive_retry")
+            self.consider(case,conf,thread=saved["thread"],retry=True)
 
     def eligible(self, case, conf):
         cid, mid, uid = case["chat_id"], case["message_id"], case["user_id"]
@@ -163,7 +191,7 @@ class Independent:
                 self.consider(case,conf,thread=item["thread"],nickname_hint=hint,sent=item.get("repeat_sent"))
         return True
 
-    def consider(self, case, conf, *, protected=False, thread=0, nickname_hint="", sent=None):
+    def consider(self, case, conf, *, protected=False, thread=0, nickname_hint="", sent=None, retry=False):
         cid, uid = case["chat_id"], case["user_id"]
         if bool(nickname_hint)!=(case["reason"]==rules.NICKNAME_CASE):
             return False
@@ -193,7 +221,8 @@ class Independent:
         # Same provider and same descriptor, without the first result or a raw name.
         item = dict(cid=cid,mid=case["message_id"],uid=uid,version=case["version"],
                     text=case["text"],targets=[],fingerprint=case["fingerprint"],verify_id=case["id"],
-                    nickname_hint=nickname_hint,repeat_sent=sent,revision=conf["revision"],expires=time.monotonic()+180)
+                    nickname_hint=nickname_hint,repeat_sent=sent,revision=conf["revision"],expires=time.monotonic()+180,
+                    retry=retry,thread=thread)
         system=providers.prompt(providers.VERIFY_SYSTEM,nickname_hint)
         key = hashlib.sha256(json.dumps([system, profile.signature,cid,thread,
                                         item["revision"],item["version"],item["text"]]).encode()).hexdigest()
@@ -221,9 +250,17 @@ class Independent:
                 or decision(conf,case)!="checking"):
             self.repo.update_case(case["id"],ai_check="unavailable",status=unresolved)
             self.bot.store.stat(cid,"guard_verify_failed")
+            if (not verdict and not item.get("retry") and not item.get("nickname_hint")
+                    and deep.proactive(conf) and item["revision"]==conf["revision"]
+                    and not case["history_sent"] and self.eligible(case,conf)):
+                self.repo.update_case(case["id"],stage="verify_wait",next_at=int(time.time())+300,
+                                      previous=json.dumps(dict(revision=conf["revision"],thread=item["thread"])))
             return
         score=verdict["confidence"]
-        if verdict["label"]=="ad" and score>=cutoffs(conf)[1] and same_intent(case["category"],verdict):
+        required = cutoffs(conf)[1]
+        if conf["decision_mode"] == "proactive":
+            required = max(required, unified.screening(conf)["threshold"])
+        if verdict["label"]=="ad" and score>=required and same_intent(case["category"],verdict):
             self.remove(case,conf,"verified",score,sent=item.get("repeat_sent"))
         else:
             self.repo.update_case(case["id"],ai_check="disagree",check_score=score,status=unresolved)
