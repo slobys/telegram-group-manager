@@ -5,7 +5,7 @@ import math
 import re
 import time
 import uuid
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from itertools import islice
 
 from ..moderation import compact
@@ -20,6 +20,10 @@ CAPACITIES = (200, 500, 1000)
 LIMITS = {"sweep_minutes": INTERVALS, "sweep_count": COUNTS, "sweep_capacity": CAPACITIES}
 CAPACITY = max(CAPACITIES)
 MAX_CHATS = 48
+REPLY_WINDOW = 30 * 60
+# Match a narrow class of repeated endorsements, never infer an offence from
+# the channel's topic, a name, a single reply or the quoted author's words.
+_ENDORSEMENT = re.compile(r"(?:(?:真|太|超|很|特别|非常|超级|真的)?(?:好看|精彩|刺激|过瘾|好玩|好听|好用|不错|给力)(?:啊|呀|了|哦)?|(?:快|赶紧|一定要|值得)(?:去|来|点开)?看(?:看|一下)?)")
 RECHECK_LIMIT = 20
 RECHECK_SCAN = 100
 BATCH = 8
@@ -84,6 +88,38 @@ def payload(profile, posts, *, instructions=_PROMPT):
             "format": _SCHEMA, "options": {"temperature": 0, "num_predict": min(512, profile.output_tokens)}}
 
 
+# Synthetic samples only. Expected answers stay on the poller, never in a prompt.
+_DIAGNOSTIC = (
+    ("全新设备清仓，库存大量低价出，私聊下单", True),
+    ("求个能用的开源工具，别发广告", False),
+    ("想先挑配置再下单？来问我拿货", True),
+    ("两款路由器差价两百，家用选哪个合适？", False),
+    ("零基础教做手工，成品保底回收", True),
+    ("有人私聊我说保底回收，大家别信", False),
+)
+
+
+def diagnostic_batch(profile, conf):
+    size=min(len(_DIAGNOSTIC),profile.output_tokens//32)
+    posts=[dict(index=i, topic=0, author=i, text=text) for i,(text,_) in enumerate(_DIAGNOSTIC[:size])]
+    return payload(profile,posts,instructions=_PROMPT+(proactive.GUIDE if deep.proactive(conf) else "")), size
+
+
+def diagnostic_report(hits, size, chinese):
+    lines=["🧪 模型识别自测 · 模拟消息" if chinese else "🧪 Model check · synthetic posts"]
+    missed=flagged=0
+    for i,(text,ad) in enumerate(_DIAGNOSTIC[:size]):
+        score=hits.get(i,(0,None))[0]
+        missed+=ad and not score
+        flagged+=not ad and bool(score)
+        expected=("广告" if ad else "正常") if chinese else ("Ad" if ad else "Normal")
+        result=str(score)+"%" if score else ("未报" if chinese else "No hit")
+        lines.append(f"{expected} → {result} · {text}")
+    lines.append((f"广告未报 {missed} 条，正常被标记 {flagged} 条。仅测批量模型输出，不执行处罚，分数不代表实群准确率。"
+                  if chinese else f"Missed ads {missed}, normal posts flagged {flagged}. Batch model only. No action or live accuracy estimate."))
+    return "\n".join(lines)
+
+
 def parse(raw, count):
     if not isinstance(raw, str) or len(raw) > 4096:
         raise ValueError("invalid_output")
@@ -133,6 +169,7 @@ class Sweeps:
         self.repo = ai.repo
         self.bot = ai.bot
         self.groups = OrderedDict()
+        self.replies = OrderedDict()
         self.next_tick = 0
 
     def available(self, cid, conf):
@@ -140,38 +177,129 @@ class Sweeps:
                     and conf["daily_tokens"] and not self.ai.config.error and self.bot.access.models(cid)
                     and ollama.local(self.ai.config.profiles.get(conf["profile"])))
 
+    def expire_replies(self):
+        cutoff=time.monotonic()-REPLY_WINDOW
+        for cid,bucket in list(self.replies.items()):
+            while bucket and next(iter(bucket.values()))["stamp"] < cutoff:
+                bucket.popitem(last=False)
+            if not bucket:
+                del self.replies[cid]
+
+    def channel_replies(self, item, message, conf):
+        """Find repeated endorsements of the exact same external post, without reading the quote."""
+        post=rules.external_post(message)
+        cid,mid,uid=item["cid"],item["mid"],item["uid"]
+        text=message.get("text") or ""
+        if (not post or not deep.proactive(conf) or not deep.active(conf) or not conf["local_enabled"]
+                or not self.available(cid,conf) or not text or len(text)>20 or re.search(r"[?？❓❔⁉]",text)
+                or not _ENDORSEMENT.fullmatch(compact(text))
+                or item["forwarded"] or item["has_contact"] or message.get("reply_to_message")
+                or any(message.get(k) for k in ("video","photo","document","reply_markup","media_group_id","via_bot"))
+                or any(e.get("type") not in ("bold","italic","underline","custom_emoji") for _,e in rules._entities(message))
+                or self.bot.store.pending(cid,uid)):
+            return False
+        sent=message.get("date",item["received"])
+        if type(sent) is not int or not 0<=item["received"]-sent<=REPLY_WINDOW:
+            return False
+        admins=self.bot._get_admins(cid)
+        if admins is None or uid in admins:
+            return False
+        bucket=self.replies.setdefault(cid,OrderedDict())
+        self.replies.move_to_end(cid)
+        while len(self.replies)>MAX_CHATS:
+            self.replies.popitem(last=False)
+        if mid in bucket:
+            return True
+        now=time.monotonic()
+        bucket[mid]={k:item[k] for k in ("cid","mid","uid","version","fingerprint","thread")}
+        bucket[mid].update(stamp=now,sent=sent,revision=conf["revision"],observing=item["observing"])
+        while len(bucket)>min(conf["sweep_capacity"],128):
+            bucket.popitem(last=False)
+        self.ai.trace.mark(item,"channel_repeat")
+        # Identical reply, source post and topic are bound into the version.
+        matches=[r for r in bucket.values() if r["version"]==item["version"] and r["uid"] not in admins
+                 and r["revision"]==conf["revision"] and r["observing"]==item["observing"]
+                 and now-r["stamp"]<=REPLY_WINDOW and item["received"]-r["sent"]<=REPLY_WINDOW]
+        if len(matches)<MIN_COPIES:
+            return True
+        matches=[r for r in matches[-RECHECK_LIMIT:] if self.valid(r)]
+        if not any(r["mid"]==mid for r in matches):
+            return True
+        matches.sort(key=lambda r:(r["sent"],r["mid"]))
+        counts=Counter(r["uid"] for r in matches)
+        paired=bool(conf["cross_authors"] and sum(n>=2 for n in counts.values())>=2)
+        minimum=2 if paired else MIN_COPIES
+        if counts[uid]<minimum:
+            return True
+        # Check the group's own linked channel only once there is real evidence.
+        chat=self.bot.api.safe("getChat",chat_id=cid)
+        if (not isinstance(chat,dict) or chat.get("type") not in ("group","supergroup")
+                or chat.get("linked_chat_id")==post[0]):
+            self.ai.trace.mark(item,"protected")
+            return True
+        settings=self.bot.store.settings(cid)
+        cleanup=(conf["sweep_cleanup"] and self.can_remove(cid,conf)
+                 and not (paired and settings["cross_flood_mode"]=="observe"))
+        participants=[r for r in matches if counts[r["uid"]]>=minimum and (paired or r["uid"]==uid)]
+        for ref in participants:
+            if ref is participants[0] and settings["cross_first_mode"]=="always":
+                self.ai.trace.mark(ref,"first")
+                continue
+            if unified.active(conf) and not conf["unified_history"] and ref["mid"]!=mid:
+                continue
+            bucket.pop(ref["mid"],None)
+            case=self.repo.record(dict(ref,text="",targets=[]),dict(label="uncertain",confidence=0,
+                                  category="flood",reason="external_flood"),"sweep","needs_review")
+            self.bot.store.stat(cid,"sweep_hits")
+            self.bot.store.audit(cid,ref["mid"],ref["uid"],"AI 广告识别","observed","ai",
+                                 rule_key="flood",match_kind="sweep")
+            queued=cleanup and self.remove(case,conf)
+            self.ai.trace.mark(ref,"pending" if queued else "observed")
+        return True
+
     def forget(self, cid, ids=None):
         if self is self.ai.sweeps:
             self.ai.recent.forget(cid,ids)
         if ids is None:
+            self.replies.pop(cid,None)
             group = self.groups.pop(cid, None)
             if group:
                 group["rows"].clear()
                 group["due"].clear()
                 group["results"].clear()
                 group["history"].clear()
-        elif cid in self.groups:
-            group = self.groups[cid]
+        else:
+            group = self.groups.get(cid)
             for mid in ids:
+                self.replies.get(cid,{}).pop(mid,None)
+                if not group:
+                    continue
                 group.get("held",{}).pop(mid,None)
                 group["rows"].pop(mid, None)
                 group["due"].pop(mid, None)
                 group["history"].pop(mid, None)
 
     def reconfigure(self, cid, before, after):
+        self.replies.pop(cid,None)
         group = self.groups.get(cid)
         if not group:
             return
         changed = {k for k in before if before[k] != after[k]} - {"revision"}
         if (group["revision"] != before["revision"] or not self.available(cid, after)
-                or changed - deep.SETTINGS - {"ad_mode"} - LIMITS.keys() - HISTORY_SETTINGS - REPEAT_SETTINGS - {"decision_mode","sweep_cleanup","sweep_behavior"}):
+                or changed - deep.SETTINGS - {"ad_mode"} - LIMITS.keys() - HISTORY_SETTINGS - REPEAT_SETTINGS - {"decision_mode","sweep_cleanup","sweep_behavior","daily_tokens"}):
             for row in group["rows"].values():
                 self.ai.trace.mark(row,"stale")
             self.forget(cid)
             return
         # Changes to timing or decision policy must not discard unscreened messages.
         # An in-flight request under the old policy cannot authorize a new action.
-        group.pop("held",None)
+        if changed != {"daily_tokens"}:
+            group.pop("held",None)
+        if group["state"]=="budget" and after["daily_tokens"]>before["daily_tokens"]:
+            # Do not let a cap change shorten an unrelated transport backoff.
+            retry=group.pop("offline_until",0)
+            group.update(state="offline" if retry>time.monotonic() else "waiting", retry=retry)
+            group.pop("needed",None)
         if changed & (REPEAT_SETTINGS | {"decision_mode"}):
             for row in group["rows"].values():
                 row.pop("repeat_sent",None)
@@ -214,7 +342,7 @@ class Sweeps:
         cid, mid, uid = item["cid"], item["mid"], item["uid"]
         original = message.get("text") or message.get("caption") or ""
         if (item.get("forwarded")
-                or not original.strip() or original.lstrip().startswith("/") or message.get("via_bot")
+                or not original.strip() or rules.command_prefix(message, original) or message.get("via_bot")
                 or message.get("is_automatic_forward") or self.bot.store.pending(cid, uid)
                 or not self.available(cid, conf)):
             return
@@ -321,6 +449,11 @@ class Sweeps:
         if not group or not group["rows"] or group["revision"] != conf["revision"]:
             if not queued:
                 raise ValueError("sweep_empty")
+        elif (group["state"]=="offline" and not group["busy"]
+              and self.repo.usage(cid)["tokens"]>=conf["daily_tokens"]):
+            # A reduced cap can block even a manual retry. Keep the transport
+            # backoff and the outstanding IDs without scheduling another call.
+            group.update(state="budget",next=0,offline_until=group["retry"])
         elif group["next"] == 0 or group["due"] or group["retry"] > time.monotonic():
             if not queued:
                 raise ValueError("sweep_busy")
@@ -740,7 +873,8 @@ class Sweeps:
             while posts:
                 guide = proactive.GUIDE if deep.proactive(conf) else ""
                 body = payload(profile, posts, instructions=self.instructions+guide)
-                if self.repo.reserve(request_id, cid, profile, ollama.estimate(body), conf["daily_tokens"],
+                needed=ollama.estimate(body)
+                if self.repo.reserve(request_id, cid, profile, needed, conf["daily_tokens"],
                                      percent=self.budget_percent):
                     break
                 if any("recent" in post or "later" in post for post in posts):
@@ -753,8 +887,9 @@ class Sweeps:
             if not posts:
                 for item in items:
                     ai.trace.mark(item,"budget")
-                group.update(state="budget", retry=now+1800)
+                group.update(state="budget", retry=now+1800, needed=needed)
                 continue
+            group.pop("needed",None)
             keys = list(unique)[:len(posts)]
             # Only consume the FIFO prefix covered by the successful reservation.
             for pos, row in enumerate(items):
@@ -924,7 +1059,7 @@ class Sweeps:
         cid, uid, mid = case["chat_id"], case["user_id"], case["message_id"]
         return (case["source"] == "sweep" and (not case["history_sent"] or self.ai.history.current(case))
                 and case["status"] == "needs_review"
-                and case["stage"] == "none" and not case["strike"] and (case["text"] or case["reason"] in ("sweep_flood","sweep_copy"))
+                and case["stage"] == "none" and not case["strike"] and (case["text"] or case["reason"] in ("sweep_flood","sweep_copy","external_flood"))
                 and 0 <= int(time.time()) - case["created_at"] <= 86400
                 and self.repo.db.execute("SELECT 1 FROM ai_seen WHERE chat_id=? AND message_id=? "
                                          "AND user_id=? AND version=?", (cid, mid, uid, case["version"])).fetchone()
@@ -945,7 +1080,7 @@ class Sweeps:
             if cross_copy:
                 previous["cross_copy"]=True
         self.repo.update_case(case["id"], stage="delete_wait", status="pending",
-                              ai_check="flood" if case["reason"]=="sweep_flood" else "", previous=json.dumps(previous))
+                              ai_check="flood" if case["reason"] in ("sweep_flood","external_flood") else "", previous=json.dumps(previous))
         # The poller applies the standard retry and time limits on its next tick.
         # Never block a single poll by synchronously deleting a whole batch.
         return True

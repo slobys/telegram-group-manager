@@ -171,6 +171,12 @@ class GuardUI:
                       tr("请求 ","Requests ")+str(usage["requests"])+tr(" · 失败 "," · Failed ")+str(usage["failures"])+
                       f' · Tokens {usage["tokens"]}/{conf["daily_tokens"]}',
                       tr("待查 ","Queued ")+str(pending)+tr(" · 过期或超限 "," · Expired/full ")+str(stats.get("sweep_overflow",0)+stats.get("sweep_expired",0))]
+            if not management.proactive(conf):
+                lines.append(tr("未使用主动审核。需要扩大覆盖时，请在防护模式查看推荐参数。",
+                                "Proactive review is off. See Protection for recommended coverage."))
+            elif not ai.sweeps.available(cid,conf):
+                lines.append(tr("主动审核未能批量送审，请检查自动筛查和本地模型。",
+                                "Proactive batches are unavailable. Check the schedule and local model."))
             if management.proactive(conf):
                 queued=len(ai.sweeps.groups.get(cid,{}).get("held",{}))
                 lines.append(tr(f"主动审核 · 暂留 {queued} 条，等新证据再查",f"Proactive · {queued} held for new evidence"))
@@ -184,8 +190,26 @@ class GuardUI:
                 lines.append(tr("⚠️ 仅检测，不执行自动删除。","⚠️ Detection only."))
             if conf["decision_mode"]=="conservative":
                 lines.append(tr("⚠️ 保守模式下，模型独立判断仅供复核。","⚠️ Conservative mode. Model-only hits require review."))
+            if conf["enabled"]:
+                if self.bot.bot_can(cid,"can_delete_messages"):
+                    lines.append(tr("✅ 已确认删除消息权限","✅ Delete permission confirmed"))
+                else:
+                    lines.append(tr("⚠️ 无法确认删除权限，请检查机器人管理员权限。","⚠️ Could not verify delete permission. Check bot admin rights."))
             if usage["tokens"]>=conf["daily_tokens"]:
                 lines.append(tr("⚠️ 今日群额度已用完或为零。","⚠️ Group budget exhausted or zero."))
+            if models and profile and conf["enabled"] and conf["semantic_enabled"]:
+                left=max(0,conf["daily_tokens"]-usage["tokens"])
+                needed=ai.sweeps.groups.get(cid,{}).get("needed",0) if state=="budget" and pending else 0
+                used=ai.repo.db.execute("SELECT coalesce(sum(charged),0) FROM ai_requests WHERE profile=? AND day=?",
+                                        (profile.pool,usage["day"])).fetchone()[0]
+                if needed:
+                    lines.append(tr(f"单条预留约 {needed} Token，本群剩余 {left}。预留量不等于实际用量。",
+                                    f"One post needs a reservation of ~{needed} tokens. Group remaining {left}. Actual usage may differ."))
+                if left < max(1,needed):
+                    lines.append(tr("本群额度不足，可调高额度或等次日重试。","Insufficient group budget. Raise the cap or wait until tomorrow."))
+                    kb.append([b(tr("💰 每日额度","💰 Daily cap"),route("edit","budget"))])
+                if profile.daily_tokens-used < max(1,needed):
+                    lines.append(tr("⚠️ 模型共享额度不足，请联系部署者。","⚠️ Shared model budget insufficient. Contact the operator."))
             if not ai.sweeps.available(cid,conf) or not conf["sweep_cleanup"]:
                 lines.append(tr("⚠️ 批量补删未运行。","⚠️ Batch cleanup inactive."))
             if not conf["sweep_behavior"] or conf["management_mode"] not in management.ACTIVE or not conf["cross_authors"]:
@@ -197,6 +221,8 @@ class GuardUI:
             if not ids:
                 ids=[r["message_id"] for r in reversed(ai.repo.cases(cid,10))]
             lines += [f"#{mid} · "+tr(*management.REASONS[ai.trace.reason(ai.repo,cid,mid)]) for mid in reversed(ids)]
+            if models and local_model(profile) and conf["enabled"] and conf["semantic_enabled"]:
+                kb.append([b(tr("🧪 模型识别自测 · 1 次请求","🧪 Model check · 1 request"),route("run","audit_test"))])
             kb += [[b(tr("🔎 按消息编号查询","🔎 Look up message ID"),route("edit","diagnose"))],
                    [b(tr("📋 筛查记录","📋 Findings"),route("view","findings")),b(tr("📋 违规处理记录","📋 Cases"),route("view","cases"))],[manage_button]]
         elif tab=="home":
@@ -372,6 +398,10 @@ class GuardUI:
             if minutes and conf["sweep_behavior"]:
                 lines.append(tr("联查中 · 短广告二审。3 小时内同人同话题重复 3 条，AI 确认刷屏后可一起补删。",
                                 "Review short pitches twice. AI-confirmed spam from 3 copies by one sender in a topic within 3h can be removed together."))
+            if ready and management.proactive(conf) and management.active(conf) and conf["local_enabled"]:
+                lines.append(tr("外部频道同帖同短评 · 30 分钟内同人 3 次","Same external post and reply · 3 times by one member in 30 min")
+                             +(tr("，或两人各 2 次"," or twice each by two members") if conf["cross_authors"] else "")
+                             +tr("。只补删，不禁言。"," · Delete only."))
             if minutes:
                 trigger=tr(f"{minutes} 分钟",f"{minutes} min")
                 if count:
@@ -848,6 +878,7 @@ class GuardUI:
                 if case["source"]=="sweep":
                     why={"sweep_copy":tr("先前发布的同内容广告","Earlier copy of a confirmed ad"),
                          "context_review":tr("上下文审核","Context review"),
+                         "external_flood":tr("重复引用同一外部频道帖","Repeated external channel replies"),
                          "sweep_flood":tr("AI 识别重复刷屏","AI-detected repeated spam"),
                          "bait":tr("昵称与短句组合","Name and short text"),
                          "project":tr("疑似主页引流","Possible profile redirect")}.get(case["reason"],
@@ -864,6 +895,8 @@ class GuardUI:
                            "retrying":tr("等待重试","Retrying")}.get(case["status"],case["status"])
                     score=f" · {case['confidence']:.0%}" if case["confidence"] else ""
                     origin = tr("历史深查","Deep review") if case["history_sent"] else tr("定时筛查","Scheduled review")
+                    if case["reason"]=="external_flood":
+                        origin=tr("本地联查","Local check")
                     lines.append(f"#{case['id']} · "+origin+f" · {why} · {state}{score}"+f"\nID {case['user_id']} · msg {case['message_id']}\n{case['text'][:180]}")
                     if case["status"]=="needs_review":
                         if case["stage"]!="verify_wait" and (case["attempts"] or case["previous"]!="{}"):
@@ -874,7 +907,7 @@ class GuardUI:
                         if ai.sweeps.can_remove(cid,conf) and ai.sweeps.eligible(case):
                             controls.insert(0,b(tr("仅删此条","Delete only")+f" #{case['id']}",route("removehit",case["id"])))
                         kb.append(controls)
-                    if (case["reason"] in ("sweep_review","context_review","sweep_flood","sweep_copy")
+                    if (case["reason"] in ("sweep_review","context_review","sweep_flood","sweep_copy","external_flood")
                             and case["status"] in ("needs_review","deleted","confirmed") and case["stage"] in ("none","verify_wait")):
                         feedback=[b(tr("误判正常","Mark normal")+f" #{case['id']}",route("normal",case["id"]))]
                         if ai.sweeps.can_memorize(case):
@@ -1036,6 +1069,8 @@ class GuardUI:
                    "Only AI settings change. Enables AI local checks, semantic review and verification. Original filters and penalties remain independent."),
                 tr("AI 主动审核 · 最多 10 条上下文，跨账号联查 3 人。每 1 分钟或满 10 条筛查，每 3 小时增量深查。",
                    "Proactive · 10 context snippets, 3 authors. Check every 1 min or 10 posts, incremental review every 3h."),
+                tr("外部频道同帖同短评，30 分钟内同人 3 次或两人各 2 次，按补删设置处理，不禁言。",
+                   "Repeated endorsements of one external post in 30 min (3 by one member or 2 each by two) follow cleanup settings. No mute."),
                 tr("请先告知群成员。普通文字和说明也会分批发给本地 Ollama。脱敏片段在服务器最多保存 24 小时，可能随库备份。",
                    "Notify members first. Ordinary text and captions also go to local Ollama. Masked excerpts are stored up to 24h and may enter backups."),
                 tr("✅ 图片与二维码识别","✅ Images and QR") if all(checked["tools"].values()) else
@@ -1467,8 +1502,13 @@ class GuardUI:
                 if arg=="now":
                     if not self.bot.is_admin(cid,uid): raise ValueError("not_group_admin")
                     queued=self.bot.ai.sweeps.request(cid,conf)
-                    self.bot.answer(qid,self.text(uid,f"已提交 {queued} 条处理，请刷新查看结果",f"{queued} submitted. Refresh for results.")
-                                    if queued else self.text(uid,"已排队，请稍后刷新","Queued. Refresh shortly."))
+                    if queued:
+                        notice=self.text(uid,f"已提交 {queued} 条处理，请刷新查看结果",f"{queued} submitted. Refresh for results.")
+                    elif self.bot.ai.sweeps.status(cid)[4]=="budget":
+                        notice=self.text(uid,"等待额度，请查看漏删诊断","Waiting for budget. See Diagnostics.")
+                    else:
+                        notice=self.text(uid,"已排队，请稍后刷新","Queued. Refresh shortly.")
+                    self.bot.answer(qid,notice)
                     return self.show(uid,cid,"sweep",mid)
                 if arg=="batch":
                     if not self.bot.is_admin(cid,uid): raise ValueError("not_group_admin")
@@ -1554,7 +1594,7 @@ class GuardUI:
                 return self.preview(uid,cid,'configure',data,mid)
             if action=='run':
                 helper=self.bot.ai.assistant
-                if arg=='probe': helper.enqueue(cid,'probe',actor=uid)
+                if arg in ('probe','audit_test'): helper.enqueue(cid,arg,actor=uid)
                 elif arg=='summary': helper.summary(cid,uid)
                 else: raise ValueError('invalid_action')
                 return self.bot.answer(qid,self.text(uid,'已排队，结果将私聊发送。','Queued. Results will arrive privately.'))

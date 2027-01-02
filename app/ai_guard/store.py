@@ -504,7 +504,7 @@ class Repository:
         elif case["source"]=="sweep":
             from .sweeps import Sweeps
             if (case["stage"]!="none" and not (case["stage"] in ("mute_wait","verify_wait") and label=="normal")
-                    or case["reason"]!="sweep_review" and not (case["reason"] in ("sweep_flood","sweep_copy","context_review") and label=="normal")
+                    or case["reason"]!="sweep_review" and not (case["reason"] in ("sweep_flood","sweep_copy","context_review","external_flood") and label=="normal")
                     or label=="ad" and not Sweeps.can_memorize(case)):
                 raise ValueError("invalid_feedback")
         with self.transaction():

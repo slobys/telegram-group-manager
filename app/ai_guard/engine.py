@@ -151,6 +151,8 @@ class Controller:
             return
         if config['enabled']:
             self.bot.store.stat(cid,'guard_checked')
+            if message.get("external_reply") and self.sweeps.channel_replies(item,message,config):
+                return
             if config['local_enabled']:
                 item['exact_memory']=self.repo.exact_memory(cid,item['fingerprint'])
             if config['risk_enabled'] and config['ad_mode'] in ('enhanced','full'):
@@ -204,9 +206,11 @@ class Controller:
                 and self.sweeps.available(cid,config)
                 and not item.get("photo_id") and not item["forwarded"] and not item["has_contact"]
                 and not message.get("reply_markup") and not message.get("media_group_id")
-                and not rules.quoted_or_code(message) and item["local_text"].rstrip().endswith(("?","？"))
+                and not rules.quoted_or_code(message)
+                and (item["local_text"].rstrip().endswith(("?","？"))
+                     or deep.proactive(config) and rules.inviting_question(item["local_text"]))
                 and independent.borderline(item["local_text"]) and not item.get("exact_memory")):
-            live=config["ad_mode"]=="full"
+            live=config["ad_mode"]=="full" or deep.proactive(config) and rules.inviting_question(item["local_text"])
             gate=dict(gate,protected=False,local_ad=False,strong=False,normal=not live,
                       review=False,suspect=live,full_only=live)
         if config["enabled"]:
@@ -520,6 +524,7 @@ class Controller:
             self.next_expiry=time.monotonic()+60
             self.recent.expire()
             self.trace.expire()
+            self.sweeps.expire_replies()
         control_deadline=time.monotonic()+.25
         for _ in range(16):
             try: task=self.controls.get_nowait()
@@ -660,7 +665,7 @@ class Controller:
         for pending in sorted(self.waiting,key=lambda p:(p['kind']=='assistant',p.get("verify",False))):
             if pending['kind']=='assistant':
                 if (pending['expires']<time.monotonic() or
-                    self._slots(pending['profile'])):
+                    self._slots(pending['profile'], self.repo.config(pending["cid"]) if pending["op"]=="audit_test" else None)):
                     self.assistant.dispatch(pending)
                 continue
             if pending["kind"]=="model" and not pending.get("verify"):

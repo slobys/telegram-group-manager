@@ -110,6 +110,8 @@ def home(ai, cid, conf, models, profile, tr, button, route):
                                   (key, day)).fetchone()[0] >= limit for field, key, limit in (
                     ("chat_id", cid, conf["daily_tokens"]), ("profile", profile.pool, profile.daily_tokens))):
             status = tr("⚠️ 今日模型额度已用完", "⚠️ Daily model budget used up")
+        elif ai.sweeps.status(cid)[4]=="budget" and ai.sweeps.groups[cid]["rows"]:
+            status = tr("⚠️ 批量审核等待额度，请查看漏删诊断", "⚠️ Batch review needs budget. See Diagnostics")
     mode = penalty(conf, tr)
     if ai.bot.store.settings(cid)["observe_only"]:
         mode = tr("全局观察中，AI 仅检测", "Global observation · detect only")

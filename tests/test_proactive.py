@@ -34,6 +34,288 @@ class Proactive(fixture.base.checks.AIGuardFixture):
         self.configure(**{"decision_mode":"proactive","penalty_mode":"delete","sweep_cleanup":True,
                           "observe_only":False,"daily_tokens":150000,**opts})
 
+    def channel_reply(self, mid, uid, post=80, channel=-10041, text="好看", **kwargs):
+        chat={"id":channel,"type":"channel","title":"例子频道"}
+        external={"chat":chat,"message_id":post,
+                  "origin":{"type":"channel","chat":chat,"message_id":post}}
+        return self.group(text,mid=mid,uid=uid,external_reply=external,**kwargs)
+
+    def test_repeated_channel_replies_delete_only_repeaters_without_sending_quotes(self):
+        self.arm(history_enabled=True,penalty_mode="repeat",ai_repeat_mute=True,ai_repeat_count=2)
+        self.channel_reply(1,11)
+        for mid,uid in ((2,12),(3,13),(4,12),(4,12)):
+            self.channel_reply(mid,uid,quote={"text":"私人引用内容"})
+        self.flush()
+        self.removed()
+        self.channel_reply(5,13)
+        self.flush()
+        self.removed(2,3,4,5)
+        self.channel_reply(5,13)
+        self.flush()
+        self.removed(2,3,4,5)
+        self.assertFalse(self.batches or self.calls or self.verifications)
+        self.assertFalse(self.repo.usage(CID)["requests"])
+        self.assertFalse(self.ai.history.counts(CID,24)[0])
+        cases=self.repo.cases(CID)
+        self.assertTrue(all(c["reason"]=="external_flood" and not c["text"] and not c["ai_counted_at"] for c in cases))
+        self.assertNotIn("私人引用内容",str(cases))
+        self.assertNotIn("例子频道",str(cases))
+        self.click("view:findings")
+        self.assertIn("重复引用同一外部频道帖",self.actions("editMessageText")[-1]["text"])
+        self.repo.feedback(CID,cases[0]["id"],1,"normal")
+        for mid in range(6,9):
+            self.channel_reply(mid,14)
+        self.flush()
+        self.removed(2,3,4,5)
+        self.assertFalse(self.repo.memory(CID))
+
+    def test_external_sources_and_topics_are_isolated_and_ordinary_replies_stay_safe(self):
+        self.arm()
+        for mid in range(1,5):
+            self.group("好看",mid=mid,uid=12,reply_to_message={"message_id":99})
+            self.channel_reply(mid+5,12,post=mid+10)
+            self.channel_reply(mid+10,12,channel=-10060-mid)
+            self.channel_reply(mid+15,12,message_thread_id=mid)
+            self.channel_reply(mid+20,12,text="好看？")
+            self.channel_reply(mid+25,12,text="举报，大家别点")
+            self.group("好看",mid=mid+30,uid=12,external_reply={"origin":{"type":"user"}})
+        self.flush()
+        self.removed()
+        self.assertFalse(self.actions("getChat") or self.batches or self.calls)
+
+    def test_channel_reply_linked_admin_whitelist_and_observation_protections(self):
+        self.arm()
+        self.repo.list_change(CID,"user_white","12",1)
+        for mid in range(1,4):
+            self.channel_reply(mid,1)
+            self.channel_reply(mid+4,12)
+        with patch.object(self.api,"safe",return_value={"type":"supergroup","linked_chat_id":-10041}):
+            for mid in range(10,13):
+                self.channel_reply(mid,14)
+        self.flush()
+        self.assertFalse(self.repo.cases(CID))
+        self.configure(observe_only=True)
+        for mid in range(20,23):
+            self.channel_reply(mid,15)
+        self.flush()
+        self.removed()
+        self.assertEqual(len(self.repo.cases(CID)),3)
+        self.assertEqual({c["status"] for c in self.repo.cases(CID)},{"needs_review"})
+
+    def test_channel_replies_respect_disabling_cross_checks_expiry_edits_and_first_protection(self):
+        self.arm(cross_authors=0)
+        self.store.set(CID,"cross_first_mode","always")
+        for mid in range(1,5):
+            self.channel_reply(mid,11+mid%2)
+        self.flush()
+        self.removed()
+        self.channel_reply(1,12,post=880,edit=True)
+        self.channel_reply(5,12)
+        self.flush()
+        self.removed()
+        self.channel_reply(6,12)
+        self.flush()
+        self.removed(5,6)
+        for row in self.sweep.replies[CID].values():
+            row["stamp"]-=1900
+        self.sweep.expire_replies()
+        self.assertNotIn(CID,self.sweep.replies)
+        self.channel_reply(7,11)
+        self.flush()
+        self.removed(5,6)
+
+    def test_repeated_external_replies_revalidate_before_deletion(self):
+        self.arm()
+        for mid in range(1,4):
+            self.channel_reply(mid,13)
+        self.channel_reply(1,13,post=554,edit=True)
+        self.flush()
+        self.removed(2,3)
+        self.configure(sweep_behavior=False)
+        for mid in range(5,9):
+            self.channel_reply(mid,18)
+        self.flush()
+        self.removed(2,3)
+
+    def test_priced_service_invitation_uses_model_only(self):
+        self.arm()
+        self.group("找我拍照，一张一百块起。")
+        self.flush()
+        self.assertEqual(len(self.calls),1)
+        self.removed(1)
+        self.group("请问拍照一张一百块起贵不贵？",mid=2,uid=31)
+        self.flush()
+        self.removed(1)
+
+    def test_live_offer_pairs_verify_hook_and_never_require_local_rule(self):
+        self.arm(local_enabled=False)
+        samples=("教打TK粉，包回收","🌼大量黑USDT出售，正常使用，低价出",
+                 "/*代.开/增值税'专用,发票🌞#","想选好配置再下单？来问苹果17",
+                 "先问哪款有货，再约线下验苹果18","培训手作编织，包回收","新到库存大量投影仪低价转让")
+        for mid, text in enumerate(samples,1):
+            self.group(text,mid=mid,uid=100+mid)
+            self.flush()
+        self.removed(*range(1,len(samples)+1))
+        self.assertEqual(len(self.calls),len(samples))
+        self.assertEqual(len(self.verifications),1)
+        self.assertIn("来问",self.verifications[0][0])
+        self.now()
+        self.assertFalse(self.batches)
+        self.assertFalse(self.actions("restrictChatMember"))
+        self.assertFalse(self.repo.memory(CID))
+
+    def test_invitations_and_price_lists_require_agreement(self):
+        self.arm()
+        self.second=.31
+        self.group("想选好配置再下单？来问苹果17",mid=1)
+        self.flush()
+        self.group("苹果17四千多，苹果18五千多",mid=2,uid=102)
+        self.now(hit(0,score=99))
+        self.assertEqual(len(self.verifications),2)
+        self.assertEqual({c["ai_check"] for c in self.repo.cases(CID)},{"disagree"})
+        self.removed()
+
+    def test_ordinary_requests_commands_and_quotes_are_not_solicitations(self):
+        from app.promotion import invoice_pitch
+        self.arm()
+        sample="代.开/增值税'专用,发票"
+        for mid,text in enumerate(("💰AI短剧 求个能看的 别广告🤔","4","/ask "+sample,
+                                   "/usr/bin/"+sample,"/*"+sample+"*/","//"+sample,
+                                   "请问哪款有货？来问大家选哪个合适","我想买个手机，预算四千，哪个合适？",
+                                   "举报这条：想下单？来问我拿货","随时可约"),1):
+            self.assertFalse(invoice_pitch({"text":text}))
+            self.group(text,mid=mid,uid=100+mid)
+        for mid,entity in enumerate(("code","bot_command","blockquote"),20):
+            self.group("/*"+sample,mid=mid,uid=mid,entities=[{"type":entity,"offset":0,"length":2}])
+        self.flush()
+        self.assertFalse(self.calls)
+        self.assertTrue(set(self.sweep.groups.get(CID,{}).get("rows",{})) <= {10})
+        if self.sweep.status(CID)[0]:
+            self.now(hit(0,score=99))
+        self.removed()
+
+    def test_live_false_positives_do_not_turn_requests_into_sellers(self):
+        self.arm(management_mode="live")
+        for mid,text in enumerate(("想买手机？来问大家该买哪款","今晚的课谁有空？来问大家参加吗",
+                                   "求个不带广告的短剧，帮忙推荐一下","哪款有货，线下验机可靠吗",
+                                   "求个能看的 别广告","清纯甜心","随时可约"),1):
+            self.group(text,mid=mid,uid=30+mid)
+            self.flush()
+        self.assertTrue(self.calls)
+        self.removed()
+
+    def test_fresh_offers_in_batch_after_live_failure_preserve_vetoes(self):
+        self.arm(local_enabled=False)
+        self.ai.classifier=lambda *a: (_ for _ in ()).throw(providers.ProviderError("offline"))
+        self.group("想选好配置再下单？来问苹果17")
+        self.flush()
+        self.assertEqual(self.sweep.status(CID)[0],1)
+        self.ai.cooldown.clear()
+        self.now(hit(0,score=97))
+        self.removed(1)
+        self.assertEqual(len(self.verifications),1)
+        self.assertFalse(self.actions("restrictChatMember"))
+
+    def test_disguised_availability_shares_only_the_descriptor(self):
+        self.arm()
+        self.group("随时可约",**{"from":{"id":2,"first_name":"某成员（清纯36E甜心女神）"}})
+        self.flush()
+        self.assertEqual(self.calls,[{"content":"随时可约","nickname_hint":"清纯甜心"}])
+        self.removed(1)
+        self.assertFalse(self.repo.memory(CID))
+        self.assertNotIn("36e",str(self.repo.cases(CID)).lower())
+
+    def test_increase_budget_resumes_blocked_batch_without_manual_resubmit(self):
+        self.arm(daily_tokens=1000)
+        self.group(PITCH)
+        self.now(hit())
+        self.assertEqual(self.sweep.status(CID)[4],"budget")
+        self.assertFalse(self.batches)
+        self.click("view:home")
+        self.assertIn("等待额度",self.actions("editMessageText")[-1]["text"])
+        self.click("view:diagnostic")
+        screen=self.actions("editMessageText")[-1]
+        self.assertIn("单条预留",screen["text"])
+        self.assertIn("本群额度不足",screen["text"])
+        self.assertIn("删除消息权限",screen["text"])
+        self.assertIn("edit:budget",str(screen["reply_markup"]))
+        self.configure(daily_tokens=20000)
+        self.flush()
+        self.assertEqual(self.sweep.status(CID)[:3],(0,1,1))
+        self.assertEqual(len(self.batches),1)
+        self.removed(1)
+        self.now()
+        self.removed(1)
+        self.assertEqual(len(self.batches),1)
+
+    def test_model_diagnostic_synthetic_only_private_metered_and_no_penalty(self):
+        self.arm()
+        self.group("这是不应出现在测试请求里的群消息")
+        self.click("view:diagnostic")
+        self.assertIn("run:audit_test",str(self.actions("editMessageText")[-1]["reply_markup"]))
+        self.hits=[hit(0), hit(1,score=72), hit(2)]
+        self.click("run:audit_test")
+        self.flush()
+        self.click("run:audit_test")
+        self.flush()
+        self.assertEqual(len(self.batches),1)
+        self.assertEqual(len(self.batches[0]),6)
+        self.assertNotIn("测试请求",str(self.batches))
+        self.assertTrue(all(set(row)=={"index","author","topic","text"} for row in self.batches[0]))
+        report=self.actions("sendMessage")[-1]
+        self.assertEqual(report["chat_id"],1)
+        self.assertIn("广告未报 1 条，正常被标记 1 条",report["text"])
+        self.assertEqual(self.repo.usage(CID)["tokens"],80)
+        self.assertEqual(self.sweep.status(CID)[0],1)
+        self.assertFalse(self.repo.cases(CID))
+        self.removed()
+
+    def test_model_diagnostic_respects_cap_and_authorization(self):
+        self.arm(daily_tokens=500)
+        with patch.object(self.bot,"is_admin",return_value=False):
+            with self.assertRaisesRegex(ValueError,"not_group_admin"):
+                self.ai.assistant.enqueue(CID,"audit_test",actor=6)
+        self.click("run:audit_test")
+        self.flush()
+        self.assertFalse(self.batches)
+        self.assertIn("额度不足",self.actions("sendMessage")[-1]["text"])
+        self.assertFalse(self.repo.usage(CID)["requests"])
+        self.removed()
+
+    def test_diagnostics_distinguish_shared_pool_and_missing_permissions(self):
+        from dataclasses import replace
+        self.arm()
+        profile=self.ai.config.profiles["home"]
+        self.ai.config.profiles["home"]=replace(profile,daily_tokens=2000)
+        self.group(PITCH)
+        self.now(hit())
+        self.assertEqual(self.sweep.status(CID)[4],"budget")
+        with patch.object(self.bot,"bot_can",return_value=False):
+            self.click("view:diagnostic")
+        screen=self.actions("editMessageText")[-1]
+        self.assertIn("无法确认删除权限",screen["text"])
+        self.assertIn("模型共享额度不足",screen["text"])
+        self.assertNotIn("本群额度不足",screen["text"])
+        self.assertNotIn("edit:budget",str(screen["reply_markup"]))
+        self.assertFalse(self.batches)
+        self.removed()
+
+    def test_zero_budget_or_edit_cannot_resurrect_old_posts(self):
+        self.arm(daily_tokens=1000)
+        self.group(PITCH)
+        self.now(hit())
+        self.group("谢谢",edit=True)
+        self.configure(daily_tokens=25000)
+        self.flush()
+        self.configure(daily_tokens=1000)
+        self.group(OTHER,mid=2)
+        self.now(hit())
+        self.configure(daily_tokens=0)
+        self.configure(daily_tokens=25000)
+        self.flush()
+        self.assertFalse(self.batches)
+        self.removed()
+
     def test_unknown_intents_no_local_keywords_and_score_bands(self):
         self.arm(local_enabled=False)
         for i,txt in enumerate((PITCH,OTHER,THIRD),1):

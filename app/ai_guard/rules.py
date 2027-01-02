@@ -7,7 +7,8 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 
 from ..moderation import normalize, compact, extract_domains, obfuscated_domains, _MENTION, _entities, _LINK
-from ..promotion import detect as promotion_detect, contact_pitch, implicit_offer, quoted_or_code, _PHONE_MODEL, _DISCOUNT
+from ..promotion import command_prefix, review_body, detect as promotion_detect, contact_pitch, implicit_offer, quoted_or_code, _PHONE_MODEL, _DISCOUNT
+from . import deep
 from ..variants import aliases, simplify, join_short_gaps
 
 _CTA = re.compile(r"私聊|私信|加我|加群|进群|入群|扫码|联系(?:我|客服)|立即(?:购买|下单)|领取|欢迎订阅|加入.{0,8}群|\b(?:dm me|pm me|buy now|join us|contact me)\b", re.I)
@@ -20,6 +21,7 @@ _OFFER = re.compile(r"出售|售卖|另售|接单|现货|欢迎订阅|限时促�
 
 
 _REPORT = re.compile(
+    r'(?:求个|求一[个款份]|求推荐|求分享|求资源|有没有|想找|推荐一[个款]).{0,32}(?:别发?广告|不要广告|无广告|不带广告|拒绝广告|别推广)|'
     r'(?:有人|别人|骗子|收到|群里).{0,16}(?:发|私聊|私信|广告|说|骗)|我被私聊|原文是|'
     r'举报|别信|勿信|不要相信|不要参与|诈骗(?:吗|么|示例)|是不是(?:骗子|骗局|诈骗)|'
     r'真假|真的假的|避雷|靠谱吗|广告样本|反诈|我(?:买过|用过|试过|之前买|刚买|上次买)|'
@@ -34,7 +36,7 @@ _DEST = re.compile(r'@[a-z0-9_]{4,32}|(?:https?://|t\.me/)[^\s，。]+', re.I)
 # Only the matching descriptor is supplied to a model. Never serialize the
 # sender's free-form name, handle, links or ID as part of a classification.
 _NAME_DESCRIPTOR = re.compile(r"(?:软萌|清纯)(?:甜心|甜妹)")
-_AVAILABILITY = re.compile(r"(?:当前|现在|今天|今晚)(?:有空|空闲|可约)")
+_AVAILABILITY = re.compile(r"(?:(?:当前|现在|今天|今晚)(?:有空|空闲|可约)|随时可约)")
 NICKNAME_CASE = "nickname_availability"
 # A finite descriptor, never arbitrary profile text. Require a seller identity
 # AND a matching standalone offer. Neither may supply words for the other.
@@ -96,6 +98,8 @@ def nickname_hint(message):
     if _REPORT.search(name) or _WARNING.search(name) or re.search(r"警示|提醒|不是|请勿|勿扰|防骗|别买|小心|曝光|举报|禁止|抵制|拒绝|打假|诈骗|骗子",name):
         return ""
     if available:
+        # Discard inserted measurements, never send them or the surrounding name.
+        name=re.sub(r"((?:清纯|软萌))[2-4]\d[a-h](?=甜心|甜妹)",r"\1",name)
         match=_NAME_DESCRIPTOR.search(name)
         return match[0] if match else ""
     return next((hint for hint,pattern in pairs if pattern.search(name)),"")
@@ -136,6 +140,23 @@ def compile_patterns(patterns):
     return tuple(_compile(p) for p in patterns)
 
 
+def external_post(message):
+    """Only Telegram-supplied channel post IDs. Never infer a target from a title or quote."""
+    external=message.get("external_reply") or {}
+    origin=external.get("origin") or {}
+    if origin.get("type")!="channel":
+        return None
+    chat=origin.get("chat") or {}
+    channel,post=chat.get("id"),origin.get("message_id")
+    actual=external.get("chat",chat) or {}
+    if (chat.get("type")!="channel" or type(channel) is not int or channel>=0
+            or channel==message["chat"]["id"] or type(post) is not int or post<=0
+            or actual.get("type")!="channel" or actual.get("id")!=channel
+            or external.get("message_id",post)!=post):
+        return None
+    return channel,post
+
+
 def prepare(message, limit=800, *, fingerprint_only=False):
     original=str(message.get('text') or message.get('caption') or '')[:4096]
     buttons=[b for row in (message.get('reply_markup') or {}).get('inline_keyboard',[])[:20]
@@ -173,6 +194,9 @@ def prepare(message, limit=800, *, fingerprint_only=False):
     # old results without recording another member's text or changing plain IDs.
     if quoted_or_code(message):
         body['quoted']=True
+    if post:=external_post(message):
+        # Bind edits and corrections to one destination. Only the digest survives.
+        body["external_post"]=[*post,message.get("message_thread_id",0)]
     if message.get('media_group_id'):
         body['album']=True
     if any(message.get(k) for k in ('forward_from_chat','forward_date','is_automatic_forward','via_bot')):
@@ -227,12 +251,36 @@ def normalize_domain(value):
     return domain(value)
 
 
+def inviting_question(text):
+    """A hook followed by the author's own invitation. Still requires independent review."""
+    head,sep,tail=normalize(text).partition("?")
+    return bool(sep and len(compact(head)) >= 3 and "?" not in tail
+                and re.match(r"^(?:来问|来找|找我|联系我|私聊我|私信我|扫码|加我|戳我|咨询我|立即下单|点我)",tail.strip())
+                and not re.search(r"哪里|谁能|哪家|有人|请教|求助|哪款|哪个|能不能|还是|是否|靠谱吗",head)
+                and not re.search(r"来问(?:下|一下|各位|大家|群友)|哪款|哪个|怎么|请教|[吗么呢]$",tail))
+
+
+def offer_intent(text):
+    """Paired clues prioritize live classification only, never local proof or a strike."""
+    if len(text)>240:
+        return False
+    line=compact(text)
+    return bool(
+        re.search(r"找我|联系我|我接单|找我约|预约我",line)
+        and re.search(r"[零一二两三四五六七八九十百千万0-9]{1,8}(?:元|块)钱?起",line)
+        or re.search(r"出售|售卖|转让|出货|批发|抛售",line) and re.search(r"大量|低价|现货|保真|长期|特价|优惠",line)
+        or re.search(r"教|带你|培训|指导",line) and re.search(r"包回收|保底|高价收|包变现|保证收益",line)
+        or re.search(r"下单|订购|拿货|购买",line) and re.search(r"来问|找我|联系我|私信|戳我|咨询我",line)
+        or re.search(r"有货|现货|到货|拿货",line) and re.search(r"线下验|面交|约线下|到店验|当面交易",line))
+
+
 def signals(item, config, black=(), white=()):
     text=aliases().rewrite(join_short_gaps(simplify(item.get('local_text') or item['text'])))
     mode=config.get('ad_mode','enhanced')
     live_caption=config.get("management_mode")=="live" and bool((item["message"].get("caption") or "").strip())
     full=(mode=='full' and (bool((item['message'].get('text') or '').strip()) or live_caption)
-          and not text.lstrip().startswith('/') and (not item.get('photo_id') or live_caption))
+          and not command_prefix(item["message"], item.get("local_text") or item["text"])
+          and (not item.get('photo_id') or live_caption))
     prose=_LINK.sub(' ',text)
     warning=bool(_WARNING.search(prose))
     question=bool(_QUESTION.search(prose) or re.search(r'[?？]',prose))
@@ -330,6 +378,12 @@ def signals(item, config, black=(), white=()):
         suspect=score>=config.get('review_score',60)
     if question and not cta and not entry and not direct and not (sell and contact):
         suspect=False
+    if (deep.proactive(config) and mode in ("enhanced","full") and not suspect and not ambiguous and not item.get("forwarded")
+            and not quoted_or_code(item["message"]) and not item.get("photo_id")
+            and not command_prefix(item["message"], item.get("local_text") or item["text"])
+            and offer_intent(prose)):
+        labels.append("offer_intent")
+        suspect=True
     # Without model access or review the ambiguous case still cannot be auto-penalised.
     review=bool(ambiguous and suspect)
     if review and not config.get('second_review',True):

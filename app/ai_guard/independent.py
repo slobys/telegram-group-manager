@@ -22,7 +22,7 @@ STATES = {
 # Negative evidence only. No list of mandatory ad phrases.
 _CONTEXT = re.compile(
     r"求证|谁知道|听说|看到|收到|他说|例子|样例|不要|测试|无关|不是|拒绝|不能|勿信|别信|怎么|请教|求助|求推荐|举报|警惕|提醒|避坑|防骗|骗子|骗局|转述|示例|样本|群规|转发|"
-    r"(?:能买|合适|划算|靠谱|值得|推荐|适合)[吗么]|值得买|值不值|贵不贵|哪家|怎么买|怎么样|"
+    r"(?:能买|合适|划算|靠谱|值得|推荐|适合)[吗么]|值得买|值不值|贵不贵|哪家|怎么买|怎么样|哪个|选哪|比价|预算|差价|参考价|哪款.{0,24}(?:可靠吗|靠谱|合适|好用)|"
     r"交流会|技术交流|讨论|测评|评测|心得|教程|排查|分享|刚买|聊聊|我觉得|[?？]|"
     r"晚安|早上好|晚上好|大家好|注意保暖|天气|谢谢大家|新年快乐|节日快乐|"
     r"\b(?:good morning|good evening|thanks everyone|happy new year)\b|"
@@ -52,13 +52,14 @@ _CASUAL = re.compile(
 
 def borderline(text):
     """A complete short post or rhetorical question, eligible for a blind second opinion only."""
-    text=normalize(text)
-    if not 4 <= len(text) <= 240:
+    text=rules.review_body(normalize(text))
+    if not 4 <= len(text) <= 240 or rules._NAME_DESCRIPTOR.fullmatch(compact(text)):
         return False
-    body=text.removesuffix("?").strip()
+    invitation=rules.inviting_question(text)
+    body=(text.replace("?"," ") if invitation else text.removesuffix("?")).strip()
     letters=len(re.findall(r"[^\W\d_]",body))
     size=len(compact(body))
-    if (size<4 or letters<2 or not (text.endswith("?") or size<8 or letters<5)
+    if (size<4 or letters<2 or not (invitation or text.endswith("?") or size<8 or letters<5)
             or rules.availability(body) or _CASUAL.search(body)
             or _LINK.search(body) or _MENTION.search(body) or rules._TECH.search(body)
             or rules.protected_context({},body) or rules._QUESTION.search(body) or rules._WARNING.search(body)
@@ -72,7 +73,7 @@ def safe(text, *, nickname_hint=""):
     """Veto ambiguous, incomplete or context-dependent excerpts before any independent action."""
     if nickname_hint:
         return rules.valid_pair(text,nickname_hint)
-    text = normalize(text)
+    text = rules.review_body(normalize(text))
     prose = re.sub(r"\[(?:link:[^\]]+|phone|private|identifier)\]|@contact", " ", text)
     prose = _LINK.sub(" ", _MENTION.sub(" ", prose))
     if ((len(compact(prose)) < 8 and not earnings_teaser(text)) or len(re.findall(r"[^\W\d_]", prose)) < 5
@@ -86,6 +87,14 @@ def safe(text, *, nickname_hint=""):
                                                 or rules._ENTRY.search(prose) or rules._BILLING.search(prose))
 
 
+_AMOUNT = re.compile(r"(?:[一二三四五六七八九两1-9](?:百|千|万)[多余]?|[1-9]\d{2,6}(?:元|块)?|\d{1,6}(?:\.\d{1,2})?[kK元块])")
+
+
+def price_list(text):
+    """Two amounts could be a comparison. Get a second reading in proactive mode."""
+    return len(text)<=100 and len(_AMOUNT.findall(text))>=2
+
+
 def decision(conf, case):
     if conf["decision_mode"] == "conservative":
         return "review"
@@ -96,6 +105,7 @@ def decision(conf, case):
     if case["category"] not in _CATEGORIES:
         return "review"
     if case["confidence"] >= check and (case["history_sent"] or earnings_teaser(case["text"])
+            or conf["decision_mode"]=="proactive" and price_list(case["text"])
             or conf.get("sweep_behavior") and conf.get("sweep_minutes")
             and case["reason"]!=rules.NICKNAME_CASE and borderline(case["text"])):
         return "checking"  # Never rely on just one reading of a short pitch.

@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import datetime
 
 from ..membership import is_current_member
-from . import dialogue, ollama, replies
+from . import dialogue, ollama, replies, sweeps
 from .providers import ProviderError
 
 RISK = re.compile(
@@ -358,7 +358,9 @@ class Assistant:
             raise ValueError("model_access_denied")
         if not ollama.local(profile):
             raise ValueError("local_model_required")
-        if kind != "probe" and (
+        if kind=="audit_test" and (not actor or not conf["enabled"] or not conf["semantic_enabled"]):
+            raise ValueError("feature_disabled")
+        if kind not in ("probe","audit_test") and (
             not conf["enabled"] or not conf[{"summary": "digest", "qa": "qa", "review": "review"}[kind]]
         ):
             raise ValueError("feature_disabled")
@@ -371,7 +373,9 @@ class Assistant:
             or len(engine.waiting) + len(engine.flights) >= engine.config.queue_size
         ):
             raise ValueError("queue_full")
-        if actor and self.throttle((cid, kind, actor), 15):
+        if kind=="audit_test" and self.throttle((cid,kind),60):
+            raise ValueError("please_wait")
+        if actor and kind!="audit_test" and self.throttle((cid, kind, actor), 15):
             raise ValueError("please_wait")
         data = dict(data or {})
         data["language"] = self.bot.store.ui_language(cid)
@@ -476,8 +480,11 @@ class Assistant:
             turns = self.dialogues.history(t["scope"], t["parent"], conf)
             t["input"]["history"] = dialogue.project(turns, t["scope"][1])
         cap = conf["daily_tokens"]
+        test=t["op"]=="audit_test"
+        if test:
+            body,t["sample_size"]=sweeps.diagnostic_batch(p,conf)
         while True:
-            amount = ollama.estimate(ollama.payload(p, t["op"], t["input"]))
+            amount = ollama.estimate(body if test else ollama.payload(p, t["op"], t["input"]))
             if self.repo.reserve(request_id, cid, p, amount, cap):
                 break
             if len(t["input"].get("history", [])) <= 1:
@@ -485,7 +492,10 @@ class Assistant:
             t["input"]["history"].pop(0)
         try:
             worker_profile = replace(p, timeout=150) if t["op"] == "probe" else p
-            future = engine._pool().submit(self.execute, worker_profile, t["op"], t["input"])
+            if test:
+                future = engine._pool().submit(sweeps.run, p, body, t["sample_size"])
+            else:
+                future = engine._pool().submit(self.execute, worker_profile, t["op"], t["input"])
         except RuntimeError:
             self.repo.settle(request_id, error=True)
             return self.fail(t, "queue_unavailable")
@@ -529,7 +539,8 @@ class Assistant:
                 return
             if isinstance(exc, ProviderError) and str(exc) == "invalid_output":
                 return self.fail(t, "invalid_output")
-            self.engine.cooldown[t["profile"].name] = time.monotonic() + 30
+            if t["op"]!="audit_test":
+                self.engine.cooldown[t["profile"].name] = time.monotonic() + 30
             return self.fail(t, "offline")
         self.repo.settle(t["request_id"], usage)
         if not self.valid(t):
@@ -539,6 +550,9 @@ class Assistant:
         cid, op, actor = t["cid"], t["op"], t["actor"]
         label = f"{op} OK · {time.monotonic() - t['started']:.1f}s"
         self.report(cid, label)
+        if op == "audit_test":
+            report=sweeps.diagnostic_report(value,t["sample_size"],self.bot.store.ui_language(actor)=="zh-CN")
+            return self.bot.send(actor,report)
         if op == "probe":
             self.engine.cooldown.pop(t["profile"].name, None)
             timing = value.get("timing", label)

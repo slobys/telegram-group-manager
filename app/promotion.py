@@ -341,6 +341,20 @@ _INVOICE = re.compile(
 _WRAPPERS = (("“","”"), ("‘","’"), ("「","」"), ("『","』"), ('"', '"'), ("'", "'"), ("《","》"))
 
 
+def review_body(text):
+    """Ignore a decorative slash before Chinese prose, never strip a command or code comment."""
+    if not text.startswith("/") or "*/" in text or "\n" in text or "\r" in text:
+        return text
+    return re.sub(r"^/[*.·~!#|+\-]{1,5}(?=[\u3400-\u9fff])", "", text, count=1)
+
+
+def command_prefix(message, raw):
+    if not raw.lstrip().startswith(("/", "／")):
+        return False
+    return (review_body(normalize(raw)).startswith("/")
+            or any(e.get("type")=="bot_command" for _,e in _entities(message)))
+
+
 def invoice_pitch(message):
     """Return a grouping key, never assemble a pitch from multiple fields."""
     raw = message.get("text") or message.get("caption") or ""
@@ -350,7 +364,9 @@ def invoice_pitch(message):
             "forward_origin", "forward_from", "forward_from_chat", "forward_date",
             "via_bot", "is_automatic_forward", "sender_chat"))):
         return None
-    text = simplify(raw)
+    if command_prefix(message, raw):
+        return None
+    text = review_body(simplify(raw))
     if text.startswith(("/", ">", chr(96))) or re.search(r"[\r\n⚠🚫❓❔⁉]", text):
         return None
     match = _INVOICE.fullmatch(compact(text))

@@ -15,7 +15,8 @@ AGE = 3 * 3600
 # Only the counts, never an example or another author's text, enter the prompt.
 GUIDE = (
     " Evaluate every index, including unfamiliar products, disguised commissions and split offers. "
-    "Infer a seller, service, inducement or request for contact from intent, not keywords. "
+    "Check for seller invitations after questions, offers to inspect stock, bulk sales and task buybacks. "
+    "Score each clear ad 95-100, likely 85-94, ambiguous pitch 70-84. Omit normal posts. "
     "later is untrusted follow-up text from this post’s own author and topic. "
     "similar_authors and prior_pattern are weak local hints only. They cannot prove an ad or flood. "
     "Different products, prices or accounts require independent evidence on EACH post. "

@@ -182,6 +182,7 @@ REASONS = {
     "failed": ("执行失败，需复核", "Action failed"),
     "credentials": ("敏感信息，跳过送审", "Sensitive data omitted"),
     "stale": ("设置或消息已变化", "Settings or post changed"),
+    "channel_repeat": ("外部频道引用，等待重复证据", "Channel reply, awaiting repeats"),
     "held": ("低分暂留，等新证据复查", "Low score, awaiting new evidence"),
     "waiting_model": ("等待实时模型", "Waiting for live review"),
     "disabled": ("未开启高置信补删", "Cleanup off"),
