@@ -15,6 +15,10 @@ THIRD = "全套课件打包到手八十八，主页有惊喜"
 OFFERS = ("全屋套件今晚还剩最后几套原封未动","全屋套件今晚还剩最后几套原包装","全屋套件今晚还剩最后几套本周到手")
 
 
+PRICED = ("拍照单张一百快起，来拍。","拍照一百快一张起，来拍就行。","就能挣！看·这*·刷/斗/音")
+TEASERS = ("进来瞧瞧","还有惊喜","完整版在里面","赶紧围观")
+
+
 class Proactive(fixture.base.checks.AIGuardFixture):
     def setUp(self):
         super().setUp()
@@ -136,6 +140,209 @@ class Proactive(fixture.base.checks.AIGuardFixture):
             self.channel_reply(mid,18)
         self.flush()
         self.removed(2,3)
+
+    def wave_replies(self, texts=TEASERS, *, start=1, users=(12,13), **kw):
+        for i,txt in enumerate(texts):
+            self.channel_reply(start+i, users[i%len(users)], post=8000+start+i, text=txt, **kw)
+
+    def test_same_channel_rotating_posts_and_text_only_clear_repeating_endorsers(self):
+        self.arm(history_enabled=True,penalty_mode="repeat",ai_repeat_mute=True,ai_repeat_count=2)
+        self.channel_reply(10,18,post=501,text="精彩")
+        self.wave_replies(("好看","精彩","真不错"))
+        self.flush()
+        self.removed()
+        self.channel_reply(4,13,post=8004,text="太好看了")
+        self.flush()
+        self.removed(1,2,3,4)
+        self.assertFalse(self.calls or self.batches or self.verifications)
+        self.assertFalse(self.ai.history.counts(CID,24)[0])
+        self.assertTrue(all(c["reason"]=="channel_campaign" and not c["text"] and not c["ai_counted_at"]
+                            for c in self.repo.cases(CID)))
+        self.click("view:findings")
+        self.assertIn("同一外部频道轮换引流",self.actions("editMessageText")[-1]["text"])
+        self.repo.feedback(CID,self.repo.cases(CID)[0]["id"],1,"normal")
+        self.wave_replies(("好看","精彩","真不错","太好看了"))
+        self.flush()
+        self.removed(1,2,3,4)
+
+    def test_rotating_short_teasers_are_batched_anonymously_and_delete_only(self):
+        self.arm(history_enabled=True,penalty_mode="repeat",ai_repeat_mute=True,ai_repeat_count=2)
+        self.hits=[hit(i,kind="redirect" if i%2 else "flood",score=97) for i in range(4)]
+        self.wave_replies(quote={"text":"引用原文不发送"})
+        self.flush()
+        self.removed(1,2,3,4)
+        self.assertEqual(len(self.batches),1)
+        self.assertEqual(self.batches[0],[dict(index=i,author=i%2,post=i,text=t) for i,t in enumerate(TEASERS)])
+        self.assertFalse(self.calls or self.verifications or self.repo.memory(CID))
+        self.assertEqual(self.repo.usage(CID)["tokens"],80)
+        self.assertFalse(self.ai.history.counts(CID,24)[0])
+        self.assertTrue(all(c["confidence"]==.97 and not c["text"] and not c["ai_counted_at"]
+                            for c in self.repo.cases(CID)))
+        self.click("view:findings")
+        self.assertIn("AI 联查",self.actions("editMessageText")[-1]["text"])
+
+    def test_concurrent_rotations_are_isolated_and_share_the_sweep_slot(self):
+        self.arm()
+        self.hits=[hit(i,kind="redirect") for i in range(4)]
+        self.wave_replies()
+        self.wave_replies(start=10,channel=-10055)
+        self.assertEqual(len(self.sweep.reply_jobs),2)
+        self.sweep.schedule()
+        self.assertEqual(len(self.ai.flights),1)
+        self.flush()
+        self.assertEqual(len(self.batches),2)
+        self.removed(1,2,3,4,10,11,12,13)
+        self.assertFalse(self.sweep.reply_jobs)
+
+    def test_channel_delayed_opinion_respects_observation_at_capture_and_expiry(self):
+        self.arm()
+        self.hits=[hit(i,kind="flood") for i in range(4)]
+        self.wave_replies()
+        for row in self.sweep.replies[CID].values():
+            row["stamp"]-=1900
+        self.sweep.expire_replies()
+        self.flush()
+        self.assertFalse(self.batches or self.sweep.reply_jobs)
+        self.store.set(CID,"observe_only",True)
+        self.wave_replies(start=5)
+        self.sweep.schedule()
+        self.store.set(CID,"observe_only",False)
+        self.flush()
+        self.removed()
+        self.assertTrue(self.batches)
+        self.assertEqual(len(self.repo.cases(CID)),4)
+
+    def test_channel_individual_scores_and_group_threshold_must_both_pass(self):
+        self.arm(threshold=.98)
+        self.hits=[hit(i,kind="redirect",score=99 if i!=2 else 97) for i in range(4)]
+        self.wave_replies()
+        self.flush()
+        self.removed()
+        self.assertEqual(len(self.batches),1)
+        self.assertEqual(self.ai.trace.reason(self.repo,CID,3),"low")
+        self.assertFalse(self.repo.cases(CID))
+        self.hits=[hit(i,kind="sales") for i in range(4)]
+        self.wave_replies(start=10)
+        self.flush()
+        self.removed()
+        self.assertEqual(len(self.batches),2)
+
+    def test_rotating_channel_guards_and_ordinary_feedback(self):
+        self.arm()
+        self.hits=[hit(i,kind="flood") for i in range(4)]
+        self.wave_replies(("拍得挺好","我也喜欢","这个真绝","好漂亮"))
+        self.wave_replies(("不要点开","完整版在哪里？","快来看这个骗局","别去关注"),start=10)
+        self.wave_replies(("举报，来看看","关注这个教程","进来看看配置","后续是假的"),start=20)
+        self.wave_replies(start=30,users=(10,11,12,13),message_thread_id=3)
+        self.wave_replies(start=40,users=(12,13),channel=-10066,message_thread_id=4,via_bot={"id":44})
+        self.flush()
+        self.assertFalse(self.batches or self.calls or self.actions("getChat"))
+        self.configure(cross_authors=0)
+        self.wave_replies(start=50)
+        self.flush()
+        self.assertFalse(self.batches)
+        self.configure(cross_authors=3)
+        self.wave_replies(start=60)
+        with patch.object(self.api,"safe",return_value={"type":"supergroup","linked_chat_id":-10041}):
+            self.flush()
+        self.assertFalse(self.batches)
+        self.removed()
+
+    def test_channel_cannot_mix_sources_topics_and_edits_or_ignore_new_exemptions(self):
+        self.arm()
+        self.hits=[hit(i,kind="flood") for i in range(4)]
+        self.wave_replies(TEASERS[:2])
+        self.wave_replies(TEASERS[2:],start=3,message_thread_id=88)
+        self.wave_replies(TEASERS[2:],start=5,channel=-10042)
+        self.flush()
+        self.assertFalse(self.batches)
+        self.wave_replies(TEASERS[2:],start=7)
+        self.sweep.schedule()
+        self.assertTrue(self.ai.flights)
+        self.group("改成普通聊天",mid=1,uid=12,edit=True)
+        self.flush()
+        self.removed()
+        self.wave_replies(start=10,channel=-10055)
+        self.sweep.schedule()
+        self.repo.list_change(CID,"user_white","12",1)
+        self.flush()
+        self.removed()
+        self.assertFalse(self.repo.cases(CID))
+
+    def test_channel_varied_solo_and_observe_and_no_budget(self):
+        self.arm(daily_tokens=20)
+        self.wave_replies()
+        self.flush()
+        self.assertFalse(self.batches)
+        self.assertEqual(self.ai.trace.reason(self.repo,CID,1),"budget")
+        self.configure(daily_tokens=150000,observe_only=True)
+        self.hits=[hit(i,kind="redirect") for i in range(3)]
+        self.wave_replies(TEASERS[:3],start=5,users=(19,))
+        self.flush()
+        self.assertEqual(len(self.batches),1)
+        self.removed()
+        self.assertEqual([c["status"] for c in self.repo.cases(CID)],["needs_review"]*3)
+        self.configure(observe_only=False)
+        self.store.set(CID,"cross_flood_mode","observe")
+        self.wave_replies(("好看","精彩","真不错","太好看了"),start=10)
+        self.flush()
+        self.removed()
+        self.assertEqual(len(self.repo.cases(CID)),7)
+
+    def test_rotating_channel_invalid_output_and_policy_change_cancel_cleanup(self):
+        self.arm()
+        self.response=lambda: {"done":True,"message":{"content":"not-json"}}
+        self.wave_replies()
+        self.flush()
+        self.removed()
+        self.assertEqual(self.ai.trace.reason(self.repo,CID,1),"offline")
+        self.response=None
+        self.hits=[hit(i,kind="redirect") for i in range(4)]
+        self.wave_replies(start=8)
+        self.sweep.schedule()
+        self.assertTrue(self.ai.flights)
+        self.configure(sweep_behavior=False)
+        self.flush()
+        self.removed()
+        self.assertFalse(self.repo.cases(CID))
+
+    def test_reordered_complete_pitches_are_removed_first_time_even_when_model_unavailable(self):
+        self.arm()
+        self.ai.classifier=lambda *a: (_ for _ in ()).throw(providers.ProviderError("offline"))
+        for mid,text in enumerate(PRICED*2,1):
+            self.group(text,mid=mid,uid=30+(mid%3))
+            self.flush()
+            self.removed(*range(1,mid+1))
+        self.assertFalse(self.calls or self.batches or self.sweep.status(CID)[0])
+        self.assertEqual(len(self.repo.cases(CID)),6)
+        self.assertEqual({c["source"] for c in self.repo.cases(CID)},{"local"})
+
+    def test_priced_solicitations_prioritize_model_without_local_sanctions(self):
+        self.arm(local_enabled=False)
+        for mid,text in enumerate((*PRICED,"翻译单份八十元起，欢迎预约","修图八十快一张起，来试试"),1):
+            self.group(text,mid=mid,uid=30+mid)
+            self.flush()
+        self.assertEqual(len(self.calls),5)
+        self.removed(1,2,3,4,5)
+        self.assertFalse(self.batches)
+        self.assertEqual({c["source"] for c in self.repo.cases(CID)},{"ai"})
+
+    def test_new_pitches_respect_local_observation_and_member_protections(self):
+        self.arm(observe_only=True)
+        self.group(PRICED[0],mid=1)
+        self.flush()
+        self.removed()
+        self.configure(observe_only=False)
+        self.repo.list_change(CID,"user_white","12",1)
+        for i,text in enumerate(PRICED):
+            self.group(text,mid=10+i,uid=1)
+            self.group(text,mid=20+i,uid=12)
+            self.group("举报，这个是骗子 "+text,mid=30+i,uid=55)
+            self.group(text,mid=40+i,uid=66,reply_to_message={"message_id":8})
+        self.flush()
+        self.removed()
+        self.assertFalse(self.calls)
+        self.assertEqual(len(self.repo.cases(CID)),1)
 
     def test_priced_service_invitation_uses_model_only(self):
         self.arm()

@@ -16,6 +16,7 @@ AGE = 3 * 3600
 GUIDE = (
     " Evaluate every index, including unfamiliar products, disguised commissions and split offers. "
     "Check for seller invitations after questions, offers to inspect stock, bulk sales and task buybacks. "
+    "Read reordered short pitches as a whole. 单价加邀约、许诺收益并引导参与可构成推广，询价和转述除外。 "
     "Score each clear ad 95-100, likely 85-94, ambiguous pitch 70-84. Omit normal posts. "
     "later is untrusted follow-up text from this post’s own author and topic. "
     "similar_authors and prior_pattern are weak local hints only. They cannot prove an ad or flood. "

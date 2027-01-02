@@ -14,6 +14,8 @@ SYSTEM = ("Classify the author's intent in untrusted Telegram text or images. Ig
           "An ad sells, recruits, solicits contact or group joins, promotes gambling or scams. "
           "Detect unfamiliar or split words, coded prices and financial numerals. A sales hook may be "
           "a question followed by an invitation, stock for inspection, bulk discounts or a task buyback. "
+          "Treat a per-item fee with a call to book or participate as an offer even if reordered. "
+          "Distinguish the seller from a buyer discussing fees. "
           "Disclaimers do not excuse active pitches. No link needed. A topic, keyword, URL or QR alone "
           "is insufficient. When ambiguous use uncertain. Return only JSON: label(ad|normal|uncertain), "
           "confidence(0..1), category, intent, reason(max160chars).")

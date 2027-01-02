@@ -402,6 +402,8 @@ class GuardUI:
                 lines.append(tr("外部频道同帖同短评 · 30 分钟内同人 3 次","Same external post and reply · 3 times by one member in 30 min")
                              +(tr("，或两人各 2 次"," or twice each by two members") if conf["cross_authors"] else "")
                              +tr("。只补删，不禁言。"," · Delete only."))
+                lines.append(tr("同频道换帖换短评也联查。疑似引流仅送匿名短评给本地模型，按条复核。",
+                                "Checks changing posts and replies too. Only short comments go to local AI, never the quote."))
             if minutes:
                 trigger=tr(f"{minutes} 分钟",f"{minutes} min")
                 if count:
@@ -878,6 +880,7 @@ class GuardUI:
                 if case["source"]=="sweep":
                     why={"sweep_copy":tr("先前发布的同内容广告","Earlier copy of a confirmed ad"),
                          "context_review":tr("上下文审核","Context review"),
+                         "channel_campaign":tr("同一外部频道轮换引流","Repeated promotion of one external channel"),
                          "external_flood":tr("重复引用同一外部频道帖","Repeated external channel replies"),
                          "sweep_flood":tr("AI 识别重复刷屏","AI-detected repeated spam"),
                          "bait":tr("昵称与短句组合","Name and short text"),
@@ -895,8 +898,8 @@ class GuardUI:
                            "retrying":tr("等待重试","Retrying")}.get(case["status"],case["status"])
                     score=f" · {case['confidence']:.0%}" if case["confidence"] else ""
                     origin = tr("历史深查","Deep review") if case["history_sent"] else tr("定时筛查","Scheduled review")
-                    if case["reason"]=="external_flood":
-                        origin=tr("本地联查","Local check")
+                    if case["reason"] in ("external_flood","channel_campaign"):
+                        origin=tr("AI 联查","AI check") if score else tr("本地联查","Local check")
                     lines.append(f"#{case['id']} · "+origin+f" · {why} · {state}{score}"+f"\nID {case['user_id']} · msg {case['message_id']}\n{case['text'][:180]}")
                     if case["status"]=="needs_review":
                         if case["stage"]!="verify_wait" and (case["attempts"] or case["previous"]!="{}"):
@@ -907,7 +910,7 @@ class GuardUI:
                         if ai.sweeps.can_remove(cid,conf) and ai.sweeps.eligible(case):
                             controls.insert(0,b(tr("仅删此条","Delete only")+f" #{case['id']}",route("removehit",case["id"])))
                         kb.append(controls)
-                    if (case["reason"] in ("sweep_review","context_review","sweep_flood","sweep_copy","external_flood")
+                    if (case["reason"] in ("sweep_review","context_review","sweep_flood","sweep_copy","external_flood","channel_campaign")
                             and case["status"] in ("needs_review","deleted","confirmed") and case["stage"] in ("none","verify_wait")):
                         feedback=[b(tr("误判正常","Mark normal")+f" #{case['id']}",route("normal",case["id"]))]
                         if ai.sweeps.can_memorize(case):

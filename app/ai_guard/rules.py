@@ -7,7 +7,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 
 from ..moderation import normalize, compact, extract_domains, obfuscated_domains, _MENTION, _entities, _LINK
-from ..promotion import command_prefix, review_body, detect as promotion_detect, contact_pitch, implicit_offer, quoted_or_code, _PHONE_MODEL, _DISCOUNT
+from ..promotion import command_prefix, review_body, detect as promotion_detect, contact_pitch, implicit_offer, service_invitation, quoted_or_code, _PHONE_MODEL, _DISCOUNT
 from . import deep
 from ..variants import aliases, simplify, join_short_gaps
 
@@ -266,7 +266,8 @@ def offer_intent(text):
         return False
     line=compact(text)
     return bool(
-        re.search(r"找我|联系我|我接单|找我约|预约我",line)
+        service_invitation(line)
+        or re.search(r"找我|联系我|我接单|找我约|预约我",line)
         and re.search(r"[零一二两三四五六七八九十百千万0-9]{1,8}(?:元|块)钱?起",line)
         or re.search(r"出售|售卖|转让|出货|批发|抛售",line) and re.search(r"大量|低价|现货|保真|长期|特价|优惠",line)
         or re.search(r"教|带你|培训|指导",line) and re.search(r"包回收|保底|高价收|包变现|保证收益",line)

@@ -1417,6 +1417,8 @@ class Controller:
     def shutdown(self):
         self.closed=True
         self.sweeps.groups.clear()
+        self.sweeps.replies.clear()
+        self.sweeps.reply_jobs.clear()
         self.recent.groups.clear()
         self.trace.groups.clear()
         self.history.groups.clear()

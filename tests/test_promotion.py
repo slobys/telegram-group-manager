@@ -231,9 +231,26 @@ class PromotionRulesTests(unittest.TestCase):
         self.assertIsNone(detect({"text": "来做拍违停", "from": {"first_name": "HR经理 看我签名 一百一张"},
                                   "reply_markup": {"inline_keyboard": [[{"text": "一百一张"}]]}}))
 
+    def test_photo_rates_require_the_service_unit_price_and_direct_invitation(self):
+        for text in ("拍照单张一百块起，来拍。","拍照一百块一张起，来拍就行。",
+                     "拍照单张一百快起，来拍。","拍照一百快一张起，来拍就行。",
+                     "拍·照，每张壹佰元起，欢迎预约","约拍100元一张起步，私聊预约"):
+            self.assertEqual(detect({"text":text}),"piecework",text)
+            self.assertEqual(detect({"caption":text}),"piecework",text)
+            for extra in ({"quote":{"text":"举报"}},{"forward_origin":{"type":"channel"}},
+                          {"reply_to_message":{"message_id":9}},{"reply_markup":{"inline_keyboard":[]}}):
+                self.assertIsNone(detect({"text":text, **extra}),text)
+        for text in ("我之前拍照一百块一张起，来拍过一次","拍照一百块一张起","拍照单张一百块起来拍？",
+                     "拍照单张一百快起","快来拍照，每人一张","请问拍照一百快一张起是真的吗",
+                     "照片拍得不好，重拍","有人发拍照单张一百块起，来拍","拍照单张1.00元起来拍",
+                     "刚拍照一百块一张起，来拍就行吗","“拍照单张100元起，来拍”","拍照单张100元起\n来拍"):
+            self.assertIsNone(detect({"text":text}),text)
+
     def test_video_pitch_requires_a_direct_hook_profit_and_video_task(self):
         for text in (
             VIDEO,
+            "就能挣！看·这*·刷/斗/音",
+            "就能赚，刷短视频，点我主页",
             "看·这·就能铮！·刷/斗/音",
             "看·这·就能挣！·刷/斗/音",
             "看这里就能赚钱，刷抖音",

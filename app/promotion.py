@@ -43,7 +43,9 @@ _WATCH = r"(?:刷(?:抖音|快手|短?视频)|看短?视频)"
 _HOOK = r"(?:(?:看|点|点击)这(?:里|个)?|(?:看|点|点开|点击)我(?:的)?(?:头像|简介|主页)|私信我)"
 _CLAIM = r"(?:就能|就可以|也能|就可|即可)赚"
 _VIDEO_PITCH = re.compile(
-    rf"(?:{_HOOK}{_CLAIM}{_WATCH}|{_WATCH}{_HOOK}{_CLAIM}|{_WATCH}{_CLAIM}{_HOOK}|{_HOOK}{_WATCH}{_CLAIM})"
+    rf"(?:{_HOOK}(?:{_CLAIM}{_WATCH}|{_WATCH}{_CLAIM})"
+    rf"|{_WATCH}(?:{_HOOK}{_CLAIM}|{_CLAIM}{_HOOK})"
+    rf"|{_CLAIM}(?:{_HOOK}{_WATCH}|{_WATCH}{_HOOK}))"
 )
 _QUOTED = re.compile(r"""[?❓❔⁉'"“”‘’「」『』«»<>\x60]|\n\s*\n|^\s*/""")
 _TAG = re.compile(r"(?:[\s#·|_-]+\d{1,8})[!。]*$")
@@ -149,6 +151,24 @@ _PHOTO_RATE = re.compile(
     rf"(?:的?(?:现场|照片|图片))?(?:报酬|佣金|待遇)?{_JOB_RATE}"
 )
 _FINANCIAL = str.maketrans("壹贰叁肆伍陆柒捌玖拾佰仟", "一二三四五六七八九十百千")
+# Require a complete service pitch. Never assemble it from a sender name,
+# a button, or a second message. Broader service terms can only route to AI.
+# Treat 快 as a possible homophone of 块 only in the monetary slot of a fee.
+_FEE = rf"{_JOB_PAY}(?:元|[块快]钱?)"
+_UNIT_FEE = rf"(?:[单每一]张{_FEE}|{_FEE}[一每]张)"
+_PHOTO_INVITE = re.compile(
+    rf"(?:拍照|拍摄|约拍|拍照片|拍写真){_UNIT_FEE}起(?:步)?"
+    r"(?:来拍(?:照)?(?:就行|即可|吧)?|来约拍|欢迎预约|找我拍|私[聊信]预约)"
+)
+_SERVICE_RATE = re.compile(rf"{_FEE}(?:[一每](?:张|份|件|次|条|单|套|节|小时))?起")
+_SERVICE_INVITE = re.compile(r"(?:来[拍约试做]|欢迎(?:来|预约|咨询)|找我|预约我|私[信聊]|有意联系|可预约|联系我|下单|接单|来单)")
+
+
+def service_invitation(line):
+    """A unit price plus an invitation raises priority, never authority."""
+    return bool(_SERVICE_INVITE.search(line) and _SERVICE_RATE.search(line.translate(_FINANCIAL)))
+
+
 _DIRECTORY = re.compile(r"(?:全球|全国|同城|本地)包养(?:信息|资源)(?:汇总|大全|合集)")
 _TUITION = re.compile(r"(?:喷|在线|直播|楚楚动人)?(?:1[对v]1|一对一)(?:网课|在线课程)(?:仅需|只要)?[0-9]{1,7}(?:元|块)")
 
@@ -304,6 +324,9 @@ def recruitment(message):
     text = simplify(raw)
     if re.search(r"[⚠🚫《》]", text):
         return None
+    if (_standalone(message) and not _QUOTED.search(text) and not re.search(r"[\r\n]|[0-9]\s*[./:]\s*[0-9]",text)
+            and _PHOTO_INVITE.fullmatch(compact(text).translate(_FINANCIAL))):
+        return "piecework"
     if (not _QUOTED.search(text.removesuffix("?")) and not re.search(r"[\r\n]", raw)
             and _RATE_INVITE.fullmatch(compact(text).translate(_FINANCIAL))):
         return "piecework"
