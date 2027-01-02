@@ -266,6 +266,24 @@ class Proactive(fixture.base.checks.AIGuardFixture):
         self.removed()
         self.assertFalse(self.verifications)
 
+    def test_eligibility_only_visits_queued_ids_in_a_busy_group(self):
+        # Bound VM work rather than wall time. Unrelated group history must not
+        # cause a nested scan, even when the query planner lacks statistics.
+        with self.repo.transaction():
+            for mid in range(1,10001):
+                self.repo.seen(CID,mid,mid+10,"same")
+        self.repo.list_change(CID,"user_white","12",1)
+        rows={mid:dict(uid=mid+10,version="same") for mid in range(1,101)}
+        rows[3]["version"]="edited"
+        rows[4]["uid"]=15
+        rows[10001]=dict(uid=10011,version="same")
+        db=self.repo.db
+        db.set_progress_handler(lambda: 1, 100000)
+        try:
+            self.assertEqual(proactive.excluded(self.repo,CID,rows,{11}),[1,2,3,4,10001])
+        finally:
+            db.set_progress_handler(None,0)
+
     def test_held_expires_and_edited_post_cannot_inherit_an_old_score(self):
         self.arm(ad_edits=True)
         self.group(PITCH,mid=1,uid=14)

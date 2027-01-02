@@ -204,7 +204,10 @@ class ReviewTests(ai.AIGuardFixture):
             self.bot.handle_update({"callback_query":{"id":"q","data":"ag:-1001:"+route,"from":{"id":1},
                 "message":{"message_id":42,"chat":{"type":"private","id":1}}}})
         self.bot.feature_help.admin(1,CID,"aiguard",42)
-        self.assertIn("全量审核也会提交普通文字",self.actions("editMessageText")[-1]["text"])
+        help_text=self.actions("editMessageText")[-1]["text"]
+        self.assertIn("全量审核也会提交普通文字",help_text)
+        self.assertIn("主动审核推荐参数",help_text)
+        self.assertIn("24 小时",help_text)
         self.changes(daily_tokens=0)
         click("view:home")
         self.assertIn("每日额度为 0",self.actions("editMessageText")[-1]["text"])

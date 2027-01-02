@@ -58,10 +58,12 @@ def similar(left, right):
 
 def excluded(repo, cid, rows, admins):
     """One bounded lookup before deriving peer or context hints. Recheck each action later."""
+    # CROSS JOIN keeps the small JSON list on the outside. Otherwise SQLite
+    # may scan that list once per message in the entire group's ai_seen table.
     pending = json.dumps(list(rows))
     allowed = {mid: (uid, version) for mid,uid,version in repo.db.execute(
         "SELECT s.message_id,s.user_id,s.version FROM json_each(?) j "
-        "JOIN ai_seen s ON s.chat_id=? AND s.message_id=j.value "
+        "CROSS JOIN ai_seen s ON s.chat_id=? AND s.message_id=j.value "
         "WHERE NOT EXISTS (SELECT 1 FROM ai_lists l WHERE l.chat_id=s.chat_id "
         "AND l.kind='user_white' AND l.value=CAST(s.user_id AS TEXT)) "
         "AND NOT EXISTS (SELECT 1 FROM ai_lists l WHERE l.chat_id=s.chat_id "
