@@ -373,6 +373,7 @@ class Campaigns:
         self.status(eid, rows, outcome)
         if job == "trigger":
             event["state"]["requires_threshold"] = False
+            event["confirmed_trigger"] = ids[0]
         self.bot.mark_removed(cid, ids)
         self.bot.store.stat(cid, "cross_cleanup_requested" if job == "batch" else "deleted", len(rows))
         return True
@@ -397,7 +398,8 @@ class Campaigns:
                         row["mid"] not in event["ordinary_ids"] and event["match_kind"] in AD_KINDS))
                     and self.bot.cross_guard.claim_author(event, uid)):
                 if self.bot.ai.unified.after_delete(cid, mid, uid, version,
-                        topic, "campaign", wave="campaign:"+str(eid)):
+                        topic, "campaign", wave="campaign:"+str(eid),
+                        sent=row.get("unified_sent") if event.get("confirmed_trigger")==mid else None):
                     self.action(eid, mid, "unified")
             return
         if row.get("edited") or settings["flood_penalty"] not in MEMBER_PENALTIES:

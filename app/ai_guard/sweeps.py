@@ -849,7 +849,7 @@ class Sweeps:
             if not row["hint"] and conf["sweep_cleanup"] and self.can_remove(cid,conf):
                 if (not row.get("history_sent") and (row["cleanup"] and score/100 >= max(.98, unified.screening(conf)["threshold"])
                         or self.confirmed_template(case, conf))):
-                    self.remove(case,conf)
+                    self.remove(case,conf,sent=row.get("repeat_sent"))
                 else:
                     self.ai.independent.consider(case,conf,protected=row["protected"],thread=row["thread"],
                                                  sent=row.get("repeat_sent"))
@@ -885,11 +885,14 @@ class Sweeps:
                 and not self.repo.has(cid, "user_white", uid)
                 and not self.repo.has(cid, "normal_fingerprint", case["version"]))
 
-    def remove(self, case, conf, *, origin=None, cross_copy=False):
-        """Delete exactly the reviewed version. Never escalate, backfill or create ad memory."""
+    def remove(self, case, conf, *, origin=None, cross_copy=False, sent=None):
+        """Only a fresh, automatic ad decision can opt into the shared counter."""
         if not self.can_remove(case["chat_id"], conf) or not self.eligible(case):
             return False
         previous = {"delete_only":True, "revision":conf["revision"], "bot_owned":False, "queued_at":int(time.time())}
+        if (sent and not origin and not case["history_sent"] and case["category"]!="flood"
+                and conf["penalty_mode"]=="repeat" and independent.repeat_active(conf)):
+            previous["repeat_sent"]=sent
         if origin:
             previous["sweep_origin"]=origin
             if cross_copy:

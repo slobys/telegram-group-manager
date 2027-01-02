@@ -353,7 +353,7 @@ ollama_action() {
   fi
   rm -f -- "$backup"
   if [[ -n "$spec" ]]; then
-    info "默认线路 $kind 已生效。私聊 /start → 选择群 → AI 智能群管 → Ollama 本地助手 → 连接线路。home 跟随默认，固定线路独立保存。"
+    info "默认线路 $kind 已生效。私聊 /start → 选择群 → AI 智能群管 → 高级设置 → Ollama 本地助手 → 连接线路。home 跟随默认，固定线路独立保存。"
   else
     info "已停用所有 Ollama 快捷线路，保留配对、线路参数及群设置。"
   fi

@@ -349,6 +349,7 @@ class Assistant:
         turns=(),
         not_before=0,
         topic_candidate=False,
+        preview_token=None,
     ):
         engine = self.engine
         conf = self.repo.config(cid)
@@ -402,6 +403,8 @@ class Assistant:
                 remember=conf["dialogue"],
                 topic_candidate=topic_candidate,
             )
+        if kind == "probe" and preview_token:
+            task["preview_token"] = preview_token  # Poller only, never part of model input.
         engine.waiting.append(task)
 
     def valid(self, t):
@@ -441,6 +444,8 @@ class Assistant:
         return True
 
     def fail(self, t, reason):
+        if t.get("preview_token"):
+            return self.bot.ai_ui.probe_result(t, reason)
         if not self.valid(t):
             return
         cn, en = FAILURES[reason]
@@ -457,6 +462,10 @@ class Assistant:
             return
         engine.waiting.remove(t)
         if not self.valid(t):
+            if t.get("preview_token"):
+                self.bot.ai_ui.probe_result(t, "stale_settings")
+            return
+        if t.get("preview_token") and self.bot.ai_ui.drafts.get(t["actor"], {}).get("checking") != t["preview_token"]:
             return
         p, cid = t["profile"], t["cid"]
         if t["op"] != "probe" and engine.cooldown.get(p.name, 0) > time.monotonic():
@@ -524,6 +533,8 @@ class Assistant:
             return self.fail(t, "offline")
         self.repo.settle(t["request_id"], usage)
         if not self.valid(t):
+            if t.get("preview_token"):
+                self.bot.ai_ui.probe_result(t, "stale_settings")
             return
         cid, op, actor = t["cid"], t["op"], t["actor"]
         label = f"{op} OK · {time.monotonic() - t['started']:.1f}s"
@@ -536,6 +547,8 @@ class Assistant:
             if len(self.probes) > 1000:
                 self.probes.popitem(last=False)
             self.report(cid, timing)
+            if t.get("preview_token"):
+                return self.bot.ai_ui.probe_result(t)
             self.bot.send(actor, f"✅ Ollama · {t['profile'].model}\n{timing}")
         elif op == "summary":
             count = len(t["refs"])

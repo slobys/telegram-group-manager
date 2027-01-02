@@ -230,7 +230,7 @@ class SlowFlood:
                 self.bot.mark_removed(cid, [mid])
                 store.stat(cid, "deleted")
                 if settings.get("unified"):
-                    self.bot.ai.unified.after_delete(cid,mid,uid,rows[-1]["fingerprint"],key[2],"slow")
+                    self.bot.ai.unified.after_delete(cid,mid,uid,rows[-1]["fingerprint"],key[2],"slow",sent=rows[-1]["sent"])
             if settings.get("unified") and not settings["unified_history"]:
                 return
             ids = [

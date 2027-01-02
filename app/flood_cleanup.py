@@ -212,7 +212,7 @@ class FloodCleanup:
                 bot.store.stat(cid,"deleted")
                 bot.store.stat(cid,"guard_retry_ok")
                 if ad:
-                    bot.ai.unified.after_delete(cid,mid,uid,*ad,"local+"+str(reason))
+                    bot.ai.unified.after_delete(cid,mid,uid,*ad[:2],"local+"+str(reason),sent=ad[2])
                 if source=="ocr":
                     bot.store.stat(cid,"ocr_deleted")
                 if flood:

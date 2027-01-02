@@ -1534,6 +1534,10 @@ class Decisions(AIGuardFixture):
         self.scheduled()
         self.group(NEW)
         self.click("view:home")
+        home=str(self.actions("editMessageText")[-1]["reply_markup"])
+        self.assertIn("view:advanced",home)
+        self.assertNotIn("view:decision",home)
+        self.click("view:advanced")
         self.assertIn("AI 独立判定 · 智能增强",str(self.actions("editMessageText")[-1]))
         for key in ("conservative","strict","enhanced"):
             self.click("decision:"+key)

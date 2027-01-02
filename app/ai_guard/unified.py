@@ -27,6 +27,12 @@ def active(conf):
     return conf["enabled"] and conf["unified_enabled"]
 
 
+def delete_only(conf):
+    """Explicit action presets apply to AI even if the independent filters are in use."""
+    return conf["penalty_mode"] == "delete" or (
+        conf["penalty_mode"] == "legacy" and active(conf) and not conf["unified_ladder"])
+
+
 def policy(s, conf):
     """Never write a preset over the group's independent settings."""
     if not active(conf):
@@ -41,7 +47,7 @@ def policy(s, conf):
             if s["cross_flood_mode"] == "off":
                 s.update(cross_flood_mode="enforce", cross_regular_enabled=False, cross_ad_enabled=True,
                          cross_tpl_enabled=True, cross_img_enabled=False, cross_copy_enabled=False,
-                         cross_mixed_enabled=False, cross_first_mode="smart")
+                         cross_mixed_enabled=False, cross_first_mode="always" if s["cross_first_mode"]=="always" else "smart")
             for key in ("slow_mode", "rotation_mode", "groupad_mode"):
                 if s[key] == "off":
                     s[key] = "enforce"
@@ -192,7 +198,7 @@ class Unified:
                     and origin["version"] == case["version"]
                     and self.bot.store.already_removed(case["chat_id"],origin["message_id"],case["user_id"]))
 
-    def after_delete(self, cid, mid, uid, version, topic, source, *, punish=True, wave=""):
+    def after_delete(self, cid, mid, uid, version, topic, source, *, punish=True, wave="", sent=None):
         """Bridge individually confirmed window deletions into the same cases and mute queue."""
         config = self.repo.config(cid)
         if not active(config) or not version or self.settings(cid,config)["observe_only"]:
@@ -219,6 +225,8 @@ class Unified:
             self.bot.rotation.claim_penalty(cid,mid)
         self.backfill(case,config)
         self.discard(cid,mid)
-        if punish and config["unified_ladder"]:
+        if punish and not delete_only(config):
+            if type(sent) is int and 0 < sent <= item["received"]:
+                item["repeat_sent"] = sent
             self.ai._sanction(item,config,case,deleted=True)
         return True

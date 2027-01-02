@@ -405,7 +405,7 @@ class RotationGuard:
                     if eligible:
                         done.add(uid)
                     self.bot.ai.unified.after_delete(cid,row["mid"],uid,row["fingerprint"],row["topic"],
-                        self.prefix.rstrip("_"),punish=eligible,wave=f"{self.table}:{mid}")
+                        self.prefix.rstrip("_"),punish=eligible,wave=f"{self.table}:{mid}",sent=row["sent"] if row["mid"]==mid else None)
                     continue
                 if punish and uid not in done and (s[self.prefix + "scope"] == "all" or row["mid"] == mid):
                     done.add(uid)

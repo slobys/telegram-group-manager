@@ -20,7 +20,9 @@ def render(db,cid,tz):
         config={**DEFAULTS,**(stored_settings(row[0]) if row else {})}
         config=unified.screening(config)
         mode = "仅检测" if config["observe_only"] or json.loads(chat[1]).get("observe_only") else (
-            "仅删除" if unified.active(config) and not config["unified_ladder"] else "自动处罚")
+            "仅删除" if unified.delete_only(config) else
+            ("删除并累计禁言" if independent.repeat_active(config) else "仅删除（累计暂停）")
+            if config["penalty_mode"]=="repeat" else "自动处罚")
         day=datetime.now(tz).date().isoformat()
         usage=db.execute('SELECT COUNT(*),COALESCE(SUM(charged),0),COALESCE(SUM(estimated),0) FROM ai_requests WHERE chat_id=? AND day=?',(cid,day)).fetchone()
         stats=dict(db.execute("SELECT name,count FROM stats WHERE chat_id=? AND day=?",(cid,day)))

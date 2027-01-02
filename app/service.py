@@ -952,6 +952,9 @@ class GroupBot:
         chat = message.get("chat") or {}
         if not user_id or not qid:
             return
+        if (chat.get("type")=="private" and chat.get("id")==user_id and not data.startswith("ag:")
+                and self.ai_ui.drafts.get(user_id,{}).get("mid")==message.get("message_id")):
+            self.ai_ui.drafts.pop(user_id,None)
         if data.startswith("az:"):
             return self.access_ui.callback(query)
         self.access_ui.cancel(user_id)
@@ -1724,6 +1727,7 @@ class GroupBot:
             if row:
                 row["unified_version"] = item["version"]
                 row["unified_thread"] = item["thread"]
+                row["unified_sent"] = message.get("date",item["received"])
                 row["unified_ad"] = item["guard_gate"]["local_ad"]
         if media and self._media_events(media, message, cross_conf):
             return False
@@ -1829,7 +1833,7 @@ class GroupBot:
                 deleted = self.campaigns.process(cross, message, settings)
             else:
                 if item and item["guard_gate"]["local_ad"] and not is_edit:
-                    ad = (item["version"],item["thread"])
+                    ad = (item["version"],item["thread"],message.get("date",item["received"]))
                 deleted, error = self.cleanup.delete_one(self, chat_id, message["message_id"])
                 if error:
                     flood = None
@@ -1843,7 +1847,7 @@ class GroupBot:
                 if reason != CROSS_REASON:
                     self.mark_removed(chat_id, [message["message_id"]])
                     if ad:
-                        self.ai.unified.after_delete(chat_id,message["message_id"],user_id,*ad,"local+"+str(reason))
+                        self.ai.unified.after_delete(chat_id,message["message_id"],user_id,*ad[:2],"local+"+str(reason),sent=ad[2])
                     if reason in FLOOD_REASONS or reason == _ui('重复图片刷屏'):
                         self.cleanup.submit(self, message, settings, reason, received)
                     self.store.stat(chat_id, "deleted")

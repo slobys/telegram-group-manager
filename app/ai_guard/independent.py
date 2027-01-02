@@ -113,7 +113,7 @@ def same_intent(first, second):
 def repeat_active(conf):
     return (conf["ai_repeat_mute"] and conf["enabled"] and conf["semantic_enabled"]
             and not conf["observe_only"] and conf["decision_mode"]!="conservative"
-            and (not unified.active(conf) or conf["unified_ladder"]))
+            and not unified.delete_only(conf))
 
 
 class Independent:

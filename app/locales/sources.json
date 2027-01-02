@@ -425,12 +425,12 @@
   ],
   "违禁词": [
     "app/admin_ui.py:199",
-    "app/service.py:1755",
-    "app/service.py:1761",
-    "app/service.py:1454",
-    "app/service.py:1853",
+    "app/service.py:1759",
+    "app/service.py:1765",
+    "app/service.py:1457",
+    "app/service.py:1857",
+    "app/service.py:1883",
     "app/service.py:1879",
-    "app/service.py:1875",
     "app/moderation.py:324"
   ],
   "\n不包含图片、隐藏实体、频率或成员身份检查。": [
@@ -943,8 +943,8 @@
     "app/flood_ui.py:714",
     "app/points.py:70",
     "app/promotion.py:10",
-    "app/service.py:1022",
-    "app/service.py:1089",
+    "app/service.py:1025",
+    "app/service.py:1092",
     "app/service.py:487",
     "app/service.py:487",
     "app/service.py:579",
@@ -1700,10 +1700,10 @@
     "app/flood_ui.py:508",
     "app/flood_ui.py:587",
     "app/flood_ui.py:293",
-    "app/service.py:1552",
-    "app/service.py:1454",
-    "app/service.py:1882",
-    "app/service.py:1875"
+    "app/service.py:1555",
+    "app/service.py:1457",
+    "app/service.py:1886",
+    "app/service.py:1879"
   ],
   "🚪 踢出": [
     "app/flood_ui.py:653"
@@ -1745,7 +1745,7 @@
     "app/flood_ui.py:560",
     "app/service.py:64",
     "app/service.py:88",
-    "app/feature_help.py:520"
+    "app/feature_help.py:528"
   ],
   "至少{p0}个账号": [
     "app/flood_ui.py:253"
@@ -1763,7 +1763,7 @@
     "app/flood_ui.py:372",
     "app/flood_ui.py:583",
     "app/service.py:503",
-    "app/feature_help.py:516"
+    "app/feature_help.py:524"
   ],
   "⬅️ 返回防刷屏": [
     "app/flood_ui.py:553",
@@ -1779,7 +1779,7 @@
     "app/flood_ui.py:460",
     "app/service.py:501",
     "app/service.py:614",
-    "app/feature_help.py:520"
+    "app/feature_help.py:528"
   ],
   "永久": [
     "app/flood_ui.py:650",
@@ -1891,11 +1891,11 @@
   ],
   "📖 群规": [
     "app/member_ui.py:144",
-    "app/feature_help.py:545"
+    "app/feature_help.py:553"
   ],
   "🆔 我的ID": [
     "app/member_ui.py:144",
-    "app/feature_help.py:546"
+    "app/feature_help.py:554"
   ],
   "当前不是群成员或验证未完成。": [
     "app/member_ui.py:39"
@@ -1908,9 +1908,9 @@
   ],
   "未知功能说明，请重新打开功能页。": [
     "app/member_ui.py:59",
-    "app/service.py:999",
-    "app/feature_help.py:528",
-    "app/feature_help.py:536"
+    "app/service.py:1002",
+    "app/feature_help.py:536",
+    "app/feature_help.py:544"
   ],
   "📖 群规\n": [
     "app/member_ui.py:63"
@@ -2096,7 +2096,7 @@
   ],
   "🎉 免费抽奖": [
     "app/service.py:63",
-    "app/feature_help.py:544"
+    "app/feature_help.py:552"
   ],
   "🔗 链接管理": [
     "app/service.py:63"
@@ -2145,11 +2145,11 @@
   ],
   "🪙 积分签到": [
     "app/service.py:71",
-    "app/feature_help.py:542"
+    "app/feature_help.py:550"
   ],
   "🎁 积分商城": [
     "app/service.py:72",
-    "app/feature_help.py:543"
+    "app/feature_help.py:551"
   ],
   "📊 今日统计": [
     "app/service.py:72"
@@ -2378,28 +2378,28 @@
     "app/service.py:935"
   ],
   "设置已保存": [
-    "app/service.py:1220"
+    "app/service.py:1223"
   ],
   "开关 {p0} → {p1}": [
-    "app/service.py:1229"
+    "app/service.py:1232"
   ],
   "✅ 验证成功，欢迎加入！": [
-    "app/service.py:1264"
+    "app/service.py:1267"
   ],
   "新人验证成功": [
-    "app/service.py:1265"
+    "app/service.py:1268"
   ],
   "本次候选已离群或验证未完成，已移除报名；请再次开奖核验下一批，活动仍开放。": [
-    "app/service.py:1356"
+    "app/service.py:1359"
   ],
   "🧩 {p0}，欢迎加入！请在 {p1} 分钟内回答：{p2} + {p3} = ？（仅本人可点击）": [
-    "app/service.py:1402"
+    "app/service.py:1405"
   ],
   "⛔ {p0}违规消息已清理（本提醒约 {p1} 秒后撤回）": [
-    "app/service.py:1460"
+    "app/service.py:1463"
   ],
   "外部频道发言": [
-    "app/service.py:1680"
+    "app/service.py:1683"
   ],
   "暂未发现你有权管理的群组。\n请先将机器人加入群、授予管理权限，并在群里发送 /panel。": [
     "app/service.py:379"
@@ -2453,108 +2453,108 @@
     "app/service.py:943"
   ],
   "请私聊机器人操作。": [
-    "app/service.py:969",
+    "app/service.py:972",
     "app/language_ui.py:34"
   ],
   "未知或失效的按钮": [
-    "app/service.py:980"
+    "app/service.py:983"
   ],
   "你不是该群管理员。": [
-    "app/service.py:988"
+    "app/service.py:991"
   ],
   "防刷屏：{p0}": [
-    "app/service.py:1022"
+    "app/service.py:1025"
   ],
   "违禁词状态：{p0}": [
-    "app/service.py:1089"
+    "app/service.py:1092"
   ],
   "请在私聊中输入内容": [
-    "app/service.py:1130"
-  ],
-  "➕ 发送违禁词，多个词用逗号或换行分隔，每次最多80条": [
-    "app/service.py:1132"
-  ],
-  "➖ 发送要删除的词，多个词用逗号或换行分隔": [
     "app/service.py:1133"
   ],
-  "🛡️ 添加精确例外：违禁词 | 完整允许文本": [
-    "app/service.py:1134"
-  ],
-  "❌ 删除精确例外：违禁词 | 完整允许文本": [
+  "➕ 发送违禁词，多个词用逗号或换行分隔，每次最多80条": [
     "app/service.py:1135"
   ],
-  "🧪 发送需要测试的文字（不会自动删除或处罚）": [
+  "➖ 发送要删除的词，多个词用逗号或换行分隔": [
     "app/service.py:1136"
   ],
-  "{p0}\n有效期5分钟；发送 /cancel 取消。\n所有操作仅影响当前选择的群组。": [
+  "🛡️ 添加精确例外：违禁词 | 完整允许文本": [
+    "app/service.py:1137"
+  ],
+  "❌ 删除精确例外：违禁词 | 完整允许文本": [
     "app/service.py:1138"
   ],
+  "🧪 发送需要测试的文字（不会自动删除或处罚）": [
+    "app/service.py:1139"
+  ],
+  "{p0}\n有效期5分钟；发送 /cancel 取消。\n所有操作仅影响当前选择的群组。": [
+    "app/service.py:1141"
+  ],
   "设置 {p0}：{p1} → {p2}": [
-    "app/service.py:1173"
+    "app/service.py:1176"
   ],
   "不允许修改这个设置。": [
-    "app/service.py:1190"
+    "app/service.py:1193"
   ],
   "按钮参数无效": [
-    "app/service.py:1193",
-    "app/service.py:985"
+    "app/service.py:1196",
+    "app/service.py:988"
   ],
   "非法功能页开关": [
-    "app/service.py:1198"
+    "app/service.py:1201"
   ],
   "机器人缺少必要管理员权限，请先授予权限。": [
-    "app/service.py:1212"
+    "app/service.py:1215"
   ],
   "该功能仅支持超级群组。": [
-    "app/service.py:1217"
+    "app/service.py:1220"
   ],
   "验证按钮无效。": [
-    "app/service.py:1236"
+    "app/service.py:1239"
   ],
   "只能由需要验证的新成员点击。": [
-    "app/service.py:1243"
+    "app/service.py:1246"
   ],
   "验证来源不匹配。": [
-    "app/service.py:1247"
-  ],
-  "验证已失效。": [
     "app/service.py:1250"
   ],
-  "验证已过期，请联系管理员。": [
-    "app/service.py:1252"
+  "验证已失效。": [
+    "app/service.py:1253"
   ],
-  "答错次数已用完，请联系管理员或等待超时后重新加入。": [
+  "验证已过期，请联系管理员。": [
     "app/service.py:1255"
   ],
+  "答错次数已用完，请联系管理员或等待超时后重新加入。": [
+    "app/service.py:1258"
+  ],
   "答案不正确，剩余 {p0} 次。": [
-    "app/service.py:1259"
+    "app/service.py:1262"
   ],
   "机器人缺少解除限制的权限，请联系管理员。": [
-    "app/service.py:1261"
+    "app/service.py:1264"
   ],
   "活动已变化或未开放，请刷新。": [
-    "app/service.py:1336"
+    "app/service.py:1339"
   ],
   "没有参与者，不能开奖。": [
-    "app/service.py:1340"
+    "app/service.py:1343"
   ],
   "新人验证未启用：缺少限制成员权限": [
-    "app/service.py:1375"
+    "app/service.py:1378"
   ],
   "无法限制新成员，跳过验证": [
-    "app/service.py:1382"
+    "app/service.py:1385"
   ],
   "新成员": [
-    "app/service.py:1401"
+    "app/service.py:1404"
   ],
   "验证题发送失败，尝试解除限制": [
-    "app/service.py:1408"
+    "app/service.py:1411"
   ],
   "OCR违禁词": [
-    "app/service.py:2027",
-    "app/service.py:2016",
-    "app/service.py:2022",
-    "app/service.py:2026"
+    "app/service.py:2031",
+    "app/service.py:2020",
+    "app/service.py:2026",
+    "app/service.py:2030"
   ],
   "无法读取管理员名单（跳过本次自动过滤）: %s": [
     "app/service.py:274"
@@ -2583,7 +2583,7 @@
   ],
   "🆔 你的 Telegram 数字ID：{p0}": [
     "app/service.py:871",
-    "app/service.py:2048"
+    "app/service.py:2052"
   ],
   "转账按钮格式不正确": [
     "app/service.py:908"
@@ -2604,54 +2604,54 @@
     "app/service.py:941"
   ],
   "防刷屏按钮参数无效": [
-    "app/service.py:1009"
+    "app/service.py:1012"
   ],
   "违禁词按钮参数无效": [
-    "app/service.py:1067"
+    "app/service.py:1070"
   ],
   "未知违禁词管理操作": [
-    "app/service.py:1123"
+    "app/service.py:1126"
   ],
   "数字设置按钮参数无效": [
-    "app/service.py:1148"
+    "app/service.py:1151"
   ],
   "没有此数字设置项": [
-    "app/service.py:1153"
+    "app/service.py:1156"
   ],
   "不允许自定义按钮变化量": [
-    "app/service.py:1159"
+    "app/service.py:1162"
   ],
   "范围必须在 {p0}–{p1} 之间": [
-    "app/service.py:1164"
+    "app/service.py:1167"
   ],
   "验证参数错误。": [
-    "app/service.py:1241"
+    "app/service.py:1244"
   ],
   "集中入群保护触发，新加入成员需完成验证": [
-    "app/service.py:1308"
+    "app/service.py:1311"
   ],
   "暂时无法核实候选成员，未开奖，请稍后重试。": [
-    "app/service.py:1349",
-    "app/service.py:1351",
-    "app/service.py:1347"
+    "app/service.py:1352",
+    "app/service.py:1354",
+    "app/service.py:1350"
   ],
   "10分钟内违规 {p0} 次，自动禁言 {p1} 分钟": [
-    "app/service.py:1490"
+    "app/service.py:1493"
   ],
   "自动删除外部频道发言": [
-    "app/service.py:1690"
+    "app/service.py:1693"
   ],
   "自动删除（{p0}）": [
-    "app/service.py:1851"
+    "app/service.py:1855"
   ],
   "🔎 OCR待审核 消息 {p0}：命中 {p1} / 可信度 {p2:.0f}": [
-    "app/service.py:2018"
+    "app/service.py:2022"
   ],
   "🔎 OCR自动删除消息 {p0}：命中 {p1} / 可信度 {p2:.0f}": [
-    "app/service.py:2033"
+    "app/service.py:2037"
   ],
   "🆔 频道 ID：{p0}": [
-    "app/service.py:2068"
+    "app/service.py:2072"
   ],
   "⚙️ 返回群组设置": [
     "app/service.py:435"
@@ -2672,54 +2672,54 @@
     "app/service.py:921"
   ],
   "防刷屏状态参数无效": [
-    "app/service.py:1014"
-  ],
-  "当前已经是此状态": [
     "app/service.py:1017"
   ],
-  "机器人缺少删除消息的权限": [
+  "当前已经是此状态": [
     "app/service.py:1020"
   ],
+  "机器人缺少删除消息的权限": [
+    "app/service.py:1023"
+  ],
   "防刷屏处罚：仅删除": [
-    "app/service.py:1039"
+    "app/service.py:1042"
   ],
   "防刷屏处罚：删除并临时禁言": [
-    "app/service.py:1040"
+    "app/service.py:1043"
   ],
   "防刷屏提醒：关闭": [
-    "app/service.py:1054"
+    "app/service.py:1057"
   ],
   "防刷屏提醒：约 {p0} 秒": [
-    "app/service.py:1055"
+    "app/service.py:1058"
   ],
   "页码超出范围": [
-    "app/service.py:1075"
+    "app/service.py:1078"
   ],
   "开关参数无效": [
-    "app/service.py:1083"
+    "app/service.py:1086"
   ],
   "机器人缺少删除消息权限": [
-    "app/service.py:1087",
-    "app/service.py:1052",
-    "app/service.py:1110"
+    "app/service.py:1090",
+    "app/service.py:1055",
+    "app/service.py:1113"
   ],
   "处罚：仅删除": [
-    "app/service.py:1101"
+    "app/service.py:1104"
   ],
   "处罚：删除并禁言": [
-    "app/service.py:1101"
+    "app/service.py:1104"
   ],
   "删除提醒：关闭": [
-    "app/service.py:1112"
+    "app/service.py:1115"
   ],
   "删除提醒：约 {p0} 秒": [
-    "app/service.py:1112"
+    "app/service.py:1115"
   ],
   "设置变化量无效": [
-    "app/service.py:1157"
+    "app/service.py:1160"
   ],
   "任务编号无效": [
-    "app/service.py:1184"
+    "app/service.py:1187"
   ],
   "💬 反刷屏\n\n状态：{p0}\n当前：{p1} 秒 / 超过 {p2} 条\n重复：{p3} 秒 / {p4} 次\n媒体连发：{p5}（{p6} 秒 / 超过 {p7} 条）\n跨账号重复：{p8}\n惩罚：{p9}\n删除提醒：{p10}": [
     "app/service.py:487"
@@ -2737,44 +2737,44 @@
     "app/service.py:876"
   ],
   "启用": [
-    "app/service.py:1022",
-    "app/service.py:1089"
-  ],
-  "无效的防刷屏处罚方式": [
-    "app/service.py:1026"
-  ],
-  "当前已经是此处罚方式": [
-    "app/service.py:1028"
-  ],
-  "提醒时间只能选关闭/10/30/60秒": [
-    "app/service.py:1048",
-    "app/service.py:1108"
-  ],
-  "当前已经是此提醒设置": [
-    "app/service.py:1050"
-  ],
-  "页码无效": [
-    "app/service.py:1073"
-  ],
-  "处罚选项无效": [
+    "app/service.py:1025",
     "app/service.py:1092"
   ],
+  "无效的防刷屏处罚方式": [
+    "app/service.py:1029"
+  ],
+  "当前已经是此处罚方式": [
+    "app/service.py:1031"
+  ],
+  "提醒时间只能选关闭/10/30/60秒": [
+    "app/service.py:1051",
+    "app/service.py:1111"
+  ],
+  "当前已经是此提醒设置": [
+    "app/service.py:1053"
+  ],
+  "页码无效": [
+    "app/service.py:1076"
+  ],
+  "处罚选项无效": [
+    "app/service.py:1095"
+  ],
   "拦截新加入的第三方机器人": [
-    "app/service.py:1283"
+    "app/service.py:1286"
   ],
   "新朋友": [
-    "app/service.py:1330"
+    "app/service.py:1333"
   ],
   "新人验证超时，已移出群（允许重新加入）": [
-    "app/service.py:1431"
+    "app/service.py:1434"
   ],
   "重复图片刷屏": [
-    "app/service.py:1836",
-    "app/service.py:1847",
+    "app/service.py:1840",
+    "app/service.py:1851",
     "app/moderation.py:310"
   ],
   "{p0}违规，禁言 {p1} 分钟": [
-    "app/service.py:1875"
+    "app/service.py:1879"
   ],
   "\n注：全局「累计违规禁言」已启用，累计达到阈值仍可能被禁言。": [
     "app/service.py:493"
@@ -2783,25 +2783,25 @@
     "app/service.py:894"
   ],
   "禁言仅支持超级群组": [
-    "app/service.py:1033"
+    "app/service.py:1036"
   ],
   "需要删除消息与限制成员两项权限": [
-    "app/service.py:1037"
+    "app/service.py:1040"
   ],
   "无效的提醒时间": [
-    "app/service.py:1046"
+    "app/service.py:1049"
   ],
   "禁言只支持超级群组": [
-    "app/service.py:1095"
+    "app/service.py:1098"
   ],
   "机器人需要删除消息和限制成员权限": [
-    "app/service.py:1099"
+    "app/service.py:1102"
   ],
   "提醒时间格式无效": [
-    "app/service.py:1106"
+    "app/service.py:1109"
   ],
   "新成员昵称过长，限制发言30分钟": [
-    "app/service.py:1323"
+    "app/service.py:1326"
   ],
   "💭 触发条数": [
     "app/service.py:512",
@@ -3746,15 +3746,16 @@
   "📖 功能说明": [
     "app/language_ui.py:20",
     "app/feature_help.py:439",
+    "app/feature_help.py:502",
     "app/feature_help.py:487",
     "app/feature_help.py:491",
-    "app/feature_help.py:506",
-    "app/feature_help.py:508",
-    "app/feature_help.py:510",
-    "app/feature_help.py:512",
+    "app/feature_help.py:514",
+    "app/feature_help.py:516",
+    "app/feature_help.py:518",
+    "app/feature_help.py:520",
     "app/feature_help.py:435",
     "app/feature_help.py:440",
-    "app/feature_help.py:516"
+    "app/feature_help.py:524"
   ],
   "⬅️ 返回": [
     "app/language_ui.py:22"
@@ -3980,10 +3981,10 @@
     "app/feature_help.py:442"
   ],
   "🌐 在线详细文档": [
-    "app/feature_help.py:522"
+    "app/feature_help.py:530"
   ],
   "⬅️ 返回本功能": [
-    "app/feature_help.py:523"
+    "app/feature_help.py:531"
   ],
   "默认智能增强，仅送审可疑内容。全量审核也会提交普通文字。默认仅检测，自动处罚需要删帖和限制成员权限，管理员豁免。": [
     "app/feature_help.py:441"

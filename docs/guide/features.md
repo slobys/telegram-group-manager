@@ -35,7 +35,8 @@
 | 13类内置词库 | 按类别启用现成词条，可观察、处罚或排除不适合的词 | [违禁词 → 分类词库](../moderation/word-packs.md) |
 | 中文变体识别 | 扩展基础包含词的繁简、拆字、多音字混写、拼音缩写和部分同音写法 | [违禁词 → 中文变体识别](../moderation/variants.md) |
 | 导入、导出与例外 | 迁移自定义词，或允许指定规则对完整正常文本的命中 | [违禁词 → 导入 / 导出 / 例外](../moderation/import-export.md) |
-| Ollama 本地助手 | 按群切换 SSH、Tailscale、WireGuard 或 HTTPS，测速预热，审核广告、[多人协同对话和多轮追问](../moderation/ollama.md#多轮对话记忆)和总结讨论 | [AI 智能群管 → Ollama 本地助手](../moderation/ollama.md) |
+| AI 智能群管 | 选好本地 Ollama 后一键开启推荐防护。处罚方式可单独设置，升级保留已有群设置 | [开启步骤](../moderation/ai-guard.md#开启步骤) · [处罚设置](../moderation/ai-guard.md#处罚设置) |
+| Ollama 本地助手 | 按群切换 SSH、Tailscale、WireGuard 或 HTTPS，测速预热，审核广告、[多人协同对话和多轮追问](../moderation/ollama.md#多轮对话记忆)和总结讨论 | [AI 智能群管 → 高级设置 → Ollama 本地助手](../moderation/ollama.md) |
 | 统一智能防护 | 一处设置判定、争议复核、回删与处罚，单个关键词或链接不会直接触发广告处罚 | [选择防护预设](../moderation/unified.md) |
 | 智能反垃圾 | 检查超量提及；配合链接拦截识别部分伪装网址 | [智能反垃圾](../moderation/anti-spam.md) |
 | 广告组合识别 | 按单条内容识别能量租赁推广、博彩包赢招揽和刷视频赚钱引流，低频发送也能检查 | [智能反垃圾 → 广告组合识别](../moderation/anti-spam.md#广告组合识别) |

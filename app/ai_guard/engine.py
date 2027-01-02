@@ -800,7 +800,10 @@ class Controller:
             self._sanction(item,config,case)
 
     def _sanction(self,item,config,case,*,deleted=False):
-        delete_only=unified.active(config) and not config["unified_ladder"]
+        # The cumulative preset never falls back to a first-post mute, even
+        # when counting is paused. Legacy groups keep their existing ladder.
+        cumulative=config["penalty_mode"]=="repeat"
+        delete_only=cumulative or unified.delete_only(config)
         try:
             person=self._member(item['cid'],item['uid'])
             if not person: return
@@ -818,7 +821,10 @@ class Controller:
         if same_burst:
             self.bot.store.stat(item['cid'],'guard_merged')
         ordinal=minutes=0
-        if deleted and (same_burst or delete_only):
+        countable=(cumulative and not same_burst and item.get("repeat_sent")
+                   and not case["history_sent"] and case["source"] not in ("memory","backfill")
+                   and independent.repeat_active(config))
+        if deleted and (same_burst or delete_only) and not countable:
             return
         if not same_burst and not delete_only:
             # A pending ordinal reserves the wave for duplicate detection only.
@@ -827,6 +833,11 @@ class Controller:
                   'revision':config['revision'],'bot_owned':False,'thread':item['thread'],
                   'received':item['received'],'delete_only':same_burst or delete_only,'burst_key':item['burst_key'],
                   'wave':item.get('wave','')}
+        if countable:
+            previous["repeat_sent"]=item["repeat_sent"]
+            if deleted:  # A live local rule already confirmed this individual deletion.
+                self._count_repeat(case,previous,config,person)
+                return
         self.repo.update_case(case['id'],strike=ordinal,stage='mute_wait' if deleted else 'delete_wait',
                               status='deleted' if deleted else 'pending',
                               until_at=int(time.time())+minutes*60 if minutes else 0,previous=json.dumps(previous))
@@ -1006,6 +1017,8 @@ class Controller:
                 self.bot.store.stat(cid,'deleted'); self.bot.store.stat(cid,'ai_ads')
                 if case['source']=='sweep':
                     self.bot.store.stat(cid,'sweep_deleted')
+                    if case["category"]=="flood":
+                        self.bot.store.stat(cid,"ai_flood_deleted")
                     if case["history_sent"]:
                         self.bot.store.stat(cid,"history_deleted")
                         self.bot.store.stat(cid,"history_flood_deleted" if case["category"]=="flood" else "history_ad_deleted")
@@ -1161,7 +1174,14 @@ class Controller:
             check_action = changes.get('observe_only') is False or (
                 unified.active(effective) and not effective["observe_only"] and
                 (not unified.active(current) or changes.get("unified_ladder") is True))
-            restrict = not unified.active(effective) or effective["unified_ladder"]
+            if changes.get("penalty_mode")=="repeat":
+                if not self.bot.access.models(cid):
+                    raise ValueError("model_access_denied")
+                if not independent.repeat_active(effective):
+                    raise ValueError("repeat_inactive")
+            if "penalty_mode" in changes and not effective["observe_only"]:
+                check_action=True
+            restrict = not unified.delete_only(effective)
             ladder_change = changes.get("ai_repeat_single") is True or set(changes) & {"ai_repeat_ladder","ai_repeat_steps"}
             if changes.get("ai_repeat_mute") is True or (
                     effective["ai_repeat_mute"] and effective["ai_repeat_ladder"] and ladder_change):

@@ -36,7 +36,7 @@ DEFAULTS = {
     "management_mode": "deep", "context_limit": 10, "cross_authors": 3, "batch_auto": True,
     "unified_enabled": False, "unified_mode": "enhanced", "unified_review": True,
     "unified_history": True, "unified_ladder": True, "unified_windows": True,
-    "decision_mode": "enhanced",
+    "decision_mode": "enhanced", "penalty_mode": "legacy",
     "ai_repeat_ladder": False, "ai_repeat_single": False, "ai_repeat_steps": list(REPEAT_STEPS),
     "ai_repeat_mute": False, "ai_repeat_count": 3, "ai_repeat_hours": 24, "ai_repeat_minutes": 1440,
     "ad_mode": "enhanced", "review_score": 60, "risk_enabled": True, "second_review": True,
@@ -190,6 +190,8 @@ class Repository:
             if isinstance(DEFAULTS[key], bool) and type(value) is not bool:
                 raise ValueError("invalid_boolean")
         from . import sweeps, unified, independent, history, deep
+        if changes.get("penalty_mode",config["penalty_mode"]) not in ("legacy","delete","repeat"):
+            raise ValueError("invalid_policy")
         mode = changes.get("decision_mode", config["decision_mode"])
         if not isinstance(mode, str) or mode not in independent.MODES:
             raise ValueError("invalid_policy")
@@ -204,10 +206,10 @@ class Repository:
                              "history_auto_hours": history.INTERVALS}.items():
             if key in changes and (type(changes[key]) is not int or changes[key] not in choices):
                 raise ValueError("invalid_policy")
-        reset = any(config[k] != v for k,v in changes.items() if k in unified.KEYS | {"enabled","observe_only"}) and (
+        reset = any(config[k] != v for k,v in changes.items() if k in unified.KEYS | {"enabled","observe_only","penalty_mode"}) and (
             config["unified_enabled"] or changes.get("unified_enabled"))
         restart_count = any(config[k]!=v for k,v in changes.items() if k in REPEAT_SETTINGS | {
-            "enabled","observe_only","decision_mode","semantic_enabled","profile","unified_enabled","unified_ladder"})
+            "enabled","observe_only","decision_mode","semantic_enabled","profile","unified_enabled","unified_ladder","penalty_mode"})
         route_changed = changes.get("profile", config["profile"]) != config["profile"]
         old_interval = config["history_auto_hours"] if config["history_enabled"] else 0
         config.update(changes)
